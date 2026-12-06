@@ -356,7 +356,7 @@ async function familyList(env,url,semanticScores=null){
     let files=grouped.get(s.id)||[];
     if(searching){
       const storyMatch=query&&matchesMemory(query,[s.name,s.story]);
-      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context),f.camera_date,f.recognized_text,f.visual.description,...f.visual.tags])||spoken.has(f.id)||(!f.trashed&&semanticScores?.has(f.id))));
+      files=files.filter(f=>(!semanticScores||!f.trashed)&&(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context),f.camera_date,f.recognized_text,f.visual.description,...f.visual.tags])||spoken.has(f.id)||(!f.trashed&&semanticScores?.has(f.id))));
       if(!files.length&&(!storyMatch||category))continue;
     }
     if(semanticScores)files.sort((a,b)=>(semanticScores.get(b.id)||0)-(semanticScores.get(a.id)||0));
