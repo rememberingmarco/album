@@ -19,10 +19,37 @@ const failureTable=await read("SELECT COUNT(*) AS present FROM sqlite_master WHE
 if(failureTable[0].present)console.log('Aggregate failure stages: '+JSON.stringify(await read("SELECT version,stage,count FROM memory_ai_failures ORDER BY version,stage")));
 const embeddingTable=await read("SELECT COUNT(*) AS present FROM sqlite_master WHERE type='table' AND name='memory_embeddings'");
 if(embeddingTable[0].present){
- console.log('Aggregate semantic coverage: '+JSON.stringify(await read("SELECT COUNT(*) AS eligible,SUM(CASE WHEN e.file_id IS NOT NULL AND e.caption_updated=v.updated THEN 1 ELSE 0 END) AS indexed FROM memory_visual_index v JOIN files f ON f.id=v.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_embeddings e ON e.file_id=f.id WHERE v.state='complete' AND LENGTH(v.description)>0 AND f.state='complete' AND COALESCE(m.trashed,0)=0")));
+ const semantic=await read(`WITH active AS (
+   SELECT f.id,MAX(COALESCE(v.updated,0),COALESCE(o.updated,0),COALESCE(r.updated,0),COALESCE(t.updated,0)) AS revision
+   FROM files f JOIN submissions s ON s.id=f.submission_id
+   LEFT JOIN family_memory_details m ON m.file_id=f.id
+   LEFT JOIN file_context c ON c.file_id=f.id
+   LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete'
+   LEFT JOIN memory_photo_text o ON o.file_id=f.id
+   LEFT JOIN memory_search_revisions r ON r.file_id=f.id
+   LEFT JOIN memory_transcriptions t ON t.file_id=f.id
+   WHERE f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0
+     AND (f.mime LIKE 'image/%' OR t.next_chunk>0)
+     AND (LENGTH(COALESCE(v.description,''))>0 OR LENGTH(COALESCE(o.text,''))>0 OR t.next_chunk>0
+       OR LENGTH(COALESCE(m.location,c.location,'')||COALESCE(m.occasion,c.occasion,'')||COALESCE(m.description,c.description,''))>0)
+ ) SELECT COUNT(*) AS eligible,
+   COUNT(CASE WHEN e.version=2 AND e.caption_updated=active.revision THEN 1 END) AS current_embeddings
+   FROM active LEFT JOIN memory_embeddings e ON e.file_id=active.id`);
+ console.log('Aggregate semantic coverage: '+JSON.stringify(semantic[0]));
  console.log('Aggregate semantic usage: '+JSON.stringify(await read("SELECT day,calls,reported_neurons,missing_receipts FROM memory_embedding_usage ORDER BY day DESC LIMIT 3")));
 }
-const inventory=await read("SELECT COUNT(*) AS eligible, SUM(CASE WHEN v.state='complete' AND LENGTH(v.description)>0 THEN 1 ELSE 0 END) AS described, SUM(CASE WHEN v.state='failed' THEN 1 ELSE 0 END) AS failed, SUM(CASE WHEN v.state='processing' THEN 1 ELSE 0 END) AS processing, SUM(CASE WHEN v.file_id IS NULL THEN 1 ELSE 0 END) AS pending FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id WHERE f.state='complete' AND f.mime IN ('image/jpeg','image/png','image/webp') AND f.size BETWEEN 1 AND 8388608 AND COALESCE(m.trashed,0)=0");
+const inventory=await read(`SELECT COUNT(*) AS eligible,
+ COUNT(CASE WHEN v.state='complete' AND LENGTH(v.description)>0 THEN 1 END) AS described,
+ COUNT(CASE WHEN v.state='complete' AND json_array_length(v.tags_json)>0 THEN 1 END) AS tagged,
+ COUNT(CASE WHEN v.state='failed' THEN 1 END) AS failed,
+ COUNT(CASE WHEN v.state='processing' THEN 1 END) AS processing,
+ COUNT(CASE WHEN v.file_id IS NULL THEN 1 END) AS pending
+ FROM files f JOIN submissions s ON s.id=f.submission_id
+ LEFT JOIN family_memory_details m ON m.file_id=f.id
+ LEFT JOIN memory_visual_index v ON v.file_id=f.id
+ LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready'
+ WHERE f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0
+ AND (p.file_id IS NOT NULL OR (f.mime IN ('image/jpeg','image/png','image/webp') AND f.size BETWEEN 1 AND 8388608))`);
 const usage=await read("SELECT day,neurons,attempts,uncertain,in_flight FROM memory_ai_usage ORDER BY day DESC LIMIT 3");
 console.log('Aggregate eligible inventory: '+JSON.stringify(inventory[0]));
 console.log('Aggregate usage receipts: '+JSON.stringify(usage));

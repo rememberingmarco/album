@@ -133,7 +133,13 @@ const publicPreview=await fetch(custom+'/memorial-photo/synthetic-id',{redirect:
 assert.equal(publicPreview.status,404);
 const invalid=await fetch(origin+'/api/start',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({name:'',story:'Synthetic security check, not a real memory',files:[],challenge:'invalid-smoke-test-token'})});
 assert.equal(invalid.status,403,'Invalid admission ticket must be denied.');
-console.log('Live checks passed: landing page, configured upload API, anonymous archive denial, and invalid ticket rejection.');
+for(const endpoint of ['semantic-search','photo-date']){
+  const anonymous=await fetch(custom+'/api/family/'+endpoint,{
+    method:'POST',redirect:'manual',headers:{Origin:custom,'Content-Type':'application/json'},body:'{}'
+  });
+  assert.equal(anonymous.status,401,'Signed-out private AI POST must be denied: '+endpoint);
+}
+console.log('Live checks passed: landing page, configured upload API, anonymous archive and AI denial, and invalid ticket rejection.');
 console.log('Portal URL: '+origin);
 console.log('Family collection: '+origin+'/family');
 if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY,'## Remembering Marco deployment\n\n- Portal: '+origin+'\n- Family archive: '+origin+'/family\n- Private R2 and D1 configured\n- Live security smoke checks passed\n- Real-device upload acceptance still required\n',{flag:'a'});
