@@ -40,6 +40,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_people (file_id TEXT PRIMARY KEY, contributed TEXT NOT NULL DEFAULT '', family_override TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_albums (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES family_albums(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_covers (album_id TEXT PRIMARY KEY, file_id TEXT NOT NULL, FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_files (album_id TEXT NOT NULL, file_id TEXT NOT NULL, PRIMARY KEY(album_id,file_id), FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS admission_network_time ON admission(network,created)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS files_submission ON files(submission_id)"),
@@ -217,7 +218,7 @@ async function memoryDetails(req,env,url){
 }
 async function albums(req,env,url){
   if(req.method==='GET'){
-    const albums=await all(env,'SELECT id,parent_id,name,created FROM family_albums ORDER BY created,id');
+    const albums=await all(env,"SELECT a.id,a.parent_id,a.name,a.created,COALESCE((SELECT c.file_id FROM family_album_covers c JOIN family_album_files af ON af.album_id=c.album_id AND af.file_id=c.file_id JOIN files f ON f.id=c.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE c.album_id=a.id AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0),(SELECT af.file_id FROM family_album_files af JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE af.album_id=a.id AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id LIMIT 1)) AS cover_id FROM family_albums a ORDER BY a.created,a.id");
     const memberships=await all(env,'SELECT album_id,file_id FROM family_album_files');
     return json({albums,memberships});
   }
@@ -230,6 +231,27 @@ async function albums(req,env,url){
     const id=crypto.randomUUID();
     await run(env,'INSERT INTO family_albums(id,parent_id,name,created) VALUES(?,?,?,?)',id,parent,name,now());
     return json({id});
+  }
+  if(data.action==='cover'){
+    requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',data.album_id),'not_found',404);
+    if(data.file_id==null)await run(env,'DELETE FROM family_album_covers WHERE album_id=?',data.album_id);
+    else{
+      requireThat(await first(env,"SELECT af.file_id FROM family_album_files af JOIN files f ON f.id=af.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE af.album_id=? AND af.file_id=? AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0",data.album_id,data.file_id),'invalid_cover',409);
+      await run(env,'INSERT INTO family_album_covers(album_id,file_id) VALUES(?,?) ON CONFLICT(album_id) DO UPDATE SET file_id=excluded.file_id',data.album_id,data.file_id);
+    }
+    return json({ok:true});
+  }
+  if(data.action==='remove_album'){
+    const current=await first(env,'SELECT id,parent_id FROM family_albums WHERE id=?',data.album_id);
+    requireThat(current,'not_found',404);
+    // Preserve child albums by promoting them; only the chosen album's links disappear.
+    await env.DB.batch([
+      db(env,'UPDATE family_albums SET parent_id=? WHERE parent_id=?',current.parent_id,current.id),
+      db(env,'DELETE FROM family_album_covers WHERE album_id=?',current.id),
+      db(env,'DELETE FROM family_album_files WHERE album_id=?',current.id),
+      db(env,'DELETE FROM family_albums WHERE id=?',current.id)
+    ]);
+    return json({ok:true,parent_id:current.parent_id});
   }
   if(data.action==='rename'||data.action==='move'){
     const current=await first(env,'SELECT id,parent_id,name FROM family_albums WHERE id=?',data.album_id);
@@ -263,6 +285,24 @@ async function albums(req,env,url){
     return json({ok:true});
   }
   throw new Problem('invalid_request');
+}
+async function albumExport(env,url){
+  const id=url.searchParams.get('id'),scope=url.searchParams.get('scope')||'all';
+  requireThat(['all','tribute'].includes(scope),'invalid_request');
+  const folders=await all(env,"WITH RECURSIVE tree(id,parent_id,name,depth) AS (SELECT id,parent_id,name,0 FROM family_albums WHERE id=? UNION ALL SELECT a.id,a.parent_id,a.name,t.depth+1 FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT * FROM tree ORDER BY depth,name,id",id);
+  requireThat(folders.length,'not_found',404);
+  const paths=new Map();
+  for(const a of folders)paths.set(a.id,(a.depth?paths.get(a.parent_id)+'/':'')+safeSegment(a.name)+'_'+a.id.slice(0,8));
+  const rows=await all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT af.album_id,f.id,f.name,f.mime,f.size,f.object_key,s.name AS contributor,s.story,s.created,s.consent,COALESCE(m.approximate_date,c.approximate_date,'') AS approximate_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description FROM tree JOIN family_album_files af ON af.album_id=tree.id JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0 AND (?='all' OR s.consent=1) ORDER BY af.album_id,s.created,f.id",id,scope);
+  async function* entries(){
+    yield textEntry('README.txt','Private Marco Forever album export. Original files are unchanged. Copies in multiple exported folders reflect album memberships. Tribute permission is not permission for public web publishing.');
+    for(const a of folders){
+      const dir=paths.get(a.id),files=rows.filter(f=>f.album_id===a.id);
+      yield textEntry(dir+'/album.json',JSON.stringify({name:a.name,files:files.map(({object_key,...f})=>({...f,archivePath:'originals/'+f.id+'_'+safeSegment(f.name)}))},null,2));
+      for(const f of files)yield {name:dir+'/originals/'+f.id+'_'+safeSegment(f.name),size:f.size,time:f.created,open:async()=>{const object=await env.MEDIA.get(f.object_key);if(!object||object.size!==f.size)throw Error('Original unavailable');return object.body;}};
+    }
+  }
+  return response(zipStream(entries()),200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="marco-album-'+id+'.zip"'});
 }
 async function familyExport(env,url){
   const scope=url.searchParams.get('scope')||'all';
@@ -341,6 +381,7 @@ export default {
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
+        if(p==='/api/family/album-export'&&req.method==='GET')return await albumExport(env,url);
         if(p==='/api/family/albums')return await albums(req,env,url);
         if(p==='/api/family/export'&&req.method==='GET')return await familyExport(env,url);
         if(p.startsWith('/api/family/media/')&&req.method==='GET')return await media(req,env,url);

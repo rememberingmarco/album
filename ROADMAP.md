@@ -34,3 +34,5 @@ Verify authenticated workflows and public regression tests before declaring live
 - Public bilingual upload and private editable details: When was this taken?, Where was this taken?, Who is in this photo?, What was the occasion?, Anything else you'd like to share? All optional; family fields prefilled with contribution values, editable including clearing, original data retained. Names searchable in private collection and included in export. Private autocomplete and provenance-aware AI date suggestions remain planned.
 
 - Private people autocomplete from explicitly entered names, no public suggestions or face recognition. Expanded upload regression to cover existing records, names, family overrides and clearing. Pending acceptance.
+
+- Five memory fields and private people suggestions: deployment and automated regression passed. Album covers, recursive ZIP downloads and non-destructive removal with child promotion implemented next, pending acceptance. No public or AI changes.
