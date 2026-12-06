@@ -26,5 +26,9 @@
     ]
   },
   "keep_vars": true,
-  "preview_urls": false
+  "preview_urls": false,
+  "workers_dev": true,
+  "vars": {
+    "FAMILY_PASSWORD_HASH": "3ad84fd9a5e167bd0af3555e2e156e1e3fdb919022ef7ed9bdcda78b3989d50f"
+  }
 }
