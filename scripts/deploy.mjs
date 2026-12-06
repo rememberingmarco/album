@@ -144,3 +144,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Explicit versioned memorial publication and current-permission photo delivery.
 
 // Fix gathering availability when publication storage is unavailable.
+
+// Versioned memorial sharing metadata and permission-checked preview image.

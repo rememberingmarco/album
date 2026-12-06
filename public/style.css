@@ -29,3 +29,5 @@
 .import-drop{border:2px dashed #b5a28e;border-radius:14px;padding:18px;margin:16px 0}.import-drop input{max-width:100%}
 
 .published-memorial{text-align:center}.memorial-video{width:100%;aspect-ratio:16/9;border:0;border-radius:12px}.published-memorial .memorial-cover{max-height:460px}
+
+.memorial-share-preview{border:1px solid #ded3c5;border-radius:12px;overflow:hidden;padding:12px;margin:12px 0}.share-preview-image{width:100%;aspect-ratio:1.91;object-fit:cover;display:block;margin-bottom:10px}.memorial-share-preview p{margin:5px 0}
