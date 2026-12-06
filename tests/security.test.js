@@ -40,9 +40,10 @@ test('cross-origin submissions are denied before storage access',async()=>{
 });
 
 test('hashed family credential grants access without storing the plaintext',async()=>{
-  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('family:'+password))),n=>n.toString(16).padStart(2,'0')).join('');
+  const shortFixture='qa-family1';
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('family:'+shortFixture))),n=>n.toString(16).padStart(2,'0')).join('');
   const hashed={...env,FAMILY_PASSWORD:undefined,FAMILY_PASSWORD_HASH:digest};
-  const r=await worker.fetch(req('/family',{headers:{Authorization:'Basic '+btoa('family:'+password)}}),hashed);
+  const r=await worker.fetch(req('/family',{headers:{Authorization:'Basic '+btoa('family:'+shortFixture)}}),hashed);
   assert.equal(r.status,200);
   const denied=await worker.fetch(req('/family',{headers:{Authorization:'Basic '+btoa('family:'+digest)}}),hashed);
   assert.equal(denied.status,401);

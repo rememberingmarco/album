@@ -9,8 +9,8 @@ if(!nextPassword){
 const previousPassword=process.env.FAMILY_QA_PASSWORD;
 const account=process.env.CLOUDFLARE_ACCOUNT_ID;
 const token=process.env.CLOUDFLARE_API_TOKEN;
-if(!previousPassword||!/^[ -~]{20,}$/.test(nextPassword)||nextPassword===previousPassword){
-  throw Error('A distinct replacement of at least 20 printable ASCII characters and the current family password are required.');
+if(!previousPassword||!/^[ -~]{10,}$/.test(nextPassword)||nextPassword===previousPassword){
+  throw Error('A distinct replacement of at least 10 printable ASCII characters and the current family password are required.');
 }
 if(!/^[a-f0-9]{32}$/.test(account||'')||!token)throw Error('Cloudflare authorization is missing.');
 
