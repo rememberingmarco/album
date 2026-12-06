@@ -202,3 +202,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Activate accepted multilingual semantic retrieval on owner-confirmed Workers Free plan.
 
 // Extract original JPEG camera dates with explicit provenance and family override precedence.
+
+// Release: attachment undo, clearer archive filters, and return from editing.
