@@ -210,3 +210,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release: automatic private thumbnails for videos in the family archive.
 
 // Release: reliable signed-in photo and video previews on mobile.
+
+// Release private photo thumbnail recovery and independent full-size photo loading.

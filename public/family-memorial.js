@@ -1,7 +1,6 @@
 import {t, localizeFamilyPage} from './family-language.js';
 import {applyPhotoFrame} from '/memorial-framing.js';
-import {encodePreview} from '/family-photo-previews.js';
-import {photoUrl} from '/photo-preview-policy.js';
+import {encodePreview, fullPhoto, previewImage} from '/family-photo-previews.js';
 localizeFamilyPage();
 const $=id=>document.getElementById(id),node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 let liveVersion=null,revision=0,dirty=false,photos=[],gallery=[],frames={gallery:[]};
@@ -12,9 +11,7 @@ function read(){return {gallery:[...gallery],frames,...Object.fromEntries(keys.m
 function safeLink(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null;}catch{return null;}}
 async function prepareDisplay(f){
   if(f.display_ready)return;
-  const source=await fetch(photoUrl(f.id));
-  if(!source.ok)throw Error(t("Unable to load this photograph."));
-  const blob=await encodePreview(await source.blob());
+  const blob=await encodePreview(await fullPhoto(f.id));
   const response=await fetch('/api/family/memorial-display-asset?file='+encodeURIComponent(f.id),{
     method:'PUT',headers:{'Content-Type':'image/jpeg'},body:blob
   });
@@ -89,7 +86,7 @@ function editFrame(role,id){
   if(!id)return;
   const dialog=node('dialog'),image=node('img'),roleName=role==='gallery'?'gallery photo':role;
   dialog.className='album-dialog';
-  image.src=photoUrl(id);image.alt='Selected '+roleName;
+  previewImage(image,id);image.alt='Selected '+roleName;
   const saved=frameFor(role,id);
   const frame={id,x:saved?.x??50,y:saved?.y??50,zoom:saved?.zoom??100};
   dialog.append(node('h2','Frame '+roleName),framedPreview(image,role,frame));
@@ -116,17 +113,17 @@ function editFrame(role,id){
 }
 function renderGallery(){
   const picker=$('galleryPicker'),order=$('galleryOrder');picker.replaceChildren();order.replaceChildren();
-  for(const f of photos){const label=node('label'),check=node('input'),img=node('img');check.type='checkbox';check.checked=gallery.includes(f.id);img.src=photoUrl(f.id);img.loading='lazy';img.alt=f.name;check.onchange=()=>{gallery=check.checked?[...gallery,f.id]:gallery.filter(id=>id!==f.id);dirty=true;renderGallery();};label.append(img,check,node('span',f.name));picker.append(label);}
+  for(const f of photos){const label=node('label'),check=node('input'),img=node('img');check.type='checkbox';check.checked=gallery.includes(f.id);img.loading='lazy';img.alt=f.name;check.onchange=()=>{gallery=check.checked?[...gallery,f.id]:gallery.filter(id=>id!==f.id);dirty=true;renderGallery();};label.append(img,check,node('span',f.name));picker.append(label);previewImage(img,f.id,{thumbnail:true});}
   for(let i=0;i<gallery.length;i++){const id=gallery[i],f=photos.find(x=>x.id===id),row=node('div');row.className='storage-row';row.append(node('span',f?.name||t("Unavailable photograph")));for(const [delta,label] of [[-1,t("Move up")],[1,t("Move down")]]){const button=node('button',label);button.type='button';button.className='small-button';button.disabled=i+delta<0||i+delta>=gallery.length;button.onclick=()=>{[gallery[i],gallery[i+delta]]=[gallery[i+delta],gallery[i]];dirty=true;renderGallery();};row.append(button);}const remove=node('button',t("Remove"));remove.type='button';remove.className='small-button';remove.onclick=()=>{gallery=gallery.filter(x=>x!==id);dirty=true;renderGallery();};const frame=node('button',t("Frame photo"));frame.type='button';frame.className='small-button';frame.disabled=!f;frame.onclick=()=>editFrame('gallery',id);row.append(frame,remove);order.append(row);}
   renderPermissions();
 }
 function sharePreview(){
  const d=read(),box=$('sharePreview');box.replaceChildren();
- const image=node('img');image.src=d.shareImage?photoUrl(d.shareImage):'/marco-preview.jpg';image.alt=t("Sharing preview image");image.className='share-preview-image';
+ const image=node('img');if(d.shareImage)previewImage(image,d.shareImage,{thumbnail:true});else image.src='/marco-preview.jpg';image.alt=t("Sharing preview image");image.className='share-preview-image';
  box.append(image,node('strong',d.shareTitle||d.title||'Marco Arango'),node('p',d.shareDescription||d.subtitle),node('small','marcoforever.com'));
  if(d.shareImage&&!photos.find(f=>f.id===d.shareImage)?.display_authorized)box.append(node('p',t("This photograph requires public permission before publication.")));
 }
-function preview(){const d=read(),out=$('previewContent');out.replaceChildren();for(const [key,cls] of [['cover','memorial-cover'],['portrait','memorial-portrait']]){if(d[key]){const image=node('img');image.src=photoUrl(d[key]);image.alt=key==='cover'?t("Selected family cover"):t("Selected portrait");image.className=cls+' crop-'+d[key+'Position'];out.append(framedPreview(image,key,frameFor(key,d[key])));}}out.append(node('h1',d.title||'Marco Arango'),node('p',d.subtitle));const bio=node('p',d.biography);bio.className='memorial-bio';out.append(bio);if(d.gallery.length){out.append(node('h2',t("Memories")));const grid=node('div');grid.className='memorial-gallery-preview';for(const id of d.gallery){const img=node('img');img.src=photoUrl(id);img.alt=t("Selected memory");img.loading='lazy';grid.append(framedPreview(img,'gallery',frameFor('gallery',id)));}out.append(grid);}if(d.music.length)out.append(node('h2',t("Music")));for(const item of d.music){const href=safeLink(item.url);if(!href)continue;const link=node('a',item.label);link.href=href;link.target='_blank';link.rel='noopener noreferrer';out.append(link);}if(d.youtube){const href=safeLink(d.youtube);if(href){const link=node('a',t("Watch memorial montage"));link.href=href;link.target='_blank';link.rel='noopener noreferrer';out.append(node('h2',t("Memorial montage")),link);}}const back=node('button',t("Back to editing"),'small-button');
+function preview(){const d=read(),out=$('previewContent');out.replaceChildren();for(const [key,cls] of [['cover','memorial-cover'],['portrait','memorial-portrait']]){if(d[key]){const image=node('img');previewImage(image,d[key]);image.alt=key==='cover'?t("Selected family cover"):t("Selected portrait");image.className=cls+' crop-'+d[key+'Position'];out.append(framedPreview(image,key,frameFor(key,d[key])));}}out.append(node('h1',d.title||'Marco Arango'),node('p',d.subtitle));const bio=node('p',d.biography);bio.className='memorial-bio';out.append(bio);if(d.gallery.length){out.append(node('h2',t("Memories")));const grid=node('div');grid.className='memorial-gallery-preview';for(const id of d.gallery){const img=node('img');img.alt=t("Selected memory");img.loading='lazy';grid.append(framedPreview(img,'gallery',frameFor('gallery',id)));previewImage(img,id,{thumbnail:true});}out.append(grid);}if(d.music.length)out.append(node('h2',t("Music")));for(const item of d.music){const href=safeLink(item.url);if(!href)continue;const link=node('a',item.label);link.href=href;link.target='_blank';link.rel='noopener noreferrer';out.append(link);}if(d.youtube){const href=safeLink(d.youtube);if(href){const link=node('a',t("Watch memorial montage"));link.href=href;link.target='_blank';link.rel='noopener noreferrer';out.append(node('h2',t("Memorial montage")),link);}}const back=node('button',t("Back to editing"),'small-button');
 back.type='button';
 back.onclick=()=>{$('preview').hidden=true;$('previewButton').focus();};
 out.prepend(back);

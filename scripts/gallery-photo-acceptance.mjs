@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {chromium, devices, webkit} from 'playwright';
+import {captureDateImages} from '../test/fixtures/capture-date-images.mjs';
+import {startIsolatedPortal} from './isolated-portal.mjs';
+
+const safari=process.argv.includes('--webkit');
+const {origin,password,temp,stop,auth}=await startIsolatedPortal(8790);
+const codecs={jpeg:'mjpeg',png:'png',webp:'libwebp',gif:'gif',bmp:'bmp',avif:'libaom-av1'};
+let browser;
+try{
+  const images=Object.entries(codecs).map(([extension,codec])=>{
+    const name='fixture.'+extension,path=join(temp,name);
+    execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=blue:s=800x600','-frames:v','1','-threads','1','-c:v',codec,path]);
+    return {name,buffer:readFileSync(path),mimeType:'image/'+extension};
+  });
+  for(const extension of ['heic','heif']){
+    images.push({name:'fixture.'+extension,mimeType:'image/'+extension,buffer:Buffer.from(captureDateImages.heic,'base64')});
+  }
+  browser=safari?await webkit.launch():await chromium.launch(process.env.MARCO_QA_CHROMIUM_BIN?{
+    executablePath:process.env.MARCO_QA_CHROMIUM_BIN,args:['--no-zygote','--single-process']
+  }:{});
+  const context=await browser.newContext({
+    ...(safari?devices['iPhone 15']:{viewport:{width:1280,height:920}}),
+    httpCredentials:{username:'family',password,origin}
+  });
+  // Exercise browsers without the newer timeout API and with native image auth denied.
+  await context.addInitScript(()=>{AbortSignal.timeout=undefined;});
+  const page=await context.newPage();
+  await page.goto(origin+'/family-import.html');
+  await page.locator('#files').setInputFiles(images);
+  await page.locator('#date').fill('Summer 2015');
+  await page.locator('#submit').click();
+  await page.locator('#afterImport').waitFor({timeout:60000});
+  const archive=await fetch(origin+'/api/family',{headers:auth}).then(r=>r.json());
+  const files=archive.submissions.flatMap(s=>s.files);
+  assert.equal(files.length,images.length);
+  const jpeg=files.find(f=>f.mime==='image/jpeg');
+  let failOnce=true, blockedPut=0;
+  await context.route('**/api/family/media/**',route=>{
+    const request=route.request();
+    if(request.resourceType()==='image')return route.fulfill({status:401});
+    if(failOnce&&request.url().includes(jpeg.id)&&request.url().includes('thumbnail=1')){
+      failOnce=false;
+      return route.fulfill({status:503});
+    }
+    return route.continue();
+  });
+  // A failed write must still leave the original photograph browsable.
+  await context.route('**/api/family/photo-preview?**',route=>{
+    if(route.request().method()==='PUT'&&route.request().url().includes(jpeg.id)&&blockedPut++===0){
+      return route.fulfill({status:503});
+    }
+    return route.continue();
+  });
+  async function visibleImage(locator){
+    await locator.scrollIntoViewIfNeeded();
+    await locator.waitFor({state:'visible',timeout:30000});
+    await page.waitForFunction(image=>image.complete&&image.naturalWidth>0,await locator.elementHandle());
+    return locator.evaluate(image=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=canvas.height=1;
+      const ctx=canvas.getContext('2d');
+      ctx.drawImage(image,0,0,1,1);
+      return {width:image.naturalWidth,pixel:[...ctx.getImageData(0,0,1,1).data]};
+    });
+  }
+  await page.goto(origin+'/family?lang=en');
+  for(const fixture of images){
+    const tile=page.getByRole('button',{name:'Open '+fixture.name,exact:true});
+    await tile.scrollIntoViewIfNeeded();
+    const actual=await visibleImage(tile.locator('img'));
+    if(!['image/heic','image/heif'].includes(fixture.mimeType)){
+      assert.ok(actual.pixel[2]>150&&actual.pixel[3]===255,fixture.name+' should visibly render blue');
+    }
+    if(['image/jpeg','image/png','image/webp'].includes(fixture.mimeType))assert.equal(actual.width,480);
+    const original=files.find(f=>f.name===fixture.name);
+    const download=await fetch(origin+'/api/family/media/'+original.id+'?download=1',{headers:auth});
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()),fixture.buffer);
+  }
+  assert.equal(failOnce,false);
+  assert.ok(blockedPut>0);
+  const tile=page.getByRole('button',{name:'Open '+jpeg.name,exact:true});
+  await tile.click();
+  const full=await visibleImage(page.locator('.memory-viewer[open] img.viewer-media'));
+  assert.equal(full.width,800);
+  assert.ok(full.pixel[2]>150);
+  await page.getByRole('button',{name:'♡ Favorite',exact:true}).click();
+  await page.getByRole('button',{name:'♥ Favorited',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+
+  for(const label of ['Timeline','Favorites','All Memories']){
+    await page.getByRole('button',{name:label,exact:true}).click();
+    await tile.scrollIntoViewIfNeeded();
+    assert.equal((await visibleImage(tile.locator('img'))).width,480);
+  }
+  await page.locator('#search').fill(jpeg.name);
+  assert.equal((await visibleImage(tile.locator('img'))).width,480);
+  await page.goto(origin+'/family-memorial.html?lang=en');
+  const memorial=page.locator('#galleryPicker img[alt="fixture.jpeg"]');
+  assert.equal((await visibleImage(memorial)).width,480);
+
+  await page.reload();
+  assert.equal((await visibleImage(memorial)).width,480);
+  const thumbnail=origin+'/api/family/media/'+jpeg.id+'?preview=1&only=1&thumbnail=1';
+  await page.waitForFunction(async url=>(await fetch(url)).ok,thumbnail);
+  assert.equal((await fetch(thumbnail)).status,401);
+  console.log('PASS: JPEG, PNG, WebP, HEIC, HEIF, GIF, BMP and AVIF visibly decoded. Full-size viewer, original bytes, persisted private thumbnail and transient error recovery verified.');
+}finally{
+  await browser?.close();
+  await stop();
+}

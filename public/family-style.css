@@ -80,3 +80,6 @@
   font-size: 18px;
   pointer-events: none;
 }
+
+.memory-viewer .viewer-media[hidden]{display:none}
+.memory-tile .tile-placeholder{padding:6px;font-size:.8rem}

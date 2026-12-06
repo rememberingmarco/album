@@ -1,5 +1,5 @@
 import {t, localizeFamilyPage} from './family-language.js';
-import {photoUrl} from './photo-preview-policy.js';
+import {fullPhoto} from './family-photo-previews.js';
 
 let loading;
 function library(){
@@ -59,10 +59,8 @@ async function boot(){
   window.addEventListener('beforeunload',e=>{if(saving){e.preventDefault();e.returnValue='';}});
   try{
     const Editor=await library();
-    let source='/api/family/media/'+encodeURIComponent(id);
-    const probe=new Image();
-    probe.src=source;
-    try{await probe.decode();}catch{source=photoUrl(id);}
+    const source=URL.createObjectURL(await fullPhoto(id,{originalFirst:true}));
+    window.addEventListener('pagehide',event=>{if(!event.persisted)URL.revokeObjectURL(source);});
     instance=new Editor(host,{source,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
       if(saving)return;
       try{const blob=await imageBlob(image);await send(blob,crypto.randomUUID());}

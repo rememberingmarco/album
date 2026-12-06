@@ -65,12 +65,27 @@ jobs:
             ORDER BY s.created DESC LIMIT 12`}))[0];
           const galleryReport=[];
           for(const row of gallery){
-            const result={kind:row.kind,previewStored:false};
+            const result={kind:row.kind,mime:row.mime,previewStored:false};
             const original=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+row.object_key,{headers:{...headers,Range:'bytes=0-1'}});
             result.originalStored=original.status===206
               ? original.headers.get('content-range')==='bytes 0-1/'+row.size
               : original.ok&&Number(original.headers.get('content-length'))===row.size;
             await original.body?.cancel();
+            if(row.kind==='photo'&&result.originalStored&&row.size<=16*1024*1024){
+              const full=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+row.object_key,{headers});
+              assert.equal(full.status,200,'Stored photo body unavailable');
+              const bytes=Buffer.from(await full.arrayBuffer());
+              assert.equal(bytes.length,row.size,'Stored photo body has unexpected length');
+              result.storageMime=full.headers.get('content-type')?.split(';')[0];
+              if(['image/jpeg','image/png','image/webp','image/gif','image/bmp'].includes(row.mime)){
+                try{
+                  execFileSync('ffmpeg',['-v','error','-xerror','-i','pipe:0','-frames:v','1','-f','null','-'],{
+                    input:bytes,timeout:10000,stdio:['pipe','ignore','ignore']
+                  });
+                  result.storageOriginalDecodes=true;
+                }catch{result.storageOriginalDecodes=false;}
+              }
+            }
             if(row.preview_key){
               const preview=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+row.preview_key,{headers:{...headers,Range:'bytes=0-1'}});
               result.previewStored=preview.status===206

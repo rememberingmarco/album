@@ -4,7 +4,7 @@ import {devices,webkit} from 'playwright';
 const origin='https://marcoforever.com';
 const password=process.env.FAMILY_QA_PASSWORD;
 if(!password){
-  console.log('Signed-in production acceptance is waiting for the FAMILY_QA_PASSWORD repository secret.');
+  console.log('SKIPPED: signed-in production acceptance needs the temporary family credential.');
   process.exit(0);
 }
 const authorization='Basic '+Buffer.from('family:'+password).toString('base64');
@@ -16,6 +16,10 @@ const archive=await authenticated.json();
 assert.ok(Array.isArray(archive.submissions),'The authenticated archive must return submissions.');
 
 console.log('PASS: production credential accepted by the archive API and anonymous access denied.');
+const activePhotos=archive.submissions.flatMap(submission=>submission.files||[])
+  .filter(file=>file.mime.startsWith('image/')&&file.size>0&&!file.trashed);
+const sampledPhotos=activePhotos.slice(0,3);
+const sampledIds=new Set(sampledPhotos.map(file=>file.id));
 const browser=await webkit.launch();
 let stage='browser setup';
 try{
@@ -30,7 +34,7 @@ try{
     if(['/api/family/photo-preview','/api/family/photo-text','/api/family/transcript'].includes(url.pathname)&&!url.searchParams.has('file')){
       return route.fulfill({json:{files:[]}});
     }
-    if(url.pathname.startsWith('/api/family/media/')&&url.searchParams.get('only')!=='1')return route.abort();
+    if(url.pathname.startsWith('/api/family/media/')&&!sampledIds.has(url.pathname.split('/').pop()))return route.fulfill({status:404});
     const result=await route.fetch({headers:{...request.headers(),authorization},maxRedirects:0,timeout:15000});
     try{
       if(result.status()>=300&&result.status()<400)return await route.abort();
@@ -47,13 +51,20 @@ try{
   await page.getByRole('button',{name:'All Memories'}).waitFor();
   stage='archive results';
   await page.waitForFunction(()=>/^(\d+ memories|\d+ stories)$/.test(document.querySelector('#archiveStatus')?.textContent||''));
-  const tiles=page.locator('.memory-tile');
-  if(await tiles.count()){
-    stage='archive viewer';
-    await tiles.first().click();
-    await page.locator('.memory-viewer[open]').waitFor();
-    await page.getByRole('button',{name:'Close',exact:true}).click();
+  stage='visible photo tiles';
+  assert.ok(sampledPhotos.length,'No active production photos are available to verify.');
+  for(const photo of sampledPhotos){
+    const tile=page.locator('[data-memory-id="'+photo.id+'"]');
+    await tile.scrollIntoViewIfNeeded();
+    await tile.locator('img').waitFor({state:'visible',timeout:30000});
+    assert.ok(await tile.locator('img').evaluate(image=>image.complete&&image.naturalWidth>0));
   }
+  stage='visible full-size photograph';
+  await page.locator('[data-memory-id="'+sampledPhotos[0].id+'"]').click();
+  const displayed=page.locator('.memory-viewer[open] img.viewer-media');
+  await displayed.waitFor({state:'visible',timeout:30000});
+  assert.ok(await displayed.evaluate(image=>image.complete&&image.naturalWidth>0));
+  await page.getByRole('button',{name:'Close',exact:true}).click();
   for(const view of ['Timeline','Favorites','Albums','Montage','All Memories']){
     stage=view+' view';
     const button=page.getByRole('button',{name:view,exact:true});
@@ -66,7 +77,7 @@ try{
   stage='private memorial draft';
   assert.equal((await page.goto(origin+'/family-memorial.html'))?.status(),200,'The private memorial editor did not open.');
   await page.getByText('Private draft ready.',{exact:true}).waitFor();
-  const firstFile=archive.submissions.flatMap(submission=>submission.files||[]).find(file=>file.size>0&&!file.trashed);
+  const firstFile=sampledPhotos[0];
   if(firstFile){
     stage='original range';
     const end=Math.min(31,firstFile.size-1);
@@ -76,7 +87,7 @@ try{
     assert.ok([200,206].includes(response.status),'An authorized original range could not be read.');
     assert.equal((await response.arrayBuffer()).byteLength,end+1,'The authorized original range returned an unexpected byte count.');
   }
-  console.log('PASS: signed-in production iPhone-profile WebKit, archive viewer and navigation, private importer, memorial draft and original access.');
+  console.log('PASS: signed-in production iPhone-profile WebKit, decoded production photographs in the gallery and full-size viewer, navigation, private importer, memorial draft and original access.');
 }catch{
   console.error('Signed-in Safari acceptance failed at '+stage+'. Browser details are suppressed to keep the family archive private.');
   process.exitCode=1;

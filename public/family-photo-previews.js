@@ -1,4 +1,4 @@
-import {MAX_PREVIEW_BYTES, photoUrl} from './photo-preview-policy.js';
+import {MAX_PREVIEW_BYTES, MAX_VIDEO_THUMBNAIL_BYTES, needsCompatiblePreview, photoUrl} from './photo-preview-policy.js';
 
 const service = '/api/family/photo-preview';
 let backfillRunning = false;
@@ -23,20 +23,20 @@ async function decode(blob) {
   }
 }
 
-export async function encodePreview(blob) {
+export async function encodePreview(blob, compact = false) {
   const {image, width, height, release} = await decode(blob);
   const canvas = document.createElement('canvas');
   try {
     const context = canvas.getContext('2d', {alpha: false});
-    for (const edge of [2048, 1536, 1024]) {
+    for (const edge of compact ? [THUMBNAIL_EDGE, 320, 240] : [2048, 1536, 1024]) {
       const scale = Math.min(1, edge / Math.max(width, height));
       canvas.width = Math.max(1, Math.round(width * scale));
       canvas.height = Math.max(1, Math.round(height * scale));
       context.fillStyle = '#fff';
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const preview = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
-      if (preview?.size && preview.size <= MAX_PREVIEW_BYTES) return preview;
+      const preview = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', compact ? 0.78 : 0.86));
+      if (preview?.size && preview.size <= (compact ? MAX_VIDEO_THUMBNAIL_BYTES : MAX_PREVIEW_BYTES)) return preview;
     }
     throw Error('Unable to encode a compatible preview');
   } finally {
@@ -45,19 +45,63 @@ export async function encodePreview(blob) {
   }
 }
 
-function prepare(item) {
-  if (preparing.has(item.id)) return preparing.get(item.id);
+const originalUrl = id => '/api/family/media/' + encodeURIComponent(id);
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function readImage(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const response = await fetch(url, {credentials: 'same-origin', signal: controller.signal});
+    if (!response.ok || !response.headers.get('Content-Type')?.startsWith('image/')) {
+      await response.body?.cancel();
+      throw Object.assign(Error('Photograph unavailable'), {status: response.status});
+    }
+    return await response.blob();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function prepare(id, repair = false) {
+  if (preparing.has(id)) return preparing.get(id);
   const result = (async () => {
-    const original = await fetch('/api/family/media/' + encodeURIComponent(item.id));
-    if (!original.ok) return;
-    const image = await encodePreview(await original.blob());
-    const saved = await fetch(service + '?file=' + encodeURIComponent(item.id), {
+    const original = await readImage(originalUrl(id));
+    const compact = !needsCompatiblePreview({mime: original.type, size: original.size});
+    const image = await encodePreview(original, compact);
+    // A storage failure must never hide the preview already decoded on this device.
+    const saved = fetch(service + '?file=' + encodeURIComponent(id) +
+      (compact ? '&kind=thumbnail' : '') + (repair ? '&repair=1' : ''), {
       method: 'PUT', headers: {'Content-Type': 'image/jpeg'}, body: image
-    });
-    if (saved.ok) document.dispatchEvent(new CustomEvent('photo-preview-ready', {detail: item.id}));
-  })().finally(() => preparing.delete(item.id));
-  preparing.set(item.id, result);
+    }).catch(() => {});
+    if (!compact && !repair) await saved;
+    return image;
+  })().finally(() => preparing.delete(id));
+  preparing.set(id, result);
   return result;
+}
+
+export async function fullPhoto(id, {originalFirst = false} = {}) {
+  const original = originalUrl(id);
+  const paths = originalFirst ? [original, photoUrl(id)] : [photoUrl(id), original];
+  let undecoded;
+  for (const url of paths) {
+    try {
+      const blob = await readImage(url);
+      undecoded = blob;
+      const local = URL.createObjectURL(blob);
+      try {
+        const probe = new Image();
+        probe.src = local;
+        await probe.decode();
+        return blob;
+      } finally { URL.revokeObjectURL(local); }
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) throw error;
+    }
+  }
+  if (undecoded) return encodePreview(undecoded);
+  throw Error('Photograph unavailable');
 }
 
 async function frameAt(url) {
@@ -136,6 +180,7 @@ const previewJobs = new WeakMap();
 const waiting = new Map();
 const queue = [];
 const recentImages = new Map();
+const displayedImages = new Map();
 const cachedImages = new Map();
 const CACHE_BYTES = 8 * 1024 * 1024;
 let cacheSize = 0;
@@ -153,16 +198,22 @@ const nearViewport = typeof IntersectionObserver === 'function'
     }, {rootMargin: '320px 0px'})
   : null;
 
-if (nearViewport) {
+if (typeof MutationObserver === 'function') {
   const removeDisconnected = new MutationObserver(() => {
+    for (const [image, url] of displayedImages) {
+      if (!image.isConnected) {
+        URL.revokeObjectURL(url);
+        displayedImages.delete(image);
+      }
+    }
     for (const target of waiting.keys()) {
       if (!target.isConnected) {
         waiting.delete(target);
-        nearViewport.unobserve(target);
+        nearViewport?.unobserve(target);
       }
     }
   });
-  removeDisconnected.observe(document.body, {childList: true, subtree: true});
+  removeDisconnected.observe(document.documentElement, {childList: true, subtree: true});
 }
 
 function queuePreview(job) {
@@ -182,7 +233,19 @@ function pumpPreviews() {
   }
 }
 
-async function readPreview(url) {
+function storeImage(url, image) {
+  if (image.size > CACHE_BYTES || cachedImages.has(url)) return;
+  while (cacheSize + image.size > CACHE_BYTES && cachedImages.size) {
+    const [oldest, previous] = cachedImages.entries().next().value;
+    cachedImages.delete(oldest);
+    cacheSize -= previous.size;
+  }
+  cachedImages.set(url, image);
+  cacheSize += image.size;
+}
+
+function readPreview(job) {
+  const {url, id, thumbnail, full} = job;
   const cached = cachedImages.get(url);
   if (cached) {
     cachedImages.delete(url);
@@ -191,22 +254,13 @@ async function readPreview(url) {
   }
   if (recentImages.has(url)) return recentImages.get(url);
   const task = (async () => {
-    const response = await fetch(url, {credentials: 'same-origin', signal: AbortSignal.timeout(20000)});
-    if (!response.ok || !response.headers.get('Content-Type')?.startsWith('image/')) {
-      await response.body?.cancel();
-      throw Error('Preview unavailable');
+    if (full) return fullPhoto(id);
+    try {
+      return await readImage(url);
+    } catch (error) {
+      if (thumbnail && error.status === 404) return prepare(id, true);
+      throw error;
     }
-    const image = await response.blob();
-    if (image.size <= CACHE_BYTES) {
-      while (cacheSize + image.size > CACHE_BYTES && cachedImages.size) {
-        const [oldest, previous] = cachedImages.entries().next().value;
-        cachedImages.delete(oldest);
-        cacheSize -= previous.size;
-      }
-      cachedImages.set(url, image);
-      cacheSize += image.size;
-    }
-    return image;
   })().finally(() => recentImages.delete(url));
   recentImages.set(url, task);
   return task;
@@ -214,32 +268,55 @@ async function readPreview(url) {
 
 async function deliverPreview(job) {
   const {image, url} = job;
-  try {
-    const blob = await readPreview(url);
-    if (!image.isConnected || previewJobs.get(image) !== job) return;
-    const local = URL.createObjectURL(blob);
+  const current = () => image.isConnected && previewJobs.get(image) === job;
+  let decodeFailed = false;
+  for (let attempt = 0; attempt < 3 && current(); attempt++) {
     try {
-      image.loading = 'eager';
-      image.src = local;
-      await image.decode();
-    } finally {
-      URL.revokeObjectURL(local);
+      const blob = await (job.thumbnail && decodeFailed ? prepare(job.id, true) : readPreview(job));
+      if (!current()) return;
+      const local = URL.createObjectURL(blob);
+      try {
+        image.loading = 'eager';
+        image.src = local;
+        try { await image.decode(); } catch (error) { decodeFailed = true; throw error; }
+        if (current()) {
+          const previous = displayedImages.get(image);
+          if (previous) URL.revokeObjectURL(previous);
+          displayedImages.set(image, local);
+          storeImage(url, blob);
+          image.dispatchEvent(new Event('preview-loaded'));
+        }
+        return;
+      } finally {
+        if (displayedImages.get(image) !== local) URL.revokeObjectURL(local);
+      }
+    } catch (error) {
+      const invalid = cachedImages.get(url);
+      if (invalid) {
+        cachedImages.delete(url);
+        cacheSize -= invalid.size;
+      }
+      if ([401, 403, 404].includes(error.status) || attempt === 2) break;
+      await pause(300 * (attempt + 1));
     }
-  } catch {
-    if (image.isConnected && previewJobs.get(image) === job) image.dispatchEvent(new Event('error'));
   }
+  if (current()) image.dispatchEvent(new Event('preview-unavailable'));
 }
 
-export function previewImage(image, id, {onlyPrepared = false, ready = false} = {}) {
+export function previewImage(image, id, {onlyPrepared = false, ready = false, thumbnail = false} = {}) {
   image.dataset.previewFile = id;
   image.dataset.onlyPrepared = onlyPrepared ? '1' : '';
+  image.dataset.thumbnail = thumbnail ? '1' : '';
   const job = {
-    image,
-    url: photoUrl(id) + (onlyPrepared ? '&only=1' : '') + (ready ? '&ready=1' : '')
+    id, image, thumbnail, full: !onlyPrepared && !thumbnail,
+    url: photoUrl(id) + (onlyPrepared || thumbnail ? '&only=1' : '') +
+      (thumbnail ? '&thumbnail=1' : '') + (ready ? '&ready=1' : '')
   };
   previewJobs.set(image, job);
   const parent = image.parentElement;
-  if (image.loading === 'lazy' && parent && nearViewport) {
+  if (job.full && image.loading !== 'lazy') {
+    queueMicrotask(() => void deliverPreview(job));
+  } else if (image.loading === 'lazy' && parent && nearViewport) {
     waiting.set(parent, job);
     nearViewport.observe(parent);
   } else {
@@ -249,8 +326,8 @@ export function previewImage(image, id, {onlyPrepared = false, ready = false} = 
 
 if (typeof document !== 'undefined') document.addEventListener('photo-preview-ready', ({detail: id}) => {
   for (const image of document.querySelectorAll('img[data-preview-file]')) {
-    if (image.dataset.previewFile === id) {
-      previewImage(image, id, {onlyPrepared: image.dataset.onlyPrepared === '1', ready: true});
+    if (image.dataset.previewFile === id && image.dataset.onlyPrepared === '1') {
+      previewImage(image, id, {onlyPrepared: true, ready: true});
     }
   }
 });
@@ -261,7 +338,7 @@ export async function prepareArchivePreviews() {
   if (backfillRunning || document.visibilityState !== 'visible') return;
   backfillRunning = true;
   try {
-    for (const [kind, create] of [['photo', prepare], ['video', prepareVideo]]) {
+    for (const [kind, create] of [['photo', file => prepare(file.id)], ['video', prepareVideo]]) {
       let cursor = '';
       while (document.visibilityState === 'visible') {
         const response = await fetch(service + '?kind=' + kind + '&after=' + encodeURIComponent(cursor));

@@ -368,6 +368,7 @@ async function familyList(env,url,semanticScores=null){
 // separate private keys, are never indexed as new memories, and have no public route.
 async function photoPreview(req,env,url){
   const video=url.searchParams.get('kind')==='video';
+  const compact=url.searchParams.get('kind')==='thumbnail';
   const candidate=video?"f.mime LIKE 'video/%' AND f.size>0":PREVIEW_CANDIDATE;
   if(req.method==='GET'){
     const files=await all(env,"SELECT f.id,f.size FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id WHERE "+candidate+" AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND p.file_id IS NULL AND f.id>? ORDER BY f.id LIMIT 12",url.searchParams.get('after')||'');
@@ -375,13 +376,21 @@ async function photoPreview(req,env,url){
   }
   requireThat(req.method==='PUT'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
   const id=url.searchParams.get('file');
-  const file=await first(env,"SELECT f.id,f.mime,f.size,p.state AS preview_state FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id WHERE f.id=? AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0",id);
-  requireThat(file&&(video?file.mime.startsWith('video/')&&file.size>0:needsCompatiblePreview(file)),'not_found',404);
-  if(file.preview_state==='ready')return json({ok:true});
-  requireThat(!file.preview_state,'try_again',409);
+  const file=await first(env,"SELECT f.id,f.mime,f.size,p.state AS preview_state,p.object_key AS preview_key,p.size AS preview_size FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id WHERE f.id=? AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0",id);
+  requireThat(file&&file.size>0&&(video?file.mime.startsWith('video/'):
+    file.mime.startsWith('image/')&&compact!==needsCompatiblePreview(file)),'not_found',404);
+  if(file.preview_state==='ready'){
+    if(url.searchParams.get('repair')!=='1')return json({ok:true});
+    const stored=await env.MEDIA.head(file.preview_key);
+    if(stored)return json({ok:true});
+  }else requireThat(!file.preview_state,'try_again',409);
   requireThat(req.headers.get('Content-Type')==='image/jpeg','unsupported');
-  const bytes=await bounded(req,video?MAX_VIDEO_THUMBNAIL_BYTES:MAX_PREVIEW_BYTES);
+  const bytes=await bounded(req,video||compact?MAX_VIDEO_THUMBNAIL_BYTES:MAX_PREVIEW_BYTES);
   requireThat(bytes.length>12&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255&&bytes.at(-2)===255&&bytes.at(-1)===217,'unsupported');
+  if(file.preview_state==='ready'){
+    const removed=await run(env,"DELETE FROM photo_previews WHERE file_id=? AND object_key=? AND state='ready'",id,file.preview_key);
+    requireThat(removed.meta.changes===1,'try_again',409);
+  }
   return savePreparedJpeg(env,id,bytes,'photo_previews');
 }
 async function savePreparedJpeg(env,id,bytes,table){
@@ -415,7 +424,7 @@ async function recoverPhotoPreviews(env,table='photo_previews'){
 const OCR_VERSION=1;
 async function photoText(req,env,url){
   if(req.method==='GET'){
-    const files=await all(env,"SELECT f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready' LEFT JOIN memory_photo_text o ON o.file_id=f.id WHERE f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND f.id>? AND (o.file_id IS NULL OR o.version<?) AND f.mime LIKE 'image/%' AND (p.file_id IS NOT NULL OR (f.mime IN ("+PREVIEW_TYPES_SQL+") AND f.size BETWEEN 1 AND "+ORIGINAL_AI_BYTES+")) ORDER BY f.id LIMIT 12",url.searchParams.get('after')||'',OCR_VERSION);
+    const files=await all(env,"SELECT f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready' AND ("+PREVIEW_CANDIDATE+") LEFT JOIN memory_photo_text o ON o.file_id=f.id WHERE f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND f.id>? AND (o.file_id IS NULL OR o.version<?) AND f.mime LIKE 'image/%' AND (p.file_id IS NOT NULL OR (f.mime IN ("+PREVIEW_TYPES_SQL+") AND f.size BETWEEN 1 AND "+ORIGINAL_AI_BYTES+")) ORDER BY f.id LIMIT 12",url.searchParams.get('after')||'',OCR_VERSION);
     return json({files});
   }
   requireThat(req.method==='PUT'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
@@ -539,7 +548,7 @@ async function runVisualIndex(env){
   const usage=await first(env,'SELECT neurons,uncertain,in_flight FROM memory_ai_usage WHERE day=?',day);
   if(usage&&(usage.uncertain||usage.in_flight||usage.neurons>=maxDailyNeurons))return {processed:0,deferred:true};
   const retryBefore=now()-3600000,staleBefore=now()-15*60*1000;
-  const files=await all(env,"SELECT f.id,CASE WHEN p.file_id IS NULL THEN f.mime ELSE 'image/jpeg' END AS mime,COALESCE(p.size,f.size) AS size,f.state,COALESCE(p.object_key,f.object_key) AS object_key,COALESCE(m.trashed,0) AS trashed FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready' WHERE f.state='complete' AND s.status IN ('submitted','partial') AND f.mime LIKE 'image/%' AND (p.file_id IS NOT NULL OR (f.mime IN ("+PREVIEW_TYPES_SQL+") AND f.size BETWEEN 1 AND "+ORIGINAL_AI_BYTES+")) AND COALESCE(m.trashed,0)=0 AND (v.file_id IS NULL OR (v.state='failed' AND (v.version<? OR v.updated<?)) OR (v.state='processing' AND v.updated<?)) ORDER BY f.id LIMIT 5",INDEX_VERSION,retryBefore,staleBefore);
+  const files=await all(env,"SELECT f.id,CASE WHEN p.file_id IS NULL THEN f.mime ELSE 'image/jpeg' END AS mime,COALESCE(p.size,f.size) AS size,f.state,COALESCE(p.object_key,f.object_key) AS object_key,COALESCE(m.trashed,0) AS trashed FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready' AND ("+PREVIEW_CANDIDATE+") WHERE f.state='complete' AND s.status IN ('submitted','partial') AND f.mime LIKE 'image/%' AND (p.file_id IS NOT NULL OR (f.mime IN ("+PREVIEW_TYPES_SQL+") AND f.size BETWEEN 1 AND "+ORIGINAL_AI_BYTES+")) AND COALESCE(m.trashed,0)=0 AND (v.file_id IS NULL OR (v.state='failed' AND (v.version<? OR v.updated<?)) OR (v.state='processing' AND v.updated<?)) ORDER BY f.id LIMIT 5",INDEX_VERSION,retryBefore,staleBefore);
   let processed=0;
   for(const f of files){
     if(!eligibleImage(f))continue;
@@ -912,7 +921,7 @@ async function photoDateSuggestion(req,env,url){
  requireThat(productionIndexingEnabled(env),'ai_unavailable',503);
  const data=await readJson(req);
  requireThat(typeof data.file_id==='string'&&typeof data.context==='string'&&data.context.length<=3000,'invalid_request');
- const f=await first(env,"SELECT f.id,f.state,CASE WHEN p.file_id IS NULL THEN f.mime ELSE 'image/jpeg' END AS mime,COALESCE(p.size,f.size) AS size,COALESCE(p.object_key,f.object_key) AS object_key,COALESCE(m.trashed,0) AS trashed FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready' WHERE f.id=? AND f.mime LIKE 'image/%' AND s.status IN ('submitted','partial')",data.file_id);
+ const f=await first(env,"SELECT f.id,f.state,CASE WHEN p.file_id IS NULL THEN f.mime ELSE 'image/jpeg' END AS mime,COALESCE(p.size,f.size) AS size,COALESCE(p.object_key,f.object_key) AS object_key,COALESCE(m.trashed,0) AS trashed FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready' AND ("+PREVIEW_CANDIDATE+") WHERE f.id=? AND f.mime LIKE 'image/%' AND s.status IN ('submitted','partial')",data.file_id);
  requireThat(eligibleImage(f),'unsupported_photo',400);
  const object=await env.MEDIA.get(f.object_key);requireThat(object&&object.size===f.size,'not_found',404);
  const bytes=new Uint8Array(await new Response(object.body).arrayBuffer());
@@ -1280,7 +1289,7 @@ async function media(req,env,url){
   const download=url.searchParams.get('download')==='1';
   const onlyPreview=url.searchParams.get('only')==='1';
   if(!download&&url.searchParams.get('preview')==='1'&&
-    (f.mime.startsWith('image/')||(onlyPreview&&f.mime.startsWith('video/')))){
+    ((f.mime.startsWith('image/')&&(onlyPreview||needsCompatiblePreview(f)))||(onlyPreview&&f.mime.startsWith('video/')))){
     const preview=await first(env,"SELECT object_key,size FROM photo_previews WHERE file_id=? AND state='ready'",f.id);
     if(preview){
       const head=req.method==='HEAD';
@@ -1381,7 +1390,7 @@ export default {
       const path=p==='/'||p==='/contribute'?'/index.html':p==='/family'||p==='/family/'?'/family.html':p;
       const asset=await env.ASSETS.fetch(new Request(new URL(path,url.origin),{method:req.method}));
       const headers=new Headers(asset.headers);for(const [k,v] of Object.entries(security))headers.set(k,v);
-      if(path==='/family.html'||path==='/family-memorial.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"));
+      if(path==='/family.html'||path==='/family-memorial.html'||path==='/family-photo-editor.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"));
       if(path==='/vendor/ocr/worker.min.js')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"));
       if(path==='/family-photo-editor.html')headers.set('Content-Security-Policy',headers.get('Content-Security-Policy').replace("style-src 'self'","style-src 'self' 'unsafe-inline'"));
       return new Response(asset.body,{status:asset.status,headers});
