@@ -67,8 +67,51 @@ try{
  await gallery.locator('.memory-tile').first().waitFor();assert.equal(await gallery.locator('.media-item').count(),expectedFiles);
  await gallery.getByRole('button',{name:'Open qa.png'}).click();
  assert.match(await gallery.locator('.archive-context').innerText(),/Summer 2015/);
+ const datingRoute='**/api/family/photo-date';
+ const dateContexts=[];
+ await gallery.route(datingRoute,route=>{
+   const request=route.request().postDataJSON();
+   dateContexts.push(request.context);
+   assert.equal(request.file_id,p.id);
+   return route.fulfill({json:dateContexts.length===1
+     ? {estimate:'',evidence:'The first synthetic response abstains.'}
+     : {estimate:'2012-2014',evidence:'The synthetic response uses the additional event context.'}});
+ });
+ await gallery.locator('.memory-viewer[open] .memory-menu summary').click();
+ await gallery.getByRole('button',{name:'Edit details',exact:true}).click();
+ const editor=gallery.locator('.album-dialog[open]');
+ const dateField=editor.getByLabel('When was this taken?');
+ await editor.getByRole('button',{name:'Ask AI',exact:true}).click();
+ await editor.getByText('No reliable estimate',{exact:true}).waitFor();
+ await editor.getByRole('button',{name:'Decline',exact:true}).click();
+ assert.equal(await dateField.inputValue(),'Summer 2015');
+ await editor.getByRole('button',{name:'Ask AI',exact:true}).click();
+ await editor.getByRole('button',{name:'Add context and reconsider'}).click();
+ await editor.getByLabel('Additional dating context').fill('Synthetic event opened in 2012');
+ await editor.getByRole('button',{name:'Reconsider with context'}).click();
+ await editor.getByText('Suggested period: 2012-2014',{exact:true}).waitFor();
+ assert.match(dateContexts.at(-1),/Synthetic event opened in 2012/);
+ const acceptEstimate=editor.getByRole('button',{name:'Accept estimate'});
+ gallery.once('dialog',dialog=>dialog.dismiss());
+ await acceptEstimate.click();
+ assert.equal(await dateField.inputValue(),'Summer 2015');
+ gallery.once('dialog',dialog=>dialog.accept());
+ await acceptEstimate.click();
+ assert.equal(await dateField.inputValue(),'2012-2014');
+ async function savedPhoto(){
+   const archive=await (await fetch(origin+'/api/family',{headers:auth})).json();
+   return archive.submissions.flatMap(submission=>submission.files).find(file=>file.id===p.id);
+ }
+ assert.equal((await savedPhoto()).date_source,'contributor');
+ await editor.getByRole('button',{name:'Save details',exact:true}).click();
+ await editor.waitFor({state:'detached'});
+ const edited=await savedPhoto();
+ assert.equal(edited.date_source,'ai_estimate');
+ assert.equal(edited.context.approximate_date,'2012-2014');
+ assert.equal(edited.context.location,'Test location');
+ await gallery.unroute(datingRoute);
+ console.log('PASS: dating abstention, decline, reconsideration, confirmed replacement and provenance on save');
  if(safari){
-   await gallery.getByRole('button',{name:'Close',exact:true}).click();
    await gallery.getByRole('button',{name:'Open qa.heic'}).click();
    await gallery.waitForFunction(()=>document.querySelector('.memory-viewer[open] img.viewer-media')?.naturalWidth>0);
    console.log('PASS: iPhone-profile WebKit displays the HEIC in the private viewer');
