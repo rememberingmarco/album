@@ -1,0 +1,63 @@
+name: Verify Marco domain across public DNS
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/domain-diagnostics.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read-only DNS and HTTPS checks
+        shell: bash
+        run: |
+          set +e
+          host=marcoforever.com
+          echo "UTC: $(date -u)"
+          echo "=== Public DNS resolver comparison ==="
+          for resolver in 1.1.1.1 8.8.8.8 9.9.9.9; do
+            for type in NS A AAAA; do
+              echo "--- $resolver $type"
+              dig @"$resolver" "$host" "$type" +time=2 +tries=1 +noall +comments +answer
+            done
+          done
+          echo "=== DNS over HTTPS ==="
+          for type in NS A AAAA; do
+            echo "--- Google $type"
+            curl -sS --connect-timeout 5 --max-time 8 "https://dns.google/resolve?name=$host&type=$type" | jq -c '{Status,Answer}'
+            echo "--- Cloudflare $type"
+            curl -sS --connect-timeout 5 --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$host&type=$type" | jq -c '{Status,Answer}'
+          done
+          echo "=== Delegation and authoritative records ==="
+          dig @a.gtld-servers.net "$host" NS +time=3 +tries=1 +noall +authority +answer
+          for ns in ajay.ns.cloudflare.com kara.ns.cloudflare.com; do
+            for type in A AAAA; do
+              dig @"$ns" "$host" "$type" +time=2 +tries=1 +noall +comments +answer
+            done
+          done
+          echo "=== HTTPS and HTTP on normal runner resolver ==="
+          for url in "https://$host/" "http://$host/" "https://$host/api/config" "https://$host/family" "https://album.marcoarango1986.workers.dev/"; do
+            echo "--- $url"
+            curl -sS --connect-timeout 4 --max-time 10 -D /tmp/marco-headers -o /tmp/marco-body -w 'HTTP %{http_code}; remote %{remote_ip}; TLS verify %{ssl_verify_result}\n' "$url"
+            result=$?
+            if [ "$result" = 0 ]; then
+              grep -Ei '^(HTTP/|server:|location:|cf-ray:)' /tmp/marco-headers || true
+              if grep -q 'Marco Arango' /tmp/marco-body; then echo "Memorial content confirmed"; fi
+              if [[ "$url" == */api/config ]]; then jq -c '{enabled,mediaContext}' /tmp/marco-body; fi
+            fi
+          done
+          echo "=== HTTPS using each public IPv4 record directly ==="
+          for resolver in 1.1.1.1 8.8.8.8; do
+            for ip in $(dig @"$resolver" "$host" A +time=2 +tries=1 +short | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'); do
+              echo "--- $resolver -> $ip"
+              curl -sS --resolve "$host:443:$ip" --connect-timeout 4 --max-time 8 -o /tmp/marco-body -w 'HTTP %{http_code}; TLS verify %{ssl_verify_result}\n' "https://$host/"
+              if [ "$?" = 0 ] && grep -q 'Marco Arango' /tmp/marco-body; then echo "Memorial content confirmed"; fi
+            done
+          done
+          echo "=== TLS certificate on normal resolver ==="
+          timeout 12 openssl s_client -connect "$host:443" -servername "$host" -verify_hostname "$host" -verify_return_error </dev/null 2>/tmp/marco-tls | openssl x509 -noout -issuer -dates -ext subjectAltName
+          tail -8 /tmp/marco-tls
+          echo "Read-only diagnostic complete."
