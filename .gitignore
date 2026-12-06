@@ -6,3 +6,5 @@ node_modules/
 
 public/vendor/heic-to.js
 public/vendor/HEIC-TO-LICENSE.txt
+
+public/vendor/ocr/

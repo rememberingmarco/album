@@ -1,6 +1,6 @@
 # MarcoForever | Master roadmap
 
-**Current baseline: December 6, 2026.** This is the single controlling product and execution plan. [Development history](ROADMAP-HISTORY.md) preserves earlier decisions, releases, and troubleshooting records for reference; historical statuses do not supersede this plan. The public website remains in Gathering mode. Phase 1 photo compatibility is deployed and passed isolated browser and lifecycle acceptance. Phase 2 montage rights, soundtrack notes, original-file exports and date provenance are deployed after isolated acceptance. Multipart photo editing, linked photo versions and ordinary album ordering are implemented with isolated acceptance. Signed-in production and physical iPhone checks remain open. Continue the indexed retrieval and acceptance work alongside these checks. The sequence in Section 4 is the engineering continuation plan, not an additional set of owner-imposed gates.
+**Current baseline: December 6, 2026.** This is the single controlling product and execution plan. [Development history](ROADMAP-HISTORY.md) preserves earlier decisions, releases, and troubleshooting records for reference; historical statuses do not supersede this plan. The public website remains in Gathering mode. Phase 1 photo compatibility is deployed and passed isolated browser and lifecycle acceptance. Phase 2 montage rights, soundtrack notes, original-file exports and date provenance are deployed after isolated acceptance. Multipart photo editing, linked photo versions and ordinary album ordering have deployed after isolated verification. Phase 3 self-hosted bilingual OCR, caption tags and expanded semantic evidence have passed isolated tests. Signed-in production, physical iPhone and real provider acceptance remain open. The sequence in Section 4 is the engineering continuation plan, not an additional set of owner-imposed gates.
 
 ## 1. Purpose and infrastructure
 
@@ -72,7 +72,7 @@ Status meanings: **Verified** means observed working production behavior for the
 |---|---|---|
 | Public bilingual collection | Deployed; at least one real original upload previously verified | Desktop/iPhone recording, large/multiple uploads, recovery, bilingual interactions |
 | Private archive, contextual editing, supplied-name autocomplete, favorites, Timeline, Stories, Discover | Deployed | Authenticated browser behavior and preservation of context |
-| Albums, covers, recursive export, membership management | Deployed foundation. Ordinary album ordering implemented and isolated database tests passed. | Live release, authenticated reorder and large bulk scope; verify moves, removal and recursive downloads |
+| Albums, covers, recursive export, membership management | Ordinary album ordering released at 0c6d88bd after isolated database tests. | Authenticated reorder and large bulk scope; verify moves, removal and recursive downloads |
 | Bulk Import | Deployed; nested folder organization, browser-local checkpoints, idempotent batches, Web Locks and expired keyed recovery | Actual folder/drop/reload/concurrent cleanup and large-batch tests; legacy checkpoint compatibility; legitimate tribute authorization for private imports |
 | Storage, Trash, explicit deletion and backup | Deployed | Actual storage reconciliation, digest/cleanup/restore and portable backup completeness |
 | Exact duplicates | Deployed, SHA-256 streaming path | Runtime digest and signed-in review |
@@ -84,10 +84,10 @@ Status meanings: **Verified** means observed working production behavior for the
 | Automatic visual captions | Verified one of one eligible photos, zero failures after v3 correction | Larger/unsupported images, reliable retries, broader coverage, tags and discovery |
 | Caption search integration | Deployed; stale v1-only filter corrected | Interactive search and Discover |
 | On-demand AI dating | Deployed | Actual interactive acceptance, provenance and larger formats |
-| Semantic search | Deployed and synthetic multilingual relevance accepted | Actual production embeddings and query acceptance, large collection relevance/performance |
+| Semantic search | BGE-M3 deployed and synthetic multilingual relevance accepted at baseline. An updated compact index over captions, recognized text and supplied context passed isolated retrieval and quota fallback tests. | Updated production embedding coverage, signed-in queries and large collection performance |
 | Original JPEG EXIF date extraction | Bounded header parser deployed. Ranges, patch-only edits, accepted AI estimates and date provenance through exports verified in isolation. Unverified EXIF remains searchable evidence. | Live browser and metadata acceptance; additional formats and verified historical capture evidence |
 | HEIC/large-image compatibility | Deployed at 58fbc286; passed isolated desktop and mobile-viewport Chromium with actual HEIC, 12 MB multipart PNG and GIF. D1/R2 lifecycle tested separately, public anonymous denial confirmed. | Authenticated production and physical iPhone checks; unsupported device decodes can be retried from another family browser. |
-| OCR, audio/video transcription | Open | Phase 3, where feasible under approved privacy and cost policies |
+| OCR, audio/video transcription | Bilingual on-device OCR implemented and verified with a synthetic sign. Transcription remains open. | Hosted OCR release and archive coverage, handwriting accuracy, free-tier transcription and long audio/video chunking |
 | Comprehensive interactive acceptance and stewardship | Open | Phase 5 |
 
 Evidence at this baseline (do not repeat successful tests unnecessarily):
@@ -98,6 +98,7 @@ Evidence at this baseline (do not repeat successful tests unnecessarily):
 - [Publication fallback correction](https://github.com/rememberingmarco/album/actions/runs/47630000742), [sharing preview deployment](https://github.com/rememberingmarco/album/actions/runs/47630161156). No actual memorial publication authorized.
 - Compatible photo preview release 58fbc286: [hosted checks](https://github.com/rememberingmarco/album/actions/runs/47640420927), [production deploy](https://github.com/rememberingmarco/album/actions/runs/47640420946). Both passed. The live decoder license returned HTTP 200. Preview access required authentication; public contribution and approved image passed the deployment smoke tests.
 - Montage permission and date provenance release fb1a7eea: [hosted checks](https://github.com/rememberingmarco/album/actions/runs/47641009126), [production deploy](https://github.com/rememberingmarco/album/actions/runs/47641009137). Both passed.
+- Multipart photo editing and album ordering release 0c6d88bd: [hosted checks](https://github.com/rememberingmarco/album/actions/runs/47641541752), [production deploy](https://github.com/rememberingmarco/album/actions/runs/47641541720). Both passed.
 - Detailed historical checkpoint evidence is retained in ROADMAP-HISTORY.md. The latest deployment and the last semantic diagnostic were rechecked during the decision audit; no new production inference, upload or publication was performed.
 
 ## 4. Linear execution plan
@@ -134,7 +135,7 @@ The editor now sends edited copies through multipart storage with safe retry and
 
 **Exit:** Nontechnical family members can add, find, edit and organize memories, and the owner can assemble and export the permitted montage without needing optional future AI features.
 
-### Phase 3 | Complete automatic intelligence and retrieval
+### Phase 3 | Complete automatic intelligence and retrieval (active)
 
 - [ ] Verify actual caption indexing/search/Discover across prepared inputs. Preserve v3 captions and working search, reconcile failed/stale claims, missing receipts, scheduling throughput and quota deferral. Plain v3 captions are verified; separate AI tags are not fully established. Add useful tags and automatic content organization without mandatory family work. Verify related-photo discovery and existing visual similarity review with compatible formats and larger collections.
 - [ ] Verify production semantic embeddings and authenticated meaning-based retrieval, including bilingual queries, conventional keyword matches, unindexed/failed embedding behavior, trash exclusion, pagination, relevance and large collections. Preserve true vector retrieval, not synonym-only search. Incorporate relevant explicit context where practical without changing its authority. Do not repeat the accepted provider setup unnecessarily.
@@ -143,6 +144,10 @@ The editor now sends edited copies through multipart storage with safe retry and
 - [ ] Implement automatic private OCR for supported photos/images, including signage, posters, printed dates and handwriting where feasible. Store recognized text separately from verified human context; integrate search/Discover. Do not infer dates or identities automatically.
 - [ ] Evaluate available free transcription model/runtime support and privacy/licensing requirements; implement English/Spanish searchable audio and video transcription where feasible, using safe audio extraction and technical chunking. Preserve long original recordings within actual infrastructure/storage constraints. No arbitrary duration cap, automatic speaker identification, public transcripts or paid subscriptions.
 - [ ] Integrate OCR/transcripts into keyword and relevant semantic retrieval and Discover where practical. Track progress, retries, quota usage, provenance, trash and deletion. Validate supported formats and genuine provider limits without adding arbitrary user restrictions.
+
+Implementation and isolated evidence on December 6: the authenticated family browser loaded self-hosted Tesseract WebAssembly and English/Spanish training data, prepared a synthetic sign, stored recognized text and retrieved it by a query containing words in both languages. An apparent year in the sign remained searchable evidence while the capture date stayed unknown. Tesseract can misread handwriting and accents; retained results are never verified human context. The caption parser accepts labeled scene tags while keeping existing v3 captions and retrying stale work. Compact multilingual semantic vectors now include relevant supplied context and OCR where present. Regression tests verified semantic retrieval through a synthetic provider, keyword fallback during provider failure and accounting for missing usage receipts. Large-collection and actual production indexing checks remain open.
+
+Next: verify the OCR and retrieval release, then continue free-tier transcription, original metadata provenance, and privacy-safe public display preparation without changing the actual public mode.
 
 **Exit:** The archive quietly becomes more searchable through reliable chronology, visual descriptions, semantic retrieval, optional AI dating, recognized text and recordings where supported. Document specific genuine provider blockers and continue independent work rather than making families maintain an enrichment queue.
 

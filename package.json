@@ -5,10 +5,14 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "check": "node --check src/worker.js && node --check public/app.js && node --check public/family.js && node --check src/memorial.js && node --check public/family-memorial.js && node --check public/family-photo-editor.js && node --check public/family-import.js && node --check public/family-similarity.js && node --check src/semantic-search.js && node --check src/camera-date.js && node --check public/photo-preview-policy.js && node --check public/family-photo-previews.js"
+    "check": "node --check src/worker.js && node --check public/app.js && node --check public/family.js && node --check src/memorial.js && node --check public/family-memorial.js && node --check public/family-photo-editor.js && node --check public/family-import.js && node --check public/family-similarity.js && node --check src/semantic-search.js && node --check src/camera-date.js && node --check public/photo-preview-policy.js && node --check public/family-photo-previews.js && node --check public/family-ocr.js"
   },
   "devDependencies": {
     "wrangler": "^4.68.0",
-    "heic-to": "1.6.7"
+    "heic-to": "1.6.7",
+    "tesseract.js": "7.0.0",
+    "tesseract.js-core": "7.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/spa": "1.0.0"
   }
 }

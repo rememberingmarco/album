@@ -437,6 +437,46 @@ test('optional per-file context survives upload, completion and authorized expor
     assert.equal(await reserved(),before+bytes.length);
     assert.equal((await req('/api/family/media/'+editId,'GET',undefined,familyAuth)).status,200);
   });
+  await t.test('recognized text stays private evidence and semantic search still offers literal matches',async()=>{
+    const evidence='REUNIÓN FAMILIAR\nOakland Posters 2011';
+    const put=()=>req('/api/family/photo-text?file=oldfile','PUT',JSON.stringify({text:evidence,confidence:82}),familyAuth);
+    assert.equal((await req('/api/family/photo-text')).status,401);
+    assert.equal((await put()).status,200);
+    const current=await dateFile('oldfile');
+    assert.equal(current.recognized_text,evidence);
+    assert.equal(current.date_source,'cleared');
+    assert.equal(current.context.approximate_date,'');
+    assert.ok(current.categories.includes('gatherings'));
+    const search=await (await req('/api/family?q=posters%202011','GET',undefined,familyAuth)).json();
+    assert.ok(search.submissions.some(s=>s.files.some(f=>f.id==='oldfile')));
+    const modelEnv={
+      ...env,MEMORY_AI_ENABLED:'true',MEMORY_AI_LICENSE_ACCEPTED:'true',MEMORY_AI_PRIVACY_VERIFIED:'true',
+      MEMORY_AI_BUDGET_VERIFIED:'true',MEMORY_AI_ACCEPTANCE_PASSED:'true',MEMORY_AI_DAILY_NEURONS:'10000',
+      MEMORY_SEMANTIC_ENABLED:'true'
+    };
+    const embeddings=[];
+    modelEnv.AI={async run(model,input){
+      if(model.includes('vision'))return {response:'CAPTION: Blue water beside sand.\nTAGS: beach | sand | water',usage:{neurons:4}};
+      embeddings.push(input.text);
+      return {data:input.text.map(()=>[1,...Array(1023).fill(0)])};
+    }};
+    const scheduled=[];
+    await worker.scheduled({cron:'*/5 * * * *'},modelEnv,{waitUntil:p=>scheduled.push(p)});
+    await Promise.all(scheduled);
+    assert.ok(embeddings.flat().some(text=>text.includes('Oakland Posters')));
+    const indexed=sqlite.prepare("SELECT vector,version FROM memory_embeddings WHERE file_id='oldfile'").get();
+    assert.ok(indexed.vector.startsWith('f32:'));
+    assert.equal(indexed.version,2);
+    const invoke=async query=>{
+      const r=await worker.fetch(new Request(origin+'/api/family/semantic-search',{method:'POST',headers:{Origin:origin,Authorization:familyAuth,'Content-Type':'application/json'},body:JSON.stringify({query})}),modelEnv);
+      assert.equal(r.status,200,await r.clone().text());
+      return r.json();
+    };
+    assert.ok((await invoke('carteles antiguos')).submissions.some(s=>s.files.some(f=>f.id==='oldfile')));
+    modelEnv.AI={async run(){throw Error('Synthetic exhausted provider allocation');}};
+    assert.ok((await invoke('posters 2011')).submissions.some(s=>s.files.some(f=>f.id==='oldfile')));
+    assert.ok(sqlite.prepare("SELECT missing_receipts FROM memory_embedding_usage").get().missing_receipts>=2);
+  });
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });

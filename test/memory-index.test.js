@@ -49,6 +49,7 @@ test('plain captions are usable without JSON and structured legacy responses rem
  const {parseCaption}=await import('../src/memory-index.js');
  assert.deepEqual(parseCaption('A bicycle beside a tree.'),{description:'A bicycle beside a tree.',tags:[]});
  assert.deepEqual(parseCaption({description:'Beach',tags:['water']}),{description:'Beach',tags:['water']});
+ assert.deepEqual(parseCaption('CAPTION: People on a beach.\nTAGS: beach | sand | water'),{description:'People on a beach.',tags:['beach','sand','water']});
  assert.throws(()=>parseCaption(''));
 });
 

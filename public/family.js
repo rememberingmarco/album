@@ -1,3 +1,4 @@
+import {scanArchivePhotoText} from '/family-ocr.js';
 import {prepareArchivePreviews, previewImage} from '/family-photo-previews.js';
 import {needsCompatiblePreview, photoUrl} from '/photo-preview-policy.js';
 import {localPhotoHash,similarPairs} from '/family-similarity.js';
@@ -192,6 +193,7 @@ function openMemory(id){
     if(['albums','montage'].includes(view)&&activeAlbum&&!f.trashed&&f.mime.startsWith('image/')){const cover=node('button','Use as album cover','small-button');cover.onclick=async()=>{try{await albumAction({action:'cover',album_id:activeAlbum,file_id:f.id});dialog.close();}catch{error.textContent='Unable to set cover.';}};actions.append(cover);}
     if(['albums','montage'].includes(view)&&activeAlbum){const remove=node('button','Remove from album','small-button');remove.onclick=async()=>{try{await albumAction({action:'remove',album_id:activeAlbum,file_id:f.id});dialog.close();}catch{error.textContent='Unable to remove.';}};actions.append(remove);}
     const details=node('div',undefined,'archive-context');for(const [key,label] of [['approximate_date','When was this taken?'],['location','Where was this taken?'],['people','Who is in this photo?'],['occasion','What was the occasion?'],['description','Anything else you’d like to share?']])if(f.context?.[key]){const p=node('p');p.append(node('strong',label),document.createTextNode(f.context[key]));details.append(p);}
+    if(f.recognized_text){const extracted=node('details');extracted.append(node('summary','Text recognized in this photo'),node('p',f.recognized_text,'story'));details.append(extracted);}
     dialog.append(top,media,unavailable,actions,error,node('h2',f.name),node('p','Shared by '+(s.name||'Anonymous')+' · '+(f.tribute_permission?'Tribute permission recorded':'Private only'),'meta'),details,memoryMenu(f));
   }
   dialog.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,video,audio'))return;if(e.key==='ArrowLeft'&&index>0){index--;draw();}if(e.key==='ArrowRight'&&index<items.length-1){index++;draw();}});
@@ -212,7 +214,7 @@ async function load(){
     const data=await getPage(offset,true);if(generation!==loadGeneration)return;
     for(const s of data.submissions)if(!records.some(r=>r.id===s.id))records.push(s);
     offset+=data.submissions.length;$('more').hidden=!data.more;renderArchive();
-    if(offset===data.submissions.length)void prepareArchivePreviews();
+    if(offset===data.submissions.length)void prepareArchivePreviews().then(scanArchivePhotoText);
   }catch{if(generation===loadGeneration)$('archiveStatus').textContent='Unable to load. Refresh to try again.';}
   finally{if(generation===loadGeneration){loading=false;$('more').disabled=false;}}
 }
@@ -438,5 +440,5 @@ $('storageSettings').onclick=async()=>{
   }
   refresh();
 };
-document.addEventListener('visibilitychange',prepareArchivePreviews);
+document.addEventListener('visibilitychange',()=>void prepareArchivePreviews().then(scanArchivePhotoText));
 load();

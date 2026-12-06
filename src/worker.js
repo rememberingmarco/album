@@ -1,6 +1,6 @@
 import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, ORIGINAL_AI_BYTES, needsCompatiblePreview} from '../public/photo-preview-policy.js';
 import {cameraDate} from './camera-date.js';
-import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors} from './semantic-search.js';
+import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors,serializeVector} from './semantic-search.js';
 import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial} from './memorial.js';
 import {eligibleImage,describeImage,suggestPhotoDate,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories} from '../public/family-search.js';
@@ -78,8 +78,10 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_usage (day TEXT PRIMARY KEY, neurons REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, uncertain INTEGER NOT NULL DEFAULT 0, in_flight INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_daily (day TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_embeddings (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, caption_updated INTEGER NOT NULL, vector TEXT NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_search_revisions (file_id TEXT PRIMARY KEY REFERENCES files(id), updated INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_embedding_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0, reported_neurons REAL NOT NULL DEFAULT 0, missing_receipts INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_visual_index (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'pending', updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_photo_text (file_id TEXT PRIMARY KEY REFERENCES files(id), version INTEGER NOT NULL, text TEXT NOT NULL, confidence REAL NOT NULL, updated INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_people (file_id TEXT PRIMARY KEY, contributed TEXT NOT NULL DEFAULT '', family_override TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_albums (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES family_albums(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS montage_notes (album_id TEXT NOT NULL, file_id TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', PRIMARY KEY(album_id,file_id))"),
@@ -266,30 +268,42 @@ async function finish(req,env){
   requireThat(result.meta.changes===1,'incomplete',409);return json({ok:true});
 }
 async function semanticEmbedding(env,texts){
- const day=new Date().toISOString().slice(0,10);
- const raw=await env.AI.run(EMBEDDING_MODEL,{text:texts});
- const value=raw?.usage?.neurons,known=typeof value==='number'&&Number.isFinite(value)&&value>=0;
- await run(env,"INSERT INTO memory_embedding_usage(day,calls,reported_neurons,missing_receipts) VALUES(?,1,?,?) ON CONFLICT(day) DO UPDATE SET calls=calls+1,reported_neurons=reported_neurons+excluded.reported_neurons,missing_receipts=missing_receipts+excluded.missing_receipts",day,known?value:0,known?0:1);
- return parseEmbeddings(raw,texts.length);
+  const day=new Date().toISOString().slice(0,10);
+  await run(env,"INSERT INTO memory_embedding_usage(day,calls,reported_neurons,missing_receipts) VALUES(?,1,0,1) ON CONFLICT(day) DO UPDATE SET calls=calls+1,missing_receipts=missing_receipts+1",day);
+  const raw=await env.AI.run(EMBEDDING_MODEL,{text:texts});
+  const value=raw?.usage?.neurons;
+  if(typeof value==='number'&&Number.isFinite(value)&&value>=0){
+    await run(env,"UPDATE memory_embedding_usage SET reported_neurons=reported_neurons+?,missing_receipts=MAX(0,missing_receipts-1) WHERE day=?",value,day);
+  }
+  return parseEmbeddings(raw,texts.length);
 }
 function semanticEnabled(env){return productionIndexingEnabled(env)&&env.MEMORY_SEMANTIC_ENABLED==='true';}
+const SEMANTIC_REVISION="MAX(COALESCE(v.updated,0),COALESCE(o.updated,0),COALESCE(r.updated,0))";
+const SEMANTIC_SOURCES=" FROM files f LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' LEFT JOIN memory_photo_text o ON o.file_id=f.id LEFT JOIN memory_search_revisions r ON r.file_id=f.id";
 async function indexSemanticCaptions(env){
- if(!semanticEnabled(env))return;
- await ready(env);
- const files=await all(env,"SELECT v.file_id,v.description,v.updated FROM memory_visual_index v JOIN files f ON f.id=v.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_embeddings e ON e.file_id=f.id WHERE v.state='complete' AND LENGTH(v.description)>0 AND f.state='complete' AND COALESCE(m.trashed,0)=0 AND (e.file_id IS NULL OR e.version!=? OR e.caption_updated!=v.updated) ORDER BY v.file_id LIMIT 20",EMBEDDING_VERSION);
- if(!files.length)return;
- const vectors=await semanticEmbedding(env,files.map(f=>f.description));
- await env.DB.batch(files.map((f,i)=>db(env,"INSERT INTO memory_embeddings(file_id,version,caption_updated,vector) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM memory_visual_index WHERE file_id=? AND state='complete' AND updated=?) ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,caption_updated=excluded.caption_updated,vector=excluded.vector",f.file_id,EMBEDDING_VERSION,f.updated,JSON.stringify(vectors[i]),f.file_id,f.updated)));
+  if(!semanticEnabled(env))return;
+  await ready(env);
+  const files=await all(env,"SELECT f.id AS file_id,"+SEMANTIC_REVISION+" AS updated,TRIM(COALESCE(v.description,'')||' '||COALESCE(v.tags_json,'')||' '||COALESCE(m.location,c.location,'')||' '||COALESCE(m.occasion,c.occasion,'')||' '||COALESCE(m.description,c.description,'')||' '||COALESCE(o.text,'')) AS evidence"+SEMANTIC_SOURCES+" JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN memory_embeddings e ON e.file_id=f.id WHERE f.mime LIKE 'image/%' AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND (LENGTH(COALESCE(v.description,''))>0 OR LENGTH(COALESCE(o.text,''))>0 OR LENGTH(COALESCE(m.location,c.location,'')||COALESCE(m.occasion,c.occasion,'')||COALESCE(m.description,c.description,''))>0) AND (e.file_id IS NULL OR e.version!=? OR e.caption_updated!="+SEMANTIC_REVISION+") ORDER BY f.id LIMIT 12",EMBEDDING_VERSION);
+  if(!files.length)return;
+  const vectors=await semanticEmbedding(env,files.map(f=>f.evidence.slice(0,7500)));
+  await env.DB.batch(files.map((f,i)=>db(env,"INSERT INTO memory_embeddings(file_id,version,caption_updated,vector) SELECT ?,?,?,? WHERE EXISTS(SELECT 1"+SEMANTIC_SOURCES+" WHERE f.id=? AND f.state='complete' AND "+SEMANTIC_REVISION+"=?) ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,caption_updated=excluded.caption_updated,vector=excluded.vector",f.file_id,EMBEDDING_VERSION,f.updated,serializeVector(vectors[i]),f.file_id,f.updated)));
 }
 async function semanticSearch(req,env,url){
- requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
- requireThat(semanticEnabled(env),'semantic_unavailable',503);
- const data=await readJson(req);
- requireThat(typeof data.query==='string'&&data.query.trim().length>0&&data.query.length<=200,'invalid_request');
- const rows=await all(env,"SELECT e.file_id,e.vector FROM memory_embeddings e JOIN memory_visual_index v ON v.file_id=e.file_id AND v.updated=e.caption_updated AND v.state='complete' JOIN files f ON f.id=e.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE e.version=? AND f.state='complete' AND COALESCE(m.trashed,0)=0",EMBEDDING_VERSION);
- const scores=rows.length?rankVectors((await semanticEmbedding(env,[data.query.trim()]))[0],rows):new Map();
- const target=new URL('/api/family',url.origin);target.searchParams.set('q',data.query.trim());target.searchParams.set('offset',String(data.offset||0));if(typeof data.category==='string')target.searchParams.set('category',data.category);
- return familyList(env,target,scores);
+  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  requireThat(semanticEnabled(env),'semantic_unavailable',503);
+  const data=await readJson(req);
+  requireThat(typeof data.query==='string'&&data.query.trim().length>0&&data.query.length<=200,'invalid_request');
+  const rows=await all(env,"SELECT e.file_id,e.vector"+SEMANTIC_SOURCES+" JOIN memory_embeddings e ON e.file_id=f.id AND e.caption_updated="+SEMANTIC_REVISION+" LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE e.version IN (1,?) AND f.state='complete' AND COALESCE(m.trashed,0)=0",EMBEDDING_VERSION);
+  let scores=new Map();
+  if(rows.length){
+    try{scores=rankVectors((await semanticEmbedding(env,[data.query.trim()]))[0],rows);}
+    catch{/* The ordinary private keyword results remain usable during provider or quota failures. */}
+  }
+  const target=new URL('/api/family',url.origin);
+  target.searchParams.set('q',data.query.trim());
+  target.searchParams.set('offset',String(data.offset||0));
+  if(typeof data.category==='string')target.searchParams.set('category',data.category);
+  return familyList(env,target,scores);
 }
 async function indexCameraDates(env){
  await ready(env);
@@ -315,7 +329,7 @@ async function familyList(env,url,semanticScores=null){
   const ids=selected.map(s=>s.id),media=[];
   for(let i=0;i<ids.length;i+=50){
     const part=ids.slice(i,i+50);
-    media.push(...await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,"+IMPORTED_SQL+" AS family_import,"+TRIBUTE_SQL+" AS tribute_permission,(SELECT original_id FROM photo_edits WHERE file_id=f.id) AS original_id,"+DATE_VALUE_SQL+" AS approximate_date,"+DATE_SOURCE_SQL+" AS date_source,"+CAMERA_DATE_SQL+" AS camera_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed,COALESCE(v.description,'') AS visual_description,COALESCE(v.tags_json,'[]') AS visual_tags FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' WHERE f.state='complete' AND f.submission_id IN ("+part.map(()=>'?').join(',')+") ORDER BY f.id",...part));
+    media.push(...await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,"+IMPORTED_SQL+" AS family_import,"+TRIBUTE_SQL+" AS tribute_permission,(SELECT original_id FROM photo_edits WHERE file_id=f.id) AS original_id,"+DATE_VALUE_SQL+" AS approximate_date,"+DATE_SOURCE_SQL+" AS date_source,"+CAMERA_DATE_SQL+" AS camera_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed,COALESCE(v.description,'') AS visual_description,COALESCE(v.tags_json,'[]') AS visual_tags,COALESCE(o.text,'') AS recognized_text FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' LEFT JOIN memory_photo_text o ON o.file_id=f.id WHERE f.state='complete' AND f.submission_id IN ("+part.map(()=>'?').join(',')+") ORDER BY f.id",...part));
   }
   const grouped=new Map();
   for(const {submission_id,approximate_date,camera_date,location,people,occasion,description,visual_description,visual_tags,...f} of media){
@@ -331,7 +345,7 @@ async function familyList(env,url,semanticScores=null){
     let files=grouped.get(s.id)||[];
     if(searching){
       const storyMatch=query&&matchesMemory(query,[s.name,s.story]);
-      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context),f.camera_date,f.visual.description,...f.visual.tags])||(!f.trashed&&semanticScores?.has(f.id))));
+      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context),f.camera_date,f.recognized_text,f.visual.description,...f.visual.tags])||(!f.trashed&&semanticScores?.has(f.id))));
       if(!files.length&&(!storyMatch||category))continue;
     }
     if(semanticScores)files.sort((a,b)=>(semanticScores.get(b.id)||0)-(semanticScores.get(a.id)||0));
@@ -387,6 +401,20 @@ async function recoverPhotoPreviews(env){
     }catch{/* A later run retries the durable reservation. */}
   }
 }
+const OCR_VERSION=1;
+async function photoText(req,env,url){
+  if(req.method==='GET'){
+    const files=await all(env,"SELECT f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready' LEFT JOIN memory_photo_text o ON o.file_id=f.id WHERE f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND f.id>? AND (o.file_id IS NULL OR o.version<?) AND (p.file_id IS NOT NULL OR (f.mime IN ("+PREVIEW_TYPES_SQL+") AND f.size BETWEEN 1 AND "+ORIGINAL_AI_BYTES+")) ORDER BY f.id LIMIT 12",url.searchParams.get('after')||'',OCR_VERSION);
+    return json({files});
+  }
+  requireThat(req.method==='PUT'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const data=await readJson(req,128*1024),id=url.searchParams.get('file');
+  requireThat(typeof data.text==='string'&&data.text.length<=16000&&Number.isFinite(data.confidence)&&data.confidence>=0&&data.confidence<=100,'invalid_request');
+  const text=data.text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,'').trim();
+  const saved=await run(env,"INSERT INTO memory_photo_text(file_id,version,text,confidence,updated) SELECT f.id,?,?,?,? FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND f.mime LIKE 'image/%' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,text=excluded.text,confidence=excluded.confidence,updated=excluded.updated WHERE memory_photo_text.version<excluded.version",OCR_VERSION,text,data.confidence,now(),id);
+  if(!saved.meta.changes)requireThat(await first(env,"SELECT 1 FROM memory_photo_text WHERE file_id=?",id),'not_found',404);
+  return json({ok:true});
+}
 async function scheduledVisualIndex(env){
   // Aggregate operational evidence only; never log file IDs, prompts or private content.
   await ready(env);
@@ -410,11 +438,13 @@ async function runVisualIndex(env){
   await run(env,"INSERT OR IGNORE INTO memory_ai_usage(day) VALUES(?)",day);
   const usage=await first(env,'SELECT neurons,uncertain,in_flight FROM memory_ai_usage WHERE day=?',day);
   if(usage&&(usage.uncertain||usage.in_flight||usage.neurons>=maxDailyNeurons))return {processed:0,deferred:true};
-  const files=await all(env,"SELECT f.id,CASE WHEN p.file_id IS NULL THEN f.mime ELSE 'image/jpeg' END AS mime,COALESCE(p.size,f.size) AS size,f.state,COALESCE(p.object_key,f.object_key) AS object_key,COALESCE(m.trashed,0) AS trashed FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready' WHERE f.state='complete' AND s.status IN ('submitted','partial') AND (p.file_id IS NOT NULL OR (f.mime IN ("+PREVIEW_TYPES_SQL+") AND f.size BETWEEN 1 AND "+ORIGINAL_AI_BYTES+")) AND COALESCE(m.trashed,0)=0 AND (v.file_id IS NULL OR (v.state='failed' AND v.version<?)) ORDER BY f.id LIMIT 5",INDEX_VERSION);
+  const retryBefore=now()-3600000,staleBefore=now()-15*60*1000;
+  const files=await all(env,"SELECT f.id,CASE WHEN p.file_id IS NULL THEN f.mime ELSE 'image/jpeg' END AS mime,COALESCE(p.size,f.size) AS size,f.state,COALESCE(p.object_key,f.object_key) AS object_key,COALESCE(m.trashed,0) AS trashed FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready' WHERE f.state='complete' AND s.status IN ('submitted','partial') AND (p.file_id IS NOT NULL OR (f.mime IN ("+PREVIEW_TYPES_SQL+") AND f.size BETWEEN 1 AND "+ORIGINAL_AI_BYTES+")) AND COALESCE(m.trashed,0)=0 AND (v.file_id IS NULL OR (v.state='failed' AND (v.version<? OR v.updated<?)) OR (v.state='processing' AND v.updated<?)) ORDER BY f.id LIMIT 5",INDEX_VERSION,retryBefore,staleBefore);
   let processed=0;
   for(const f of files){
     if(!eligibleImage(f))continue;
-    const claim=await run(env,"INSERT INTO memory_visual_index(file_id,version,state,updated) VALUES(?,?,'processing',?) ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,state='processing',updated=excluded.updated WHERE memory_visual_index.state='failed' AND memory_visual_index.version<excluded.version",f.id,INDEX_VERSION,now());
+    const claimedAt=now();
+    const claim=await run(env,"INSERT INTO memory_visual_index(file_id,version,state,updated) VALUES(?,?,'processing',?) ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,state='processing',updated=excluded.updated WHERE (memory_visual_index.state='failed' AND (memory_visual_index.version<excluded.version OR memory_visual_index.updated<?)) OR (memory_visual_index.state='processing' AND memory_visual_index.updated<?)",f.id,INDEX_VERSION,claimedAt,retryBefore,staleBefore);
     if(!claim.meta.changes)continue;
     let locked=false,settled=false,stage='read_image';
     try{
@@ -425,7 +455,7 @@ async function runVisualIndex(env){
       if(!active||active.state!=='complete'||active.trashed)throw Error('Memory unavailable');
       stage='usage_lock';
       const lock=await run(env,"UPDATE memory_ai_usage SET in_flight=1,attempts=attempts+1 WHERE day=? AND in_flight=0 AND uncertain=0 AND neurons<?",day,maxDailyNeurons);
-      if(!lock.meta.changes){await run(env,"DELETE FROM memory_visual_index WHERE file_id=? AND state='processing'",f.id);break;}
+      if(!lock.meta.changes){await run(env,"DELETE FROM memory_visual_index WHERE file_id=? AND state='processing' AND updated=?",f.id,claimedAt);break;}
       locked=true;
       stage='provider';
       const result=await describeImage(env,bytes,async neurons=>{
@@ -434,11 +464,11 @@ async function runVisualIndex(env){
         settled=true;stage='response_format';
       });
       stage='save_description';
-      await run(env,"UPDATE memory_visual_index SET description=?,tags_json=?,state='complete',updated=? WHERE file_id=? AND state='processing'",result.description,JSON.stringify(result.tags),now(),f.id);processed++;
+      await run(env,"UPDATE memory_visual_index SET description=?,tags_json=?,state='complete',updated=? WHERE file_id=? AND state='processing' AND updated=?",result.description,JSON.stringify(result.tags),now(),f.id,claimedAt);processed++;
     }catch{
       await run(env,"INSERT INTO memory_ai_failures(version,stage,count) VALUES(?,?,1) ON CONFLICT(version,stage) DO UPDATE SET count=count+1",INDEX_VERSION,stage);
-      if(locked&&!settled){await run(env,"UPDATE memory_ai_usage SET uncertain=uncertain+1,in_flight=0 WHERE day=?",day);await run(env,"DELETE FROM memory_visual_index WHERE file_id=? AND state='processing'",f.id);break;}
-      await run(env,"UPDATE memory_visual_index SET state='failed',updated=? WHERE file_id=? AND state='processing'",now(),f.id);
+      if(locked&&!settled){await run(env,"UPDATE memory_ai_usage SET uncertain=uncertain+1,in_flight=0 WHERE day=?",day);await run(env,"DELETE FROM memory_visual_index WHERE file_id=? AND state='processing' AND updated=?",f.id,claimedAt);break;}
+      await run(env,"UPDATE memory_visual_index SET state='failed',updated=? WHERE file_id=? AND state='processing' AND updated=?",now(),f.id,claimedAt);
     }
   }
   return {processed};
@@ -467,7 +497,9 @@ async function permanentlyDelete(req,env,url){
     db(env,'DELETE FROM montage_notes WHERE file_id=?',f.id),
     db(env,'DELETE FROM montage_order WHERE item_id=?','f:'+f.id),
     db(env,'DELETE FROM memory_embeddings WHERE file_id=?',f.id),
+    db(env,'DELETE FROM memory_search_revisions WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_visual_index WHERE file_id=?',f.id),
+    db(env,'DELETE FROM memory_photo_text WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_fingerprints WHERE file_id=?',f.id),
     db(env,'DELETE FROM photo_similarity WHERE file_id=?',f.id),
     db(env,'DELETE FROM memorial_photo_permission WHERE file_id=?',f.id),
@@ -795,6 +827,7 @@ async function memoryDetails(req,env,url){
         changes.push(db(env,"INSERT OR IGNORE INTO family_date_provenance(file_id,source) VALUES(?,'ai_estimate')",data.file_id));
       }else changes.push(db(env,'DELETE FROM family_date_provenance WHERE file_id=?',data.file_id));
     }
+    if(fields.some(field=>field!=='approximate_date'))changes.push(db(env,"INSERT INTO memory_search_revisions(file_id,updated) VALUES(?,?) ON CONFLICT(file_id) DO UPDATE SET updated=MAX(memory_search_revisions.updated+1,excluded.updated)",data.file_id,now()));
     if(changes.length)await env.DB.batch(changes);
   }else throw new Problem('invalid_request');
   return json({ok:true});
@@ -1111,7 +1144,7 @@ export default {
     const url=new URL(req.url),p=url.pathname;
     if(url.protocol==='http:'&&['marcoforever.com','www.marcoforever.com','album.marcoarango1986.workers.dev'].includes(url.hostname)){url.protocol='https:';return new Response(null,{status:308,headers:{Location:url.href,'Cache-Control':'no-store'}});}
     try{
-      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/photo-preview-policy.js'||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
+      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p.startsWith('/vendor/ocr/')||p==='/photo-preview-policy.js'||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p.startsWith('/memorial-photo/')&&req.method==='GET'){await ready(env);return await publicMemorialPhoto(env,p.split('/').pop());}
       if(p==='/'&&req.method==='GET'){let live=null;try{await ready(env);live=await liveMemorial(env);}catch{/* Keep the gathering page available if the publication database is unavailable. Never expose private records. */}if(live&&live.draft.mode!=='gathering'){const allowed=await allowedMemorialPhotos(env,live.draft);return response(renderMemorial(live.draft,allowed),200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy'].replace("frame-src 'none'","frame-src https://www.youtube-nocookie.com")});}}
@@ -1136,6 +1169,7 @@ export default {
         if(p==='/api/family/similarity')return await similarityReview(req,env,url);
         if(p==='/api/family/duplicates')return await duplicateReview(req,env,url);
         if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);
+        if(p==='/api/family/photo-text')return await photoText(req,env,url);
         if(p==='/api/family/photo-preview')return await photoPreview(req,env,url);
         if(p==='/api/family/photo-versions'&&req.method==='GET')return await photoVersions(env,url);
         if(p==='/api/family/photo-edit-transfer')return await photoEditTransfer(req,env,url);
@@ -1160,7 +1194,8 @@ export default {
       const path=p==='/'||p==='/contribute'?'/index.html':p==='/family'||p==='/family/'?'/family.html':p;
       const asset=await env.ASSETS.fetch(new Request(new URL(path,url.origin),{method:req.method}));
       const headers=new Headers(asset.headers);for(const [k,v] of Object.entries(security))headers.set(k,v);
-      if(path==='/family.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'; worker-src blob:"));
+      if(path==='/family.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"));
+      if(path==='/vendor/ocr/worker.min.js')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"));
       if(path==='/family-photo-editor.html')headers.set('Content-Security-Policy',headers.get('Content-Security-Policy').replace("style-src 'self'","style-src 'self' 'unsafe-inline'"));
       return new Response(asset.body,{status:asset.status,headers});
     }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
