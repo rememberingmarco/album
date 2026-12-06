@@ -4,7 +4,9 @@ en:{inMemory:"IN LOVING MEMORY",tagline:"A little piece of him, from all of us."
 es:{inMemory:"EN MEMORIA DE",tagline:"Un pedacito de él, de parte de todos nosotros.",intro:"Cada foto, cada risa, cada historia. Todos llevamos un pedacito de Marco con nosotros. Ayúdanos a juntar esos recuerdos y celebrar la vida que compartió con nosotros.",photo:"Comparte fotos y videos",photoSub:"Los grandes y pequeños momentos.",audio:"Comparte una grabación de voz",audioSub:"Su voz, su risa o un recuerdo contado por ti.",audioUpload:"Elegir audio",record:"Grabar un recuerdo",stop:"Detener grabación",story:"Cuéntanos una historia",storySub:"Algo de Marco que siempre recordarás.",storyPlaceholder:"Un recuerdo especial, un momento divertido o un poco de contexto sobre tus fotos…",name:"Tu nombre (opcional)",namePlaceholder:"Con cariño, de parte de…",consent:"La familia de Marco puede incluir mi contribución en un homenaje en su memoria.",privacy:"Tus recuerdos se compartirán en privado con los seres queridos de Marco. Nada de lo que envíes se mostrará públicamente. Comparte únicamente contenido que tengas permiso de compartir.",submit:"Comparte un pedacito de Marco ♡",thanks:"Gracias por recordar a Marco.",thanksSub:"Tus recuerdos significan más de lo que imaginas. Los hemos recibido para sus seres queridos.",again:"Compartir otro recuerdo",forever:"Por siempre en nuestros corazones.",remove:"Quitar",retry:"Intentar de nuevo",loading:"Preparando todo…",not_ready:"La colección aún no está abierta para recibir recuerdos.",empty:"Agrega un recuerdo, una foto, un video o una grabación.",too_large:"Este archivo supera el tamaño admitido por el servicio. Conserva el original y comunícate con los organizadores.",unsupported:"Este formato no es compatible. Intenta con una foto, un video o un archivo de audio.",challenge:"Completa la verificación de seguridad e inténtalo de nuevo.",try_again:"No pudimos terminar la carga. Mantén esta página abierta y toca Intentar de nuevo.",storage_full:"La colección está temporalmente llena. Conserva tus archivos originales y comunícate con los organizadores.",expired:"Esta sesión ha caducado. Recarga la página para comenzar de nuevo.",recording:"Grabando tu voz. Toca Detener grabación cuando termines.",mic_error:"No se pudo acceder al micrófono. Puedes subir una grabación existente.",sending:"Compartiendo tus recuerdos… Mantén esta página abierta.",offline:"No pudimos conectarnos. Revisa tu conexión e inténtalo de nuevo."}};
 let lang=(navigator.language||'en').startsWith('es')?'es':'en';
 try{lang=localStorage.getItem('marco-lang')||lang;}catch{}
-if(!copy[lang])lang='en';
+const requestedLanguage=new URLSearchParams(location.search).get('lang');
+if(requestedLanguage==='en'||requestedLanguage==='es')lang=requestedLanguage;
+if(lang!=='en'&&lang!=='es')lang='en';
 const contextCopy={
 en:{contextTitle:"Add a little context (optional)",contextHint:"All fields are optional. It's okay if you don't remember.",dateLabel:"When was this taken?",datePlaceholder:"e.g. Summer 2015",locationLabel:"Where was this taken?",peopleLabel:"Who is in this photo?",peoplePlaceholder:"Names of friends or family",locationPlaceholder:"e.g. San Francisco, CA",occasionLabel:"What was the occasion?",occasionPlaceholder:"e.g. Birthday, family BBQ, vacation",descriptionLabel:"Anything else you’d like to share?",descriptionPlaceholder:"Anything you remember about this moment...",applyContext:"Fill empty details on all selected photos and videos",contextSaved:"Details added"},
 es:{contextTitle:"Agrega un poco de contexto (opcional)",contextHint:"Todos los campos son opcionales. No pasa nada si no recuerdas.",dateLabel:"¿Cuándo fue tomada?",datePlaceholder:"P. ej., verano de 2015",locationLabel:"¿Dónde fue tomada?",peopleLabel:"¿Quiénes aparecen en esta foto?",peoplePlaceholder:"Nombres de amigos o familiares",locationPlaceholder:"P. ej., San Francisco, CA",occasionLabel:"¿Cuál era la ocasión?",occasionPlaceholder:"P. ej., cumpleaños, reunión familiar, vacaciones",descriptionLabel:"¿Algo más que quieras compartir?",descriptionPlaceholder:"Lo que recuerdes de este momento...",applyContext:"Completar los detalles vacíos de todas las fotos y videos seleccionados",contextSaved:"Detalles agregados"}};
@@ -119,7 +121,13 @@ function setLanguage(value){
   $('record').textContent=translate(recording?'stop':'record');
   setStatus(statusKey);drawFiles();updateSubmit();
 }
-$('en').onclick=()=>setLanguage('en');$('es').onclick=()=>setLanguage('es');
+function chooseLanguage(value){
+  const url=new URL(location.href);
+  url.searchParams.set('lang',value);
+  history.replaceState(history.state,'',url);
+  setLanguage(value);
+}
+$('en').onclick=()=>chooseLanguage('en');$('es').onclick=()=>chooseLanguage('es');
 function addFiles(incoming,isVisual=false){
   if(busy||session||batchOffset)return;
   const selected=Array.from(incoming).filter(f=>f.size>0);

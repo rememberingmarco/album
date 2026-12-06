@@ -220,3 +220,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release memory details, icon navigation, and editable private photo names.
 
 // Release original photo zoom and explicit preview status.
+
+// Release unified language selection for the bilingual contribution form.

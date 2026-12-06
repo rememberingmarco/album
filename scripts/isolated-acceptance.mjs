@@ -23,7 +23,12 @@ try{
  const ctx=await browser.newContext({...iphone,...(safari?{}:{permissions:['microphone']})});
  const page=await ctx.newPage();
  page.on('pageerror',e=>console.log('Browser error:',e.message));
- await page.goto(origin);
+ await page.goto(origin+'/?lang=es');
+ assert.equal(await page.locator('html').getAttribute('lang'),'es');
+ assert.equal(await page.locator('html').getAttribute('translate'),'no');
+ assert.equal(await page.locator('meta[name="google"]').getAttribute('content'),'notranslate');
+ await page.goto(origin+'/?lang=en');
+ assert.equal(await page.locator('html').getAttribute('lang'),'en');
  await page.locator('#name').fill('Isolated QA');
  await page.locator('#story').fill('Synthetic memory');
  await page.locator('#photos').setInputFiles(safari?[photo,video,heic]:[photo,video]);
@@ -34,8 +39,20 @@ try{
  await details.locator('input').nth(2).fill('Synthetic Person');
  await details.locator('input').nth(3).fill('Test occasion');
  await details.locator('textarea').fill('Synthetic description');
- await page.locator('#es').click();assert.equal(await page.locator('.file-context input').first().inputValue(),'Summer 2015');
+ await page.locator('#es').click();
+ assert.equal(new URL(page.url()).searchParams.get('lang'),'es');
+ await page.getByText('Cuéntanos una historia',{exact:true}).waitFor();
+ assert.equal(await details.locator('summary').innerText(),'Agrega un poco de contexto (opcional) · Detalles agregados');
+ assert.equal(await details.locator('textarea').getAttribute('placeholder'),'Lo que recuerdes de este momento...');
+ assert.equal(await details.locator('input').first().inputValue(),'Summer 2015');
  await page.locator('#en').click();
+ assert.equal(new URL(page.url()).searchParams.get('lang'),'en');
+ await page.getByText('Tell us a story',{exact:true}).waitFor();
+ assert.equal(await details.locator('summary').innerText(),'Add a little context (optional) · Details added');
+ assert.equal(await details.locator('textarea').getAttribute('placeholder'),'Anything you remember about this moment...');
+ assert.equal(await details.locator('textarea').inputValue(),'Synthetic description');
+ console.log('PASS: the homepage and dynamically added upload fields follow the same language selection.');
+
  await page.locator('.file-heading').first().getByRole('button',{name:'Remove'}).click();
  await page.getByRole('button',{name:'Undo removal'}).click();
  assert.equal(await page.locator('.file-context input').first().inputValue(),'Summer 2015');
