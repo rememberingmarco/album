@@ -14,10 +14,47 @@ export function imageBlob(image){
   const binary=atob(match[2]),bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
   return Promise.resolve(new Blob([bytes],{type:match[1]}));
 }
+export async function uploadEditedPhoto(originalId,blob,editId,progress){
+  const url='/api/family/photo-edit-transfer?edit='+encodeURIComponent(editId);
+  async function request(action,options){
+    for(let attempt=0;attempt<3;attempt++){
+      try{
+        const response=await fetch(url+'&action='+action,options);
+        if(response.ok)return response.json();
+        if(response.status<500)throw Object.assign(Error('The edited copy could not be saved.'),{terminal:true});
+      }catch(error){if(error.terminal||attempt===2)throw error;}
+      if(attempt<2)await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));
+    }
+    throw Error('The edited upload was interrupted. Retry to resume.');
+  }
+  const transfer=await request('start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({original_id:originalId,mime:blob.type,size:blob.size})});
+  if(transfer.complete)return transfer;
+  const received=new Set(transfer.received);
+  for(let part=1;part<=transfer.parts;part++){
+    if(!received.has(part)){
+      const offset=(part-1)*transfer.partSize;
+      await request('part&part='+part,{method:'PUT',body:blob.slice(offset,offset+transfer.partSize)});
+    }
+    progress(part,transfer.parts);
+  }
+  return request('finish',{method:'POST'});
+}
 async function boot(){
   const host=document.getElementById('editorHost'),status=document.getElementById('editorStatus');
   const id=new URLSearchParams(location.search).get('file');if(!id){status.textContent='Choose a photo in the family collection first.';return;}
   let saving=false,instance;
+  const retry=document.createElement('button');
+  retry.type='button';retry.className='small-button';retry.textContent='Retry edited upload';retry.hidden=true;status.after(retry);
+  async function send(blob,editId){
+    retry.hidden=true;saving=true;status.textContent='Saving edited copy…';
+    try{
+      await uploadEditedPhoto(id,blob,editId,(part,total)=>{status.textContent='Saving edited copy… '+Math.round(part/total*100)+'%';});
+      location.href='/family';
+    }catch{
+      status.textContent='The edited copy could not be saved. Your original is still available.';
+      retry.onclick=()=>send(blob,editId);retry.hidden=false;
+    }finally{saving=false;}
+  }
   window.addEventListener('beforeunload',e=>{if(saving){e.preventDefault();e.returnValue='';}});
   try{
     const Editor=await library();
@@ -26,8 +63,9 @@ async function boot(){
     probe.src=source;
     try{await probe.decode();}catch{source=photoUrl(id);}
     instance=new Editor(host,{source,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
-      if(saving)return;saving=true;status.textContent='Saving edited copy…';
-      try{const blob=await imageBlob(image);const result=await fetch('/api/family/photo-edit?original='+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':blob.type},body:blob});if(!result.ok)throw Error('Unable to save edited copy. The original is unchanged.');await result.json();saving=false;location.href='/family';}catch(e){status.textContent=e.message;throw e;}finally{saving=false;}
+      if(saving)return;
+      try{const blob=await imageBlob(image);await send(blob,crypto.randomUUID());}
+      catch{status.textContent='The editor could not prepare a copy. Your original is still available.';}
     }});
     instance.render({onClose:()=>{if(!saving)location.href='/family';}});status.textContent='Changes are saved as a separate copy. Your original stays intact.';
   }catch{status.textContent='This photograph could not be opened in the editor. The original is unchanged.';}

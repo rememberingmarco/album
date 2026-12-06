@@ -1,6 +1,6 @@
 # MarcoForever | Master roadmap
 
-**Current baseline: December 6, 2026.** This is the single controlling product and execution plan. [Development history](ROADMAP-HISTORY.md) preserves earlier decisions, releases, and troubleshooting records for reference; historical statuses do not supersede this plan. The public website remains in Gathering mode. Phase 1 photo compatibility is deployed and passed isolated browser and lifecycle acceptance. Phase 2 montage rights, soundtrack notes, original-file exports and date provenance are implemented and verified in isolation. Signed-in production and physical iPhone checks remain open; continue Phase 2 photo-edit transfer and general album work. The sequence in Section 4 is the engineering continuation plan, not an additional set of owner-imposed gates.
+**Current baseline: December 6, 2026.** This is the single controlling product and execution plan. [Development history](ROADMAP-HISTORY.md) preserves earlier decisions, releases, and troubleshooting records for reference; historical statuses do not supersede this plan. The public website remains in Gathering mode. Phase 1 photo compatibility is deployed and passed isolated browser and lifecycle acceptance. Phase 2 montage rights, soundtrack notes, original-file exports and date provenance are deployed after isolated acceptance. Multipart photo editing, linked photo versions and ordinary album ordering are implemented with isolated acceptance. Signed-in production and physical iPhone checks remain open. Continue the indexed retrieval and acceptance work alongside these checks. The sequence in Section 4 is the engineering continuation plan, not an additional set of owner-imposed gates.
 
 ## 1. Purpose and infrastructure
 
@@ -72,13 +72,13 @@ Status meanings: **Verified** means observed working production behavior for the
 |---|---|---|
 | Public bilingual collection | Deployed; at least one real original upload previously verified | Desktop/iPhone recording, large/multiple uploads, recovery, bilingual interactions |
 | Private archive, contextual editing, supplied-name autocomplete, favorites, Timeline, Stories, Discover | Deployed | Authenticated browser behavior and preservation of context |
-| Albums, covers, recursive export, membership management | Deployed | General reorder and large bulk operation scope; verify recursive downloads, move and removal |
+| Albums, covers, recursive export, membership management | Deployed foundation. Ordinary album ordering implemented and isolated database tests passed. | Live release, authenticated reorder and large bulk scope; verify moves, removal and recursive downloads |
 | Bulk Import | Deployed; nested folder organization, browser-local checkpoints, idempotent batches, Web Locks and expired keyed recovery | Actual folder/drop/reload/concurrent cleanup and large-batch tests; legacy checkpoint compatibility; legitimate tribute authorization for private imports |
 | Storage, Trash, explicit deletion and backup | Deployed | Actual storage reconciliation, digest/cleanup/restore and portable backup completeness |
 | Exact duplicates | Deployed, SHA-256 streaming path | Runtime digest and signed-in review |
 | Visual similarity | Deployed, local perceptual hash | Browser decoding, scale, relevance, crop/rotation limitations |
-| Open-source photo editor | Deployed, pinned Filerobot 4.8.1; linked edited copies | Mobile save, edit history, larger transfers, advanced framing, compatible previews |
-| Montage organizer | Deployed foundation. Rights-based private imports, explicit date ranges, soundtrack notes, full chapter ordering and numbered original ZIP verified in isolation. | Live release and authenticated verification, voice clip and very large chapter acceptance |
+| Open-source photo editor | Pinned Filerobot 4.8.1. Multipart saving and linked versions implemented. Real HEIC editor save passed in isolated Chromium touch viewport; interrupted edit transfers and 32+ MiB original preservation tested. | Live release, physical iPhone save and adjustment history, advanced framing |
+| Montage organizer | Rights-based private imports, explicit date ranges, soundtrack notes, full chapter ordering and numbered original ZIP deployed at fb1a7eea after isolated verification. | Authenticated production, voice clip and very large chapter acceptance |
 | Memorial editor and publishing | Deployed, permission records/revocation, version restore, YouTube, sharing metadata | Isolated publish/rollback and full interaction; advanced crop; public permission and metadata privacy audit |
 | Vision provider | Verified license + synthetic inference | Preserve accepted setup, no repeated licensing |
 | Automatic visual captions | Verified one of one eligible photos, zero failures after v3 correction | Larger/unsupported images, reliable retries, broader coverage, tags and discovery |
@@ -97,6 +97,7 @@ Evidence at this baseline (do not repeat successful tests unnecessarily):
 - [Semantic synthetic acceptance](https://github.com/rememberingmarco/album/actions/runs/47636609778) BGE-M3 English/Spanish related 0.815, unrelated 0.428; [activation deployment](https://github.com/rememberingmarco/album/actions/runs/47636727044), [last coverage diagnostic](https://github.com/rememberingmarco/album/actions/runs/47636727114) 0/1 embeddings at that time; current coverage not established.
 - [Publication fallback correction](https://github.com/rememberingmarco/album/actions/runs/47630000742), [sharing preview deployment](https://github.com/rememberingmarco/album/actions/runs/47630161156). No actual memorial publication authorized.
 - Compatible photo preview release 58fbc286: [hosted checks](https://github.com/rememberingmarco/album/actions/runs/47640420927), [production deploy](https://github.com/rememberingmarco/album/actions/runs/47640420946). Both passed. The live decoder license returned HTTP 200. Preview access required authentication; public contribution and approved image passed the deployment smoke tests.
+- Montage permission and date provenance release fb1a7eea: [hosted checks](https://github.com/rememberingmarco/album/actions/runs/47641009126), [production deploy](https://github.com/rememberingmarco/album/actions/runs/47641009137). Both passed.
 - Detailed historical checkpoint evidence is retained in ROADMAP-HISTORY.md. The latest deployment and the last semantic diagnostic were rechecked during the decision audit; no new production inference, upload or publication was performed.
 
 ## 4. Linear execution plan
@@ -129,7 +130,7 @@ Verified in isolation on December 6: a signed-in Chromium touchscreen session re
 
 The family import marker is recorded server-side for new imports. Keyed legacy imports already have source evidence. Earlier unkeyed records with no import marker are indistinguishable from public submissions lacking tribute consent; retain their existing status until reliable source evidence is available.
 
-Next: verify this live release, then complete photo-edit transfer, general album ordering and collections acceptance. Carry the signed-in production and physical iPhone checks forward.
+The editor now sends edited copies through multipart storage with safe retry and one linked copy per completed transfer. Isolated acceptance rendered and saved a HEIC edit through Filerobot in a touchscreen viewport and compared the original bytes. SQLite exercised a transfer larger than 32 MiB, idempotent finishing, oversized-original-safe cleanup and version lineage. Ordinary albums support manual arrangement of folders and memories and include order in recursive export manifests. Continue live activation, signed-in collection checks and Phase 3 automatic retrieval work.
 
 **Exit:** Nontechnical family members can add, find, edit and organize memories, and the owner can assemble and export the permitted montage without needing optional future AI features.
 

@@ -12,7 +12,7 @@ const MAX_SESSION = CAP;
 const MAX_FILES = 20; // internal manifest batch, not a contributor selection limit
 const PREVIEW_TYPES_SQL = DIRECT_IMAGE_TYPES.map(type => "'"+type+"'").join(',');
 const PREVIEW_CANDIDATE = "f.mime LIKE 'image/%' AND f.size>0 AND (f.mime NOT IN ("+PREVIEW_TYPES_SQL+") OR f.size>"+ORIGINAL_AI_BYTES+")";
-const RESERVED_BYTES = "(SELECT COALESCE(SUM(reserved),0) FROM submissions)+(SELECT COALESCE(SUM(size),0) FROM photo_previews)";
+const RESERVED_BYTES = "(SELECT COALESCE(SUM(reserved),0) FROM submissions)+(SELECT COALESCE(SUM(size),0) FROM photo_previews)+(SELECT COALESCE(SUM(size),0) FROM photo_edit_transfers)";
 const IMPORTED_SQL = "(EXISTS(SELECT 1 FROM family_import_sources i WHERE i.submission_id=f.submission_id) OR EXISTS(SELECT 1 FROM import_batches b WHERE b.submission_id=f.submission_id))";
 const TRIBUTE_SQL = "(s.consent=1 OR EXISTS(SELECT 1 FROM montage_permissions mp WHERE mp.file_id=f.id AND mp.granted=1))";
 const CAMERA_DATE_SQL = "(SELECT capture_date FROM memory_camera_dates WHERE file_id=f.id)";
@@ -67,6 +67,9 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_live (id INTEGER PRIMARY KEY CHECK(id=1),version_id TEXT NOT NULL,FOREIGN KEY(version_id) REFERENCES memorial_versions(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_draft (id INTEGER PRIMARY KEY CHECK(id=1),content TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS import_album_paths (job_id TEXT NOT NULL, path TEXT NOT NULL, album_id TEXT NOT NULL, PRIMARY KEY(job_id,path), FOREIGN KEY(album_id) REFERENCES family_albums(id) ON DELETE CASCADE)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_edit_transfers (id TEXT PRIMARY KEY, original_id TEXT NOT NULL REFERENCES files(id), object_key TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, mime TEXT NOT NULL, state TEXT NOT NULL, updated INTEGER NOT NULL, upload_id TEXT)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS photo_edit_transfer_cleanup ON photo_edit_transfers(state,updated)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_edit_transfer_parts (edit_id TEXT NOT NULL REFERENCES photo_edit_transfers(id) ON DELETE CASCADE, number INTEGER NOT NULL, etag TEXT NOT NULL, PRIMARY KEY(edit_id,number))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_edits (file_id TEXT PRIMARY KEY, original_id TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id), FOREIGN KEY(original_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_similarity (file_id TEXT PRIMARY KEY,visual_hash TEXT NOT NULL,FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_fingerprints (file_id TEXT PRIMARY KEY, digest TEXT NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
@@ -522,34 +525,139 @@ async function storageStatus(env){
   const used=totals.reduce((sum,row)=>sum+row.bytes,previews.bytes);
   return json({totals,used,previewBytes:previews.bytes,reserved:reserved.bytes,budget:CAP,estimatedMonthlyStorage:Math.max(0,used/1e9-10)*0.015,largest,trash});
 }
-async function photoEdit(req,env,url){
-  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
-  const id=url.searchParams.get('original'),parent=await first(env,"SELECT f.*,s.status AS submission_status,COALESCE(m.trashed,0) AS trashed FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND f.mime LIKE 'image/%'",id);
-  requireThat(parent&&!parent.trashed&&['submitted','partial'].includes(parent.submission_status),'not_found',404);
-  const mime=req.headers.get('Content-Type');
-  requireThat(['image/jpeg','image/png','image/webp'].includes(mime),'unsupported');
-  // Bound the single-request derivative path to worker memory, not original upload size.
-  const bytes=await bounded(req,32*1024*1024);
-  requireThat(bytes.length>12,'invalid_size');
+const EDIT_EXT={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
+async function editablePhoto(env,id){
+  return first(env,"SELECT f.*,s.status AS submission_status,COALESCE(m.trashed,0) AS trashed FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 AND s.status IN ('submitted','partial')",id);
+}
+function validEditHeader(bytes,mime){
   const jpeg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255,png=[137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v),webp=String.fromCharCode(...bytes.slice(0,4))==='RIFF'&&String.fromCharCode(...bytes.slice(8,12))==='WEBP';
-  requireThat(mime==='image/jpeg'?jpeg:mime==='image/png'?png:webp,'unsupported');
-  const file=crypto.randomUUID(),key='memories/'+parent.submission_id+'/'+file;
-  const name=parent.name.replace(/\.[^.]+$/,'')+' (edited).'+({'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[mime]);
-  const reserved=await run(env,"UPDATE submissions SET reserved=reserved+? WHERE id=? AND "+RESERVED_BYTES+"+?<=?",bytes.length,parent.submission_id,bytes.length,CAP);
-  requireThat(reserved.meta.changes===1,'storage_full',503);
-  try{
-    await env.MEDIA.put(key,bytes,{httpMetadata:{contentType:mime}});
-    await env.DB.batch([
-      db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) VALUES(?,?,?,?,?,?,'complete')",file,parent.submission_id,name,mime,bytes.length,key),
+  return mime==='image/jpeg'?jpeg:mime==='image/png'?png:mime==='image/webp'&&webp;
+}
+function editedCopyStatements(env,parent,file,key,mime,bytes,transfer=false){
+  const id=parent.id;
+  const name=parent.name.replace(/\.[^.]+$/,'')+' (edited).'+EDIT_EXT[mime];
+  const activeTransfer=transfer?" AND EXISTS(SELECT 1 FROM photo_edit_transfers WHERE id=? AND state='finalizing')":"";
+  return [
+      db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'complete' WHERE EXISTS(SELECT 1 FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND COALESCE(m.trashed,0)=0 AND s.status IN ('submitted','partial'))"+activeTransfer,file,parent.submission_id,name,mime,bytes,key,id,...(transfer?[file]:[])),
       db(env,'INSERT INTO photo_edits(file_id,original_id,created) VALUES(?,?,?)',file,id,now()),
       db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,COALESCE(c.approximate_date,''),COALESCE(m.location,c.location,''),COALESCE(m.occasion,c.occasion,''),COALESCE(m.description,c.description,'') FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",file,id),
       db(env,"INSERT INTO family_memory_details(file_id,approximate_date) SELECT ?,approximate_date FROM family_memory_details WHERE file_id=? AND approximate_date IS NOT NULL",file,id),
       db(env,"INSERT INTO family_date_provenance(file_id,source) SELECT ?,source FROM family_date_provenance WHERE file_id=?",file,id),
       db(env,"INSERT INTO memory_camera_dates(file_id,capture_date,source) SELECT ?,capture_date,source FROM memory_camera_dates WHERE file_id=?",file,id),
       db(env,"INSERT INTO memory_people(file_id,contributed) SELECT ?,COALESCE(family_override,contributed,'') FROM memory_people WHERE file_id=?",file,id)
-    ]);
+  ];
+}
+async function photoEdit(req,env,url){
+  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const parent=await editablePhoto(env,url.searchParams.get('original'));
+  requireThat(parent,'not_found',404);
+  const mime=req.headers.get('Content-Type');
+  requireThat(Object.hasOwn(EDIT_EXT,mime),'unsupported');
+  // Older clients can finish requests made before the chunked editor was deployed.
+  const bytes=await bounded(req,32*1024*1024);
+  requireThat(bytes.length>12&&validEditHeader(bytes,mime),'unsupported');
+  const file=crypto.randomUUID(),key='memories/'+parent.submission_id+'/'+file;
+  const reserved=await run(env,"UPDATE submissions SET reserved=reserved+? WHERE id=? AND "+RESERVED_BYTES+"+?<=?",bytes.length,parent.submission_id,bytes.length,CAP);
+  requireThat(reserved.meta.changes===1,'storage_full',503);
+  try{
+    await env.MEDIA.put(key,bytes,{httpMetadata:{contentType:mime}});
+    await env.DB.batch(editedCopyStatements(env,parent,file,key,mime,bytes.length));
   }catch(e){try{await env.MEDIA.delete(key);}catch{}await run(env,'UPDATE submissions SET reserved=MAX(0,reserved-?) WHERE id=?',bytes.length,parent.submission_id);throw e;}
-  return json({ok:true,id:file,original_id:id});
+  return json({ok:true,id:file,original_id:parent.id});
+}
+async function photoEditTransfer(req,env,url){
+  requireThat(['POST','PUT'].includes(req.method)&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const id=url.searchParams.get('edit'),action=url.searchParams.get('action');
+  requireThat(typeof id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id),'invalid_request');
+  const saved=await first(env,"SELECT original_id FROM photo_edits JOIN files f ON f.id=photo_edits.file_id WHERE file_id=? AND f.state='complete'",id);
+  if(saved)return json({ok:true,id,original_id:saved.original_id,complete:true});
+  if(req.method==='POST'&&action==='start'){
+    const data=await readJson(req);
+    requireThat(Object.hasOwn(EDIT_EXT,data.mime)&&Number.isSafeInteger(data.size)&&data.size>12&&data.size<=MAX_FILE,'invalid_request');
+    const parent=await editablePhoto(env,data.original_id);
+    requireThat(parent,'not_found',404);
+    await run(env,"INSERT INTO photo_edit_transfers(id,original_id,object_key,size,mime,state,updated) SELECT ?,f.id,?,?,?,'pending',? FROM files f WHERE f.id=? AND NOT EXISTS(SELECT 1 FROM files WHERE id=?) AND "+RESERVED_BYTES+"+?<=? ON CONFLICT(id) DO NOTHING",id,'edited-copies/'+crypto.randomUUID(),data.size,data.mime,now(),parent.id,id,data.size,CAP);
+    const transfer=await first(env,"SELECT * FROM photo_edit_transfers WHERE id=?",id);
+    requireThat(transfer,'storage_full',503);
+    requireThat(transfer.original_id===parent.id&&transfer.size===data.size&&transfer.mime===data.mime&&transfer.state!=='cleaning','edit_conflict',409);
+    const parts=await all(env,'SELECT number FROM photo_edit_transfer_parts WHERE edit_id=? ORDER BY number',id);
+    return json({id,partSize:PART,parts:Math.ceil(transfer.size/PART),received:parts.map(p=>p.number)});
+  }
+  const transfer=await first(env,"SELECT * FROM photo_edit_transfers WHERE id=? AND state<>'cleaning'",id);
+  requireThat(transfer,'not_found',404);
+  if(req.method==='PUT'&&action==='part'){
+    const part=Number(url.searchParams.get('part')),total=Math.ceil(transfer.size/PART);
+    requireThat(Number.isInteger(part)&&part>=1&&part<=total&&transfer.state==='pending','invalid_part',409);
+    const bytes=await bounded(req,PART);
+    requireThat(bytes.length===Math.min(transfer.size-(part-1)*PART,PART),'invalid_size');
+    if(part===1)requireThat(validEditHeader(bytes,transfer.mime),'unsupported');
+    const fresh=await run(env,"UPDATE photo_edit_transfers SET updated=? WHERE id=? AND state='pending'",now(),id);
+    requireThat(fresh.meta.changes===1,'try_again',409);
+    let upload=transfer.upload_id;
+    if(!upload){
+      const created=await env.MEDIA.createMultipartUpload(transfer.object_key,{httpMetadata:{contentType:transfer.mime}});
+      const claimed=await run(env,"UPDATE photo_edit_transfers SET upload_id=? WHERE id=? AND state='pending' AND upload_id IS NULL",created.uploadId,id);
+      if(claimed.meta.changes===1)upload=created.uploadId;
+      else{await created.abort();upload=(await first(env,"SELECT upload_id FROM photo_edit_transfers WHERE id=? AND state='pending'",id))?.upload_id;}
+      requireThat(upload,'try_again',409);
+    }
+    const received=await env.MEDIA.resumeMultipartUpload(transfer.object_key,upload).uploadPart(part,bytes);
+    await run(env,"INSERT INTO photo_edit_transfer_parts(edit_id,number,etag) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM photo_edit_transfers WHERE id=? AND state='pending') ON CONFLICT(edit_id,number) DO UPDATE SET etag=excluded.etag",id,part,received.etag,id);
+    return json({ok:true});
+  }
+  requireThat(req.method==='POST'&&action==='finish','invalid_request');
+  const parts=await all(env,"SELECT number AS partNumber,etag FROM photo_edit_transfer_parts WHERE edit_id=? ORDER BY number",id);
+  requireThat(transfer.upload_id&&parts.length===Math.ceil(transfer.size/PART)&&parts.every((p,i)=>p.partNumber===i+1),'incomplete',409);
+  const parent=await editablePhoto(env,transfer.original_id);
+  requireThat(parent,'not_found',404);
+  const claimed=await run(env,"UPDATE photo_edit_transfers SET state='finalizing',updated=? WHERE id=? AND state IN ('pending','finalizing')",now(),id);
+  requireThat(claimed.meta.changes===1,'try_again',409);
+  let object=await env.MEDIA.head(transfer.object_key);
+  if(!object){
+    try{object=await env.MEDIA.resumeMultipartUpload(transfer.object_key,transfer.upload_id).complete(parts);}
+    catch(e){object=await env.MEDIA.head(transfer.object_key);if(!object)throw e;}
+  }
+  requireThat(object.size===transfer.size,'invalid_size',409);
+  const statements=editedCopyStatements(env,parent,id,transfer.object_key,transfer.mime,transfer.size,true);
+  // The reservation moves to the original contribution in the same transaction
+  // that creates the visible linked edit. The original object is never written.
+  try{
+    await env.DB.batch([
+      ...statements,
+      db(env,'UPDATE submissions SET reserved=reserved+? WHERE id=?',transfer.size,parent.submission_id),
+      db(env,'DELETE FROM photo_edit_transfer_parts WHERE edit_id=?',id),
+      db(env,'DELETE FROM photo_edit_transfers WHERE id=?',id)
+    ]);
+  }catch(error){
+    const completed=await first(env,'SELECT original_id FROM photo_edits WHERE file_id=?',id);
+    if(completed?.original_id!==parent.id)throw error;
+  }
+  return json({ok:true,id,original_id:parent.id,complete:true});
+}
+async function photoVersions(env,url){
+  const id=url.searchParams.get('file');
+  const current=await first(env,"SELECT id FROM files WHERE id=? AND state='complete' AND mime LIKE 'image/%'",id);
+  requireThat(current,'not_found',404);
+  const versions=await all(env,"WITH RECURSIVE ancestors(id) AS (SELECT ? UNION SELECT e.original_id FROM photo_edits e JOIN ancestors a ON e.file_id=a.id), root(id) AS (SELECT a.id FROM ancestors a WHERE NOT EXISTS(SELECT 1 FROM photo_edits e WHERE e.file_id=a.id)), tree(id) AS (SELECT id FROM root UNION SELECT e.file_id FROM photo_edits e JOIN tree t ON e.original_id=t.id) SELECT f.id,f.name,f.state,COALESCE(m.trashed,0) AS trashed,e.original_id,e.created FROM tree JOIN files f ON f.id=tree.id LEFT JOIN photo_edits e ON e.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id ORDER BY e.created,f.id",id);
+  return json({versions});
+}
+async function cleanEditTransfers(env){
+  const stale=await all(env,"SELECT * FROM photo_edit_transfers WHERE state='cleaning' OR updated<? ORDER BY updated LIMIT 10",now()-MAX_AGE);
+  for(const edit of stale){
+    try{
+      const claim=await run(env,"UPDATE photo_edit_transfers SET state='cleaning' WHERE id=? AND (state='cleaning' OR updated<?)",edit.id,now()-MAX_AGE);
+      if(!claim.meta.changes)continue;
+      if(edit.upload_id){
+        try{await env.MEDIA.resumeMultipartUpload(edit.object_key,edit.upload_id).abort();}
+        catch(e){if(!/NoSuchUpload|10024|not found|does not exist/i.test(String(e.message)))throw e;}
+      }
+      await env.MEDIA.delete(edit.object_key);
+      await env.DB.batch([
+        db(env,'DELETE FROM photo_edit_transfer_parts WHERE edit_id=?',edit.id),
+        db(env,"DELETE FROM photo_edit_transfers WHERE id=? AND state='cleaning'",edit.id)
+      ]);
+    }catch{/* A later sweep will retry this unfinished transfer. */}
+  }
 }
 async function liveMemorial(env){
  const row=await first(env,'SELECT v.content,v.id FROM memorial_live l JOIN memorial_versions v ON v.id=l.version_id WHERE l.id=1');
@@ -710,6 +818,17 @@ async function ensureMontage(env){
 async function montageMembers(env,id){
   return all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT id FROM tree",id);
 }
+async function saveAlbumOrder(env,albumId,items){
+  requireThat(Array.isArray(items)&&new Set(items).size===items.length&&items.every(x=>typeof x==='string'),'invalid_request');
+  const children=await all(env,'SELECT id FROM family_albums WHERE parent_id=?',albumId);
+  const files=await all(env,'SELECT file_id AS id FROM family_album_files WHERE album_id=?',albumId);
+  const valid=new Set([...children.map(x=>'a:'+x.id),...files.map(x=>'f:'+x.id)]);
+  requireThat(items.every(x=>valid.has(x)),'invalid_request');
+  await env.DB.batch([
+    db(env,'DELETE FROM montage_order WHERE album_id=?',albumId),
+    db(env,'INSERT INTO montage_order(album_id,item_id,position) SELECT ?,value,CAST(key AS INTEGER) FROM json_each(?)',albumId,JSON.stringify(items))
+  ]);
+}
 async function montageAction(req,env,url){
   await ensureMontage(env);
   if(req.method==='GET')return json({id:MONTAGE});
@@ -744,15 +863,7 @@ async function montageAction(req,env,url){
     return json({ok:true});
   }
   if(data.action==='order'){
-    requireThat(Array.isArray(data.items)&&new Set(data.items).size===data.items.length&&data.items.every(x=>typeof x==='string'),'invalid_request');
-    const children=await all(env,'SELECT id FROM family_albums WHERE parent_id=?',data.album_id);
-    const files=await all(env,'SELECT file_id AS id FROM family_album_files WHERE album_id=?',data.album_id);
-    const valid=new Set([...children.map(x=>'a:'+x.id),...files.map(x=>'f:'+x.id)]);
-    requireThat(data.items.every(x=>valid.has(x)),'invalid_request');
-    await env.DB.batch([
-      db(env,'DELETE FROM montage_order WHERE album_id=?',data.album_id),
-      db(env,'INSERT INTO montage_order(album_id,item_id,position) SELECT ?,value,CAST(key AS INTEGER) FROM json_each(?)',data.album_id,JSON.stringify(data.items))
-    ]);
+    await saveAlbumOrder(env,data.album_id,data.items);
     return json({ok:true});
   }
   throw new Problem('invalid_request');
@@ -783,6 +894,15 @@ async function importOrganize(req,env,url){
 async function albums(req,env,url){
   await ensureMontage(env);
   if(req.method==='GET'){
+    const contents=url.searchParams.get('contents');
+    if(contents!==null){
+      requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',contents),'not_found',404);
+      const children=await all(env,"SELECT 'a:'||id AS id,name FROM family_albums WHERE parent_id=? ORDER BY created,id",contents);
+      const files=await all(env,"SELECT 'f:'||f.id AS id,f.name FROM family_album_files af JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE af.album_id=? AND f.state='complete' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id",contents);
+      const order=await all(env,'SELECT item_id,position FROM montage_order WHERE album_id=?',contents);
+      const positions=new Map(order.map(row=>[row.item_id,row.position]));
+      return json({items:[...children,...files].sort((a,b)=>(positions.get(a.id)??Infinity)-(positions.get(b.id)??Infinity))});
+    }
     const albums=await all(env,"SELECT a.id,a.parent_id,a.name,a.created,COALESCE((SELECT c.file_id FROM family_album_covers c JOIN family_album_files af ON af.album_id=c.album_id AND af.file_id=c.file_id JOIN files f ON f.id=c.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE c.album_id=a.id AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0),(SELECT af.file_id FROM family_album_files af JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE af.album_id=a.id AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id LIMIT 1)) AS cover_id FROM family_albums a ORDER BY a.created,a.id");
     const memberships=await all(env,'SELECT album_id,file_id FROM family_album_files');
     const order=await all(env,'SELECT album_id,item_id,position FROM montage_order ORDER BY position');
@@ -792,7 +912,13 @@ async function albums(req,env,url){
     return json({albums,memberships,order,notes,soundtrack,montage_items,montage_id:MONTAGE});
   }
   requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
-  const data=await readJson(req);
+  const data=await readJson(req,512*1024);
+  if(data.action==='order'){
+    requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',data.album_id),'not_found',404);
+    requireThat(!(await montageMembers(env,MONTAGE)).some(a=>a.id===data.album_id),'use_montage',409);
+    await saveAlbumOrder(env,data.album_id,data.items);
+    return json({ok:true});
+  }
   if(data.action==='create'){
     const name=String(data.name||'').trim().slice(0,100),parent=data.parent_id||null;
     requireThat(name,'invalid_request');
@@ -900,11 +1026,16 @@ async function albumExport(env,url){
   const paths=new Map();
   for(const a of folders)paths.set(a.id,(a.depth?paths.get(a.parent_id)+'/':'')+safeSegment(a.name)+'_'+a.id.slice(0,8));
   const rows=await all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT af.album_id,f.id,f.name,f.mime,f.size,f.object_key,s.name AS contributor,CASE WHEN ?='all' OR s.consent=1 THEN s.story ELSE '' END AS story,s.created,s.consent,"+TRIBUTE_SQL+" AS tribute_permission,"+EXPORT_DATE_SQL+",COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description FROM tree JOIN family_album_files af ON af.album_id=tree.id JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0 AND (?='all' OR "+TRIBUTE_SQL+") ORDER BY af.album_id,s.created,f.id",id,scope,scope);
+  const storedOrder=await all(env,'SELECT album_id,item_id,position FROM montage_order ORDER BY position');
   async function* entries(){
     yield textEntry('README.txt','Private Marco Forever album export. Original files are unchanged. Copies in multiple exported folders reflect album memberships. Tribute permission is not permission for public web publishing.');
     for(const a of folders){
       const dir=paths.get(a.id),files=rows.filter(f=>f.album_id===a.id);
-      yield textEntry(dir+'/album.json',JSON.stringify({name:a.name,files:files.map(({object_key,...f})=>({...f,archivePath:'originals/'+f.id+'_'+safeSegment(f.name)}))},null,2));
+      const positions=new Map(storedOrder.filter(row=>row.album_id===a.id).map(row=>[row.item_id,row.position]));
+      files.sort((left,right)=>(positions.get('f:'+left.id)??Infinity)-(positions.get('f:'+right.id)??Infinity));
+      const entries=[...folders.filter(folder=>folder.parent_id===a.id).map(folder=>'a:'+folder.id),...files.map(file=>'f:'+file.id)];
+      entries.sort((left,right)=>(positions.get(left)??Infinity)-(positions.get(right)??Infinity));
+      yield textEntry(dir+'/album.json',JSON.stringify({name:a.name,order:entries,files:files.map(({object_key,...f})=>({...f,archivePath:'originals/'+f.id+'_'+safeSegment(f.name)}))},null,2));
       for(const f of files)yield {name:dir+'/originals/'+f.id+'_'+safeSegment(f.name),size:f.size,time:f.created,open:async()=>{const object=await env.MEDIA.get(f.object_key);if(!object||object.size!==f.size)throw Error('Original unavailable');return object.body;}};
     }
   }
@@ -953,6 +1084,7 @@ async function media(req,env,url){
 }
 async function cleanup(env){
   await ready(env);
+  await cleanEditTransfers(env);
   await run(env,'DELETE FROM admission WHERE created<?',now()-86400000);
   const old=await all(env,"SELECT id FROM submissions WHERE status='pending' AND updated<? LIMIT 20",now()-MAX_AGE);
   for(const s of old){
@@ -1005,6 +1137,8 @@ export default {
         if(p==='/api/family/duplicates')return await duplicateReview(req,env,url);
         if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);
         if(p==='/api/family/photo-preview')return await photoPreview(req,env,url);
+        if(p==='/api/family/photo-versions'&&req.method==='GET')return await photoVersions(env,url);
+        if(p==='/api/family/photo-edit-transfer')return await photoEditTransfer(req,env,url);
         if(p==='/api/family/photo-edit')return await photoEdit(req,env,url);
         if(p==='/api/family/memorial-publish')return await memorialPublish(req,env,url);
         if(p==='/api/family/memorial-permission')return await memorialPermission(req,env,url);
