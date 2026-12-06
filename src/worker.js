@@ -37,6 +37,8 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS parts (file_id TEXT NOT NULL, number INTEGER NOT NULL, etag TEXT NOT NULL, PRIMARY KEY(file_id,number), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS file_context (file_id TEXT PRIMARY KEY, approximate_date TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', occasion TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admission (id TEXT PRIMARY KEY, network TEXT NOT NULL, created INTEGER NOT NULL, bytes INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS family_albums (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES family_albums(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_files (album_id TEXT NOT NULL, file_id TEXT NOT NULL, PRIMARY KEY(album_id,file_id), FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS admission_network_time ON admission(network,created)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS files_submission ON files(submission_id)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_updated ON submissions(status,updated)")
@@ -186,6 +188,30 @@ async function familyList(env,url){
   for(const s of submissions)s.files=media.filter(f=>f.submission_id===s.id).map(({submission_id,approximate_date,location,occasion,description,...f})=>({...f,context:{approximate_date,location,occasion,description}}));
   return json({submissions,more});
 }
+async function albums(req,env,url){
+  if(req.method==='GET'){
+    const albums=await all(env,'SELECT id,parent_id,name,created FROM family_albums ORDER BY created,id');
+    const memberships=await all(env,'SELECT album_id,file_id FROM family_album_files');
+    return json({albums,memberships});
+  }
+  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const data=await readJson(req);
+  if(data.action==='create'){
+    const name=String(data.name||'').trim().slice(0,100),parent=data.parent_id||null;
+    requireThat(name,'invalid_request');
+    if(parent)requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',parent),'not_found',404);
+    const id=crypto.randomUUID();
+    await run(env,'INSERT INTO family_albums(id,parent_id,name,created) VALUES(?,?,?,?)',id,parent,name,now());
+    return json({id});
+  }
+  if(data.action==='add'||data.action==='remove'){
+    requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',data.album_id),'not_found',404);
+    requireThat(await first(env,"SELECT id FROM files WHERE id=? AND state='complete'",data.file_id),'not_found',404);
+    await run(env,data.action==='add'?'INSERT OR IGNORE INTO family_album_files(album_id,file_id) VALUES(?,?)':'DELETE FROM family_album_files WHERE album_id=? AND file_id=?',data.album_id,data.file_id);
+    return json({ok:true});
+  }
+  throw new Problem('invalid_request');
+}
 async function familyExport(env,url){
   const scope=url.searchParams.get('scope')||'all';
   requireThat(['all','tribute'].includes(scope),'invalid_request');
@@ -246,7 +272,7 @@ export default {
     const url=new URL(req.url),p=url.pathname;
     if(url.protocol==='http:'&&['marcoforever.com','www.marcoforever.com','album.marcoarango1986.workers.dev'].includes(url.hostname)){url.protocol='https:';return new Response(null,{status:308,headers:{Location:url.href,'Cache-Control':'no-store'}});}
     try{
-      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p.startsWith('/api/family');
+      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,mediaContext:true});
       if(p.startsWith('/api/')){
@@ -261,6 +287,7 @@ export default {
         if(p==='/api/complete-file'&&req.method==='POST')return await completeFile(req,env,url);
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
+        if(p==='/api/family/albums')return await albums(req,env,url);
         if(p==='/api/family/export'&&req.method==='GET')return await familyExport(env,url);
         if(p.startsWith('/api/family/media/')&&req.method==='GET')return await media(req,env,url);
         return json({error:'not_found'},404);

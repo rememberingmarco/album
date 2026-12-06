@@ -1,0 +1,25 @@
+# MarcoForever roadmap
+
+## Product rules
+Public submissions remain bilingual; private family workspace is English, mobile-first, simple and welcoming. No mandatory enrichment, review queues or AI date guesses. Never alter originals. Private by default; tribute permission is not public publication permission. Keep operating costs controlled and preserve all existing contributions.
+
+## 1. Family workspace
+- Default All Memories: individual media, grouped by upload day, newest contributions first. Stories accessible separately. All undated media remain visible and searchable.
+- Timeline: contributor-provided dates, years or decades first; reliable original capture metadata only when provenance supports it. Never substitute upload, screenshot, scan or reproduction dates. Unknown dates stay unknown. Family edits are optional and take precedence.
+- Discover: automatic content categories, visual descriptions, semantic search, OCR and transcription where feasible. No family work required. No automatic identity recognition or speculative chronology. AI activation requires private processing and cost verification.
+- Favorites, full-screen previews, direct uploads, search, filters, backups and original downloads. Hide advanced settings.
+
+## 2. Albums
+Albums support direct media and nested albums simultaneously; multiple memberships reference one original. Create, rename, move, reorder, cover, bulk select, download recursively. Removing membership or an album never deletes originals. Recoverable trash, optional details, no prompts to enrich.
+
+## 3. Montage
+Dedicated album tree with direct unsorted membership and optional nested chapters. Manual ordering, chronological sort with undated items separate, captions, notes, voice clips, soundtrack planning and ordered original exports; include only recorded tribute permission. Slideshow and video rendering later.
+
+## 4. Permanent memorial
+Simple website editor: portrait, full-bleed family cover, biography, playlists, galleries, montage, sharing preview. Draft/preview/publish; explicit public permission separately from tribute permission. Gathering, Memorial and Archive modes.
+
+## 5. Preservation
+Originals, restore, portable exports, storage monitoring, access management, backup verification and family stewardship.
+
+## Acceptance
+Verify authenticated workflows and public regression tests before declaring live. No AI provider calls or paid activation until privacy, availability and cost are validated.

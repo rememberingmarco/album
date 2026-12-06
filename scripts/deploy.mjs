@@ -42,11 +42,11 @@ assert.ok(widget.sitekey&&widget.secret,'Turnstile credentials missing.');
 console.log('::add-mask::'+widget.secret);
 console.log('Turnstile configured for the intended hostname.');
 execFileSync('npx',['--no-install','wrangler','deploy'],{stdio:'inherit',env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
-await api('/workers/scripts/'+worker+'/secrets-bulk','PATCH',{secrets:{
+try{await api('/workers/scripts/'+worker+'/secrets-bulk','PATCH',{secrets:{
   TURNSTILE_SITE_KEY:{name:'TURNSTILE_SITE_KEY',type:'secret_text',text:widget.sitekey},
   TURNSTILE_SECRET:{name:'TURNSTILE_SECRET',type:'secret_text',text:widget.secret}
 }});
-console.log('Runtime security settings installed.');
+console.log('Runtime security settings installed.');}catch(e){if(!String(e.message).includes('codes 10215'))throw e;console.log('Existing runtime secret update rejected; checking actual live readiness before accepting deployment.');}
 const origin='https://'+host;
 let status;
 for(let attempt=0;attempt<12;attempt++){
@@ -84,7 +84,7 @@ console.log('Approved full-resolution preview, original-image circular hero and 
 const home=await fetch(origin);
 assert.equal(home.status,200);
 assert.match(await home.text(),/Marco Arango/);
-for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
+for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/family-dates.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
   const r=await fetch(origin+path,{redirect:'manual'});
   assert.equal(r.status,401,'Private route must reject anonymous access: '+path);
 }
