@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
+import {connect} from 'node:net';
 import {startIsolatedPortal} from './isolated-portal.mjs';
 
 const devices=JSON.parse(execFileSync('xcrun',['simctl','list','devices','available','-j'],{encoding:'utf8'})).devices;
@@ -8,10 +9,19 @@ const phones=runtimes.flatMap(([,list])=>list.filter(device=>device.isAvailable&
 const phone=phones.find(device=>device.name==='iPhone 17')??phones[0];
 assert.ok(phone,'No bootable iPhone simulator is installed.');
 const portal=await startIsolatedPortal();
-const driverOrigin='http://127.0.0.1:4445';
-let driver,session;
+const driverPort=4445;
+let driver,driverHost,session;
+async function localListener(host){
+  return new Promise(resolve=>{
+    const socket=connect({host,port:driverPort});
+    socket.once('connect',()=>{socket.destroy();resolve(true);});
+    socket.once('error',()=>resolve(false));
+    socket.setTimeout(1000,()=>{socket.destroy();resolve(false);});
+  });
+}
 async function command(path,method='GET',payload){
-  const response=await fetch(driverOrigin+path,{
+  const host=driverHost==='::1'?'[::1]':driverHost;
+  const response=await fetch('http://'+host+':'+driverPort+path,{
     method,headers:{'Content-Type':'application/json'},
     body:payload===undefined?undefined:JSON.stringify(payload),signal:AbortSignal.timeout(90000)
   });
@@ -22,12 +32,18 @@ async function command(path,method='GET',payload){
 try{
   if(phone.state!=='Booted')execFileSync('xcrun',['simctl','boot',phone.udid],{timeout:120000});
   execFileSync('xcrun',['simctl','bootstatus',phone.udid,'-b'],{timeout:180000});
-  driver=spawn('/usr/bin/safaridriver',['--port','4445'],{stdio:['ignore','ignore','pipe']});
-  driver.stderr.on('data',chunk=>process.stderr.write(chunk));
-  for(let attempt=0;attempt<30;attempt++){
-    try{await command('/status');break;}catch{if(attempt===29)throw Error('Safari WebDriver did not become ready.');}
-    await new Promise(resolve=>setTimeout(resolve,500));
+  console.log('Booted '+phone.name+' Simulator.');
+  const driverPath=execFileSync('xcrun',['--find','safaridriver'],{encoding:'utf8'}).trim();
+  driver=spawn(driverPath,['--port',String(driverPort)],{stdio:['ignore','inherit','inherit']});
+  let driverError;
+  driver.once('error',error=>{driverError=error;});
+  for(let attempt=0;attempt<30&&!driverHost;attempt++){
+    if(driverError)throw driverError;
+    if(driver.exitCode!==null)throw Error('Safari WebDriver exited with code '+driver.exitCode+'.');
+    for(const host of ['127.0.0.1','::1'])if(await localListener(host)){driverHost=host;break;}
+    if(!driverHost)await new Promise(resolve=>setTimeout(resolve,500));
   }
+  assert.ok(driverHost,'Safari WebDriver did not bind a loopback port.');
   const result=await command('/session','POST',{capabilities:{alwaysMatch:{
     browserName:'Safari',platformName:'iOS','safari:useSimulator':true,'safari:deviceUDID':phone.udid
   }}});

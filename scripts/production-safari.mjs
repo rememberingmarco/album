@@ -21,17 +21,21 @@ let stage='browser setup';
 try{
   const context=await browser.newContext({
     ...devices['iPhone 15'],
-    httpCredentials:{username:'family',password,origin},
     serviceWorkers:'block'
   });
-  await context.route('**/*',route=>{
+  await context.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.origin!==origin||!['GET','HEAD'].includes(request.method()))return route.abort();
     // The read-only check should not start background recognition or download its inputs.
     if(['/api/family/photo-preview','/api/family/photo-text','/api/family/transcript'].includes(url.pathname)&&!url.searchParams.has('file')){
       return route.fulfill({json:{files:[]}});
     }
-    return route.continue();
+    if(url.pathname.startsWith('/api/family/media/')&&url.searchParams.get('only')!=='1')return route.abort();
+    const result=await route.fetch({headers:{...request.headers(),authorization},maxRedirects:0,timeout:15000});
+    try{
+      if(result.status()>=300&&result.status()<400)return await route.abort();
+      await route.fulfill({response:result});
+    }finally{await result.dispose();}
   });
   const page=await context.newPage();
   stage='family page';
