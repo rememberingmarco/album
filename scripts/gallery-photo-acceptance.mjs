@@ -108,7 +108,34 @@ try{
   assert.ok(full.pixel[2]>150);
   await page.getByRole('button',{name:'♡ Favorite',exact:true}).click();
   await page.getByRole('button',{name:'♥ Favorited',exact:true}).waitFor();
-  await page.getByRole('button',{name:'Close',exact:true}).click();
+  const viewer=page.locator('.memory-viewer[open]');
+  assert.equal(await viewer.getByRole('button',{name:'Close',exact:true}).innerText(),'×');
+  assert.equal(await viewer.getByRole('button',{name:'Next memory',exact:true}).innerText(),'›');
+  assert.equal(await viewer.getByRole('heading',{name:'About this memory',exact:true}).isVisible(),true);
+  await viewer.getByText('Beach',{exact:true}).waitFor({state:'visible'});
+  await viewer.getByRole('button',{name:'Edit details',exact:true}).click();
+  const details=page.locator('.memory-details-editor[open]');
+  const nameField=details.getByLabel('Photo name',{exact:true});
+  const customName='Marco at the beach';
+  await nameField.fill(customName);
+  await details.getByRole('button',{name:'Save details',exact:true}).click();
+  await details.waitFor({state:'detached'});
+  await viewer.getByText(customName,{exact:true}).waitFor();
+  assert.equal(await viewer.getByRole('link',{name:'Download',exact:true}).getAttribute('download'),jpeg.name);
+  const named=await fetch(origin+'/api/family?q='+encodeURIComponent(customName),{headers:auth}).then(r=>r.json());
+  assert.equal(named.submissions[0].files[0].display_name,customName);
+  assert.equal(named.submissions[0].files[0].name,jpeg.name);
+  await viewer.getByRole('button',{name:'Close',exact:true}).click();
+  await page.reload();
+  await page.getByRole('button',{name:'Open '+customName,exact:true}).click();
+  await viewer.getByRole('button',{name:'Edit details',exact:true}).click();
+  assert.equal(await nameField.inputValue(),customName);
+  await nameField.clear();
+  await details.getByRole('button',{name:'Save details',exact:true}).click();
+  await details.waitFor({state:'detached'});
+  await viewer.getByText(jpeg.name,{exact:true}).waitFor();
+  await viewer.getByRole('button',{name:'Close',exact:true}).click();
+  console.log('PASS: icon navigation, visible memory details, persistent and searchable photo name, and unchanged download filename.');
 
   // A stored thumbnail remains visible in the opened viewer when the original cannot be delivered.
   const storedThumbnail=origin+'/api/family/media/'+jpeg.id+'?preview=1&only=1&thumbnail=1';

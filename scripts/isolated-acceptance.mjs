@@ -127,7 +127,6 @@ try{
      ? {estimate:'',evidence:'The first synthetic response abstains.'}
      : {estimate:'2012-2014',evidence:'The synthetic response uses the additional event context.'}});
  });
- await gallery.locator('.memory-viewer[open] .memory-menu summary').click();
  await gallery.getByRole('button',{name:'Edit details',exact:true}).click();
  const editor=gallery.locator('.album-dialog[open]');
  const dateField=editor.getByLabel('When was this taken?');
@@ -161,7 +160,6 @@ try{
  await editor.getByRole('button',{name:'Save details',exact:true}).click();
  await editor.waitFor({state:'detached'});
  await gallery.locator('.memory-viewer[open]').locator('.archive-context').getByText(/2012-2014/).waitFor();
- await gallery.locator('.memory-viewer[open] .memory-menu summary').click();
  await gallery.getByRole('button',{name:'Edit details',exact:true}).click();
  await editor.getByLabel('Where was this taken?').fill('Unsaved location');
  gallery.once('dialog',dialog=>dialog.dismiss());
@@ -422,6 +420,11 @@ try{
    console.log('PASS: rotate, undo, redo, save a separate linked copy, navigate both photo versions and preserve every original byte');
  }
  if(process.argv.includes('--backup')){
+   const named=await fetch(origin+'/api/family/details',{
+     method:'POST',headers:{...auth,Origin:origin,'Content-Type':'application/json'},
+     body:JSON.stringify({file_id:p.id,action:'details',context:{display_name:'Synthetic photo name'}})
+   });
+   assert.equal(named.status,200);
    const currentDraft=await (await fetch(origin+'/api/family/memorial',{headers:auth})).json();
    const savedDraft=await fetch(origin+'/api/family/memorial',{
      method:'POST',headers:{...auth,Origin:origin,'Content-Type':'application/json'},
@@ -434,7 +437,7 @@ try{
    assert.equal(exported.status,200);
    writeFileSync(archivePath,Buffer.from(await exported.arrayBuffer()));
    execFileSync('python3',['scripts/verify-family-backup.py',archivePath,'--recover-to',recovered],{stdio:'inherit',timeout:60000});
-   execFileSync(process.execPath,['scripts/verify-isolated-restore.mjs',recovered],{stdio:'inherit',timeout:60000});
+   execFileSync(process.execPath,['scripts/verify-isolated-restore.mjs',recovered,'Synthetic photo name'],{stdio:'inherit',timeout:60000});
  }
 }finally{
  await browser?.close();

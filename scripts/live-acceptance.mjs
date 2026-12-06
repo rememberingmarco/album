@@ -78,7 +78,7 @@ try{
    if(!r.ok&&r.status!==404)throw Error('Synthetic object cleanup failed '+r.status);
   }
   for(const table of [
-   'family_album_covers','family_album_files','montage_notes','montage_permissions','memorial_display_permission',
+   'family_photo_names','family_album_covers','family_album_files','montage_notes','montage_permissions','memorial_display_permission',
    'memorial_display_assets','memorial_photo_permission','photo_previews','memory_embeddings','memory_search_revisions',
    'memory_visual_index','memory_fingerprints','photo_similarity','memory_camera_dates','family_date_provenance',
    'memory_photo_text','memory_transcript_chunks','memory_transcriptions','memory_people','file_context','family_memory_details'

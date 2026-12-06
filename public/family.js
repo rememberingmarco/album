@@ -41,7 +41,9 @@ async function saveMemory(f,action,value,dateSource){
   const res=await fetch('/api/family/details',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   if(!res.ok)throw Error('Unable to save');
   if(action==='details'){
-    f.context={...f.context,...value};
+    const {display_name,...context}=value;
+    f.context={...f.context,...context};
+    if(display_name!==undefined)f.display_name=display_name;
     if(Object.hasOwn(value,'approximate_date'))f.date_source=value.approximate_date?(dateSource||'family'):'';
   }else f[action==='favorite'?'favorite':'trashed']=value?1:0;
 }
@@ -51,9 +53,8 @@ async function deleteForever(f){
   if(!result.ok)throw Error('Unable to delete. Try again in Storage & cleanup.');
   return true;
 }
-function memoryMenu(f,refreshViewer){
+function memoryMenu(f){
   const menu=node('details',undefined,'memory-menu'),summary=node('summary',t("More"));menu.append(summary);
-  const edit=node('button',t("Edit details"),'small-button');edit.type='button';edit.onclick=()=>editMemory(f,refreshViewer);
   const trash=node('button',f.trashed?t("Restore memory"):t("Move to Trash"),'small-button');trash.type='button';trash.onclick=async()=>{
     trash.disabled=true;
     const movingToTrash=!f.trashed;
@@ -71,7 +72,7 @@ function memoryMenu(f,refreshViewer){
       menu.append(status);
     }
   };
-  menu.append(edit,trash);
+  menu.append(trash);
   if(f.mime.startsWith('image/')){
     const versions=node('button',t("See photo versions"),'small-button');
     versions.type='button';versions.onclick=()=>showPhotoVersions(f);menu.append(versions);
@@ -172,10 +173,34 @@ function attachDateAssistant(f,fields,dialog,acceptEstimate){
  }
  button.onclick=ask;
 }
+const memoryFields=[
+  ['approximate_date','When was this taken?','Date',120],
+  ['location','Where was this taken?','Location',200],
+  ['people','Who is in this photo?','People',500],
+  ['occasion','What was the occasion?','Occasion',200],
+  ['description','Anything else you’d like to share?','Notes',1500]
+];
+const photoName=file=>file.display_name||file.name;
+
 function editMemory(f,refreshViewer){
-  const dialog=node('dialog',undefined,'album-dialog');dialog.append(node('h2',t("About this memory")),node('p',t("Add or change details if you like. All fields are optional."),'meta'));
-  const fields={};for(const [key,label] of [['approximate_date',t("When was this taken?")],['location',t("Where was this taken?")],['people',t("Who is in this photo?")],['occasion',t("What was the occasion?")],['description',t("Anything else you’d like to share?")]]){
-    const wrap=node('label',label,'memory-edit-label'),input=node(key==='description'?'textarea':'input');input.value=f.context?.[key]||'';input.maxLength={approximate_date:120,location:200,people:500,occasion:200,description:1500}[key];fields[key]=input;wrap.append(input);dialog.append(wrap);if(key==='people'){input.placeholder=t("Names separated by commas");attachPeopleSuggestions(input,wrap);}
+  const dialog=node('dialog',undefined,'album-dialog memory-details-editor');
+  const heading=node('h2',t("About this memory"));
+  const body=node('div',undefined,'memory-details-fields');
+  dialog.append(heading,body);
+  const fields={};
+  const valueFor=key=>(key==='display_name'?f.display_name:f.context?.[key])||'';
+  if(f.mime.startsWith('image/')){
+    const wrap=node('label',t("Photo name"),'memory-edit-label');
+    const input=node('input');
+    input.maxLength=120;
+    input.value=valueFor('display_name');
+    input.placeholder=t("e.g. Marco’s school portrait");
+    fields.display_name=input;
+    wrap.append(input);
+    body.append(wrap,node('p',t("Original filename")+ ' · '+f.name,'meta original-filename'));
+  }
+  for(const [key,label,,length] of memoryFields){
+    const wrap=node('label',t(label),'memory-edit-label'),input=node(key==='description'?'textarea':'input');input.value=valueFor(key);input.maxLength=length;fields[key]=input;wrap.append(input);body.append(wrap);if(key==='people'){input.placeholder=t("Names separated by commas");attachPeopleSuggestions(input,wrap);}
   }
   const sourceLabels={family:t("Date supplied by family"),contributor:t("Date supplied by contributor"),ai_estimate:t("AI estimate accepted by family"),camera_exif:t("Verified original capture date")};
   const source=sourceLabels[f.date_source];
@@ -186,7 +211,7 @@ function editMemory(f,refreshViewer){
   fields.approximate_date.oninput=()=>{estimate=undefined;};
   if(f.mime.startsWith('image/')&&!f.trashed)attachDateAssistant(f,fields,dialog,value=>{estimate=value;});
   const error=node('p','','meta'),save=node('button',t("Save details"),'small-button'),cancel=node('button',t("Cancel"),'small-button');
-  const hasChanges=()=>Object.entries(fields).some(([key,input])=>input.value.trim()!==(f.context?.[key]||''))||estimate!==undefined;
+  const hasChanges=()=>Object.entries(fields).some(([key,input])=>input.value.trim()!==valueFor(key))||estimate!==undefined;
   let saving=false;
   function discard(){
     if(!saving&&(!hasChanges()||confirm(t("Discard your unsaved changes?"))))dialog.close();
@@ -198,7 +223,7 @@ function editMemory(f,refreshViewer){
     saving=true;
     cancel.disabled=true;
     for(const input of Object.values(fields))input.disabled=true;
-    const changes=Object.fromEntries(Object.entries(fields).filter(([key,input])=>input.value.trim()!==(f.context?.[key]||'')).map(([key,input])=>[key,input.value.trim()]));
+    const changes=Object.fromEntries(Object.entries(fields).filter(([key,input])=>input.value.trim()!==valueFor(key)).map(([key,input])=>[key,input.value.trim()]));
     if(estimate!==undefined)changes.approximate_date=estimate;
     try{
       if(Object.keys(changes).length)await saveMemory(f,'details',changes,estimate!==undefined?'ai_estimate':undefined);
@@ -213,15 +238,19 @@ function editMemory(f,refreshViewer){
       for(const input of Object.values(fields))input.disabled=false;
     }
   };
-  dialog.append(error,save,cancel);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
+  const footer=node('div',undefined,'memory-details-footer');
+  error.setAttribute('role','status');
+  footer.append(error,cancel,save);
+  dialog.append(footer);
+  dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
 }
 function fileCard(f){
   const card=node('div',undefined,'media-item compact-memory');
   const item=visibleMedia.find(x=>x.f.id===f.id);
-  const thumb=node('button',undefined,'memory-tile');thumb.type='button';thumb.dataset.memoryId=f.id;thumb.setAttribute('aria-label',t("Open ")+f.name);
+  const thumb=node('button',undefined,'memory-tile');thumb.type='button';thumb.dataset.memoryId=f.id;thumb.setAttribute('aria-label',t("Open ")+photoName(f));
   if(f.mime.startsWith('image/')){
     const img=node('img',undefined,'memory-thumb'),placeholder=node('span',t("Loading photo…"),'tile-placeholder');
-    img.hidden=true;img.loading='lazy';img.alt=f.name;
+    img.hidden=true;img.loading='lazy';img.alt=photoName(f);
     img.addEventListener('preview-unavailable',()=>{img.hidden=true;placeholder.hidden=false;placeholder.textContent=t("Photo unavailable");});
     img.addEventListener('preview-loaded',()=>{img.hidden=false;placeholder.hidden=true;});
     thumb.append(img,placeholder);previewImage(img,f.id,{thumbnail:true});
@@ -238,7 +267,8 @@ function fileCard(f){
   thumb.onclick=()=>{if(selecting){toggleSelected(f.id);return;}openMemory(f.id);};
   if(selecting){const mark=node('span',selected.has(f.id)?'✓':'○','selection-mark');thumb.setAttribute('aria-pressed',String(selected.has(f.id)));thumb.append(mark);}
   else if(f.favorite&&!f.trashed)thumb.append(node('span','♥','favorite-mark'));
-  card.append(thumb,node('p',f.context?.description||f.name,'tile-name'));
+  const caption=f.display_name||f.context?.description;
+  card.append(thumb,node('p',caption||f.name,caption?'tile-name':'tile-name original-filename'));
   if(item)card.append(node('p',t("Shared by ")+(item.s.name||t("Anonymous")),'meta'));
   return card;
 }
@@ -340,6 +370,17 @@ function setUpVideo(video,url,file,message){
     if(localUrl)URL.revokeObjectURL(localUrl);
   };
 }
+function viewerIcon(symbol,label,className){
+  const button=node('button',undefined,'viewer-icon '+className);
+  button.type='button';
+  button.setAttribute('aria-label',t(label));
+  button.title=t(label);
+  const icon=node('span',symbol);
+  icon.setAttribute('aria-hidden','true');
+  button.append(icon);
+  return button;
+}
+
 function openMemory(id){
   let index=visibleMedia.findIndex(x=>x.f.id===id);
   if(index<0)return;
@@ -349,14 +390,27 @@ function openMemory(id){
     cleanVideo?.();
     cleanVideo=undefined;
     const {s,f}=items[index];dialog.replaceChildren();dialog.scrollTop=0;
-    const top=node('div',undefined,'viewer-top'),close=node('button',t("Close"),'small-button'),prev=node('button',t("‹ Previous"),'small-button'),next=node('button',t("Next ›"),'small-button');close.onclick=()=>dialog.close();prev.disabled=index===0;next.disabled=index===items.length-1;const step=delta=>{
+    const top=node('div',undefined,'viewer-top');
+    const close=viewerIcon('×','Close','viewer-close');
+    const prev=viewerIcon('‹','Previous memory','viewer-prev');
+    const next=viewerIcon('›','Next memory','viewer-next');
+    const navigation=node('div',undefined,'viewer-pagination');
+    close.autofocus=true;
+    close.onclick=()=>dialog.close();
+    prev.disabled=index===0;
+    next.disabled=index===items.length-1;
+    const step=delta=>{
       index+=delta;
       draw();
-      const buttons=dialog.querySelectorAll('.viewer-top button');
-      const target=buttons[delta<0?1:2];
-      (target.disabled?buttons[0]:target).focus();
+      const target=dialog.querySelector(delta<0?'.viewer-prev':'.viewer-next');
+      (target.disabled?dialog.querySelector('.viewer-close'):target).focus();
     };
-    prev.onclick=()=>step(-1);next.onclick=()=>step(1);top.append(close,prev,node('span',(index+1)+' / '+items.length,'meta'),next);
+    prev.onclick=()=>step(-1);
+    next.onclick=()=>step(1);
+    const position=node('span',(index+1)+' / '+items.length,'viewer-count');
+    position.setAttribute('aria-live','polite');
+    navigation.append(prev,position,next);
+    top.append(close,navigation);
     const url='/api/family/media/'+encodeURIComponent(f.id),tag=f.mime.startsWith('image/')?'img':f.mime.startsWith('video/')?'video':'audio',media=node(tag);
     media.className='viewer-media';
     const unavailable=node('p',t("Preview unavailable. You can download the original."),'meta');
@@ -364,7 +418,7 @@ function openMemory(id){
     media.onerror=()=>{media.hidden=true;unavailable.hidden=false;};
     if(tag==='img'){
       media.onerror=null;
-      media.alt=f.name;
+      media.alt=photoName(f);
       const retry=node('button',t("Try again"),'small-button');
       retry.type='button';
       const load=()=>{
@@ -403,12 +457,38 @@ function openMemory(id){
       };
       actions.append(remove);
     }
-    const details=node('div',undefined,'archive-context');for(const [key,label] of [['approximate_date',t("When was this taken?")],['location',t("Where was this taken?")],['people',t("Who is in this photo?")],['occasion',t("What was the occasion?")],['description',t("Anything else you’d like to share?")]])if(f.context?.[key]){const p=node('p');p.append(node('strong',label),document.createTextNode(f.context[key]));details.append(p);}
+    const details=node('section',undefined,'viewer-details');
+    const heading=node('h2',t("About this memory"));
+    heading.id='viewer-details-title';
+    dialog.setAttribute('aria-labelledby',heading.id);
+    const editDetails=node('button',t("Edit details"),'small-button viewer-edit-details');
+    editDetails.type='button';
+    editDetails.onclick=()=>editMemory(f,()=>{
+      const scroll=dialog.scrollTop;
+      draw();
+      dialog.scrollTop=scroll;
+      dialog.querySelector('.viewer-edit-details').focus({preventScroll:true});
+    });
+    const detailsTop=node('div',undefined,'viewer-details-top');
+    detailsTop.append(heading,editDetails);
+    details.append(detailsTop);
+    details.append(node('p',photoName(f),f.display_name?'viewer-photo-name':'viewer-filename original-filename'));
+    details.append(node('p',t("Shared by ")+(s.name||t("Anonymous"))+' · '+(f.tribute_permission?t("Tribute permission recorded"):t("Just for family")),'meta viewer-credit'));
+    const context=node('dl',undefined,'archive-context viewer-context');
+    for(const [key,,label] of memoryFields){
+      if(f.context?.[key])context.append(node('dt',t(label)),node('dd',f.context[key]));
+    }
+    if(context.children.length)details.append(context);
+    else details.append(node('p',t("No details yet."),'meta viewer-empty-details'));
     if(f.transcript_chunks)details.append(transcriptDetails(f));
     if(f.recognized_text){const extracted=node('details');extracted.append(node('summary',t("Text recognized in this photo")),node('p',f.recognized_text,'story'));details.append(extracted);}
-    dialog.append(top,media,unavailable,actions,error,node('h2',f.name),node('p',t("Shared by ")+(s.name||t("Anonymous"))+' · '+(f.tribute_permission?t("Tribute permission recorded"):t("Just for family")),'meta'),details,memoryMenu(f,()=>{draw();dialog.querySelector('summary')?.focus();}));
+    dialog.append(top,media,unavailable,details,actions,error,memoryMenu(f));
   }
-  dialog.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,video,audio'))return;if(e.key==='ArrowLeft'&&index>0){e.preventDefault();dialog.querySelector('.viewer-top button:nth-child(2)').click();}if(e.key==='ArrowRight'&&index<items.length-1){e.preventDefault();dialog.querySelector('.viewer-top button:last-child').click();}});
+  dialog.addEventListener('keydown',e=>{
+    if(e.target.matches('input,textarea,video,audio'))return;
+    const button=e.key==='ArrowLeft'?dialog.querySelector('.viewer-prev'):e.key==='ArrowRight'?dialog.querySelector('.viewer-next'):null;
+    if(button&&!button.disabled){e.preventDefault();button.click();}
+  });
   dialog.onclose=()=>{cleanVideo?.();const lastId=items[index].f.id;dialog.remove();renderArchive();if(notice.hidden||!notice.contains(document.activeElement))focusMemory(lastId);};document.body.append(dialog);draw();dialog.showModal();
 }
 function memoryCard(s){

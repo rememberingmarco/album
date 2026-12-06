@@ -6,8 +6,8 @@ import {join,resolve,relative,isAbsolute} from 'node:path';
 import {getPlatformProxy} from 'wrangler';
 import portal from '../src/worker.js';
 
-const [recoveryRoot,...extra]=process.argv.slice(2);
-assert.ok(recoveryRoot&&extra.length===0,'Pass one freshly recovered family backup directory.');
+const [recoveryRoot,expectedPhotoName,...extra]=process.argv.slice(2);
+assert.ok(recoveryRoot&&extra.length===0,'Pass a freshly recovered family backup directory and an optional expected photo name.');
 const root=resolve(recoveryRoot);
 const manifest=read('archive.json');
 assert.equal(manifest.version,1);
@@ -56,6 +56,7 @@ try{
       if(file.camera_date)await run('INSERT INTO memory_camera_dates(file_id,capture_date,source) VALUES(?,?,?)',file.id,file.camera_date,file.camera_date_evidence||'camera_exif');
       if(file.montage_permission_evidence)await run('INSERT INTO montage_permissions(file_id,granted,evidence,updated) VALUES(?,?,?,?)',
         file.id,file.montage_permission_granted||0,file.montage_permission_evidence,group.created);
+      if(file.display_name)await run('INSERT INTO family_photo_names(file_id,display_name) VALUES(?,?)',file.id,file.display_name);
       if(file.original_id)pendingEdits.push({id:file.id,original:file.original_id,group:group.id,date:group.created});
     }
     for(const text of optional(join(entry.name,'photo-text.json')))await run('INSERT INTO memory_photo_text(file_id,version,text,confidence,updated) VALUES(?,?,?,?,?)',
@@ -105,6 +106,11 @@ try{
     const response=await request('/api/family/media/'+encodeURIComponent(id)+'?download=1');
     assert.equal(response.status,200);
     assert.equal(await digest(response.body),await digest(createReadStream(path)));
+  }
+  if(expectedPhotoName){
+    const archive=await (await request('/api/family?q='+encodeURIComponent(expectedPhotoName))).json();
+    assert.ok(archive.submissions.some(group=>group.files.some(file=>file.display_name===expectedPhotoName)),
+      'Private photo name survived backup and restore');
   }
   const publication=await (await request('/api/family/memorial-publish')).json();
   assert.equal(publication.live,null);

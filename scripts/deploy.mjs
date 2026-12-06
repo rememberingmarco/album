@@ -216,3 +216,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release viewport loading for multiple photographs in one memorial preview.
 
 // Show a stored private thumbnail as the full-size photo loads.
+
+// Release visible memory details, icon navigation, and private photo display names.
