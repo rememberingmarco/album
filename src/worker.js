@@ -42,7 +42,8 @@ async function ready(env){
 function randomToken(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');}
 async function hash(s){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('');}
 function same(a,b){if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
-function configured(env){return Boolean(env.TURNSTILE_SITE_KEY&&env.TURNSTILE_SECRET&&env.FAMILY_PASSWORD?.length>=20);}
+function familyConfigured(env){return Boolean(env.FAMILY_PASSWORD?.length>=20||/^[a-f0-9]{64}$/.test(env.FAMILY_PASSWORD_HASH||''));}
+function configured(env){return Boolean(env.TURNSTILE_SITE_KEY&&env.TURNSTILE_SECRET&&familyConfigured(env));}
 function typeFor(f){const type=String(f.type||'').toLowerCase().split(';')[0].trim();return allowed.has(type)?type:extTypes[String(f.name).split('.').pop().toLowerCase()];}
 function cleanName(s){return String(s||'').replace(/[\u0000-\u001f\u007f/\\]/g,'_').slice(0,180)||'memory';}
 async function bounded(request,limit){
@@ -55,10 +56,10 @@ async function bounded(request,limit){
 }
 async function readJson(req){try{return JSON.parse(new TextDecoder().decode(await bounded(req,64*1024)));}catch(e){if(e instanceof Problem)throw e;throw new Problem('invalid_request');}}
 async function authorizeFamily(req,env){
-  if(!env.FAMILY_PASSWORD||env.FAMILY_PASSWORD.length<20)return false;
+  if(!familyConfigured(env))return false;
   const auth=req.headers.get('Authorization')||'';
   if(!auth.startsWith('Basic '))return false;
-  try{return same(await hash(atob(auth.slice(6))),await hash('family:'+env.FAMILY_PASSWORD));}catch{return false;}
+  try{const expected=env.FAMILY_PASSWORD?.length>=20?await hash('family:'+env.FAMILY_PASSWORD):env.FAMILY_PASSWORD_HASH;return same(await hash(atob(auth.slice(6))),expected);}catch{return false;}
 }
 const denied=()=>response('Private family collection',401,{'WWW-Authenticate':'Basic realm="Remembering Marco", charset="UTF-8"'});
 async function session(req,env,id){
