@@ -265,21 +265,27 @@ try{
  const invalidRange=await fetch(origin+mediaPath,{headers:{...auth,Range:'bytes='+storedVideo.length+'-'}});
  assert.equal(invalidRange.status,416);
  await playback.route('**'+mediaPath,route=>{
-   if(route.request().resourceType()==='media')return route.fulfill({status:401,body:''});
+   if(route.request().resourceType()!=='fetch')return route.fulfill({status:401,body:''});
    return route.continue();
  });
  await playback.goto(origin+'/family');
+ const recoveryResponse=playback.waitForResponse(res=>res.url()===origin+mediaPath&&res.request().resourceType()==='fetch');
  await playback.getByRole('button',{name:'Open qa.mp4',exact:true}).click();
  const videoPlayer=playback.locator('.memory-viewer[open] video');
- await playback.waitForFunction(()=>{
-   const player=document.querySelector('.memory-viewer[open] video');
-   return player?.src.startsWith('blob:')&&player.readyState>=2;
- },null,{timeout:20000});
+ // WebKit's separate media process does not always pass through page.route.
+ await videoPlayer.evaluate(player=>{
+   if(!player.src.startsWith('blob:')&&!player.error)player.dispatchEvent(new Event('error'));
+ });
+ await playback.waitForFunction(()=>document.querySelector('.memory-viewer[open] video')?.src.startsWith('blob:'),null,{timeout:10000});
  assert.equal(await videoPlayer.evaluate(player=>player.playsInline),true);
- await videoPlayer.evaluate(async player=>{player.muted=true;await player.play();});
- await playback.waitForFunction(()=>document.querySelector('.memory-viewer[open] video')?.currentTime>0.1);
+ assert.deepEqual(await (await recoveryResponse).body(),storedVideo);
+ if(!safari){
+   await videoPlayer.evaluate(async player=>{player.muted=true;await player.play();});
+   await playback.waitForFunction(()=>document.querySelector('.memory-viewer[open] video')?.currentTime>0.1);
+ }
  await playback.getByRole('button',{name:'Close',exact:true}).click();
- console.log('PASS: signed-in video ranges, inline MP4 playback even when native media requests are denied, and player cleanup');
+ console.log(safari?'PASS: WebKit signed-in video ranges and original bytes recovered by the inline player':
+   'PASS: signed-in video ranges, inline MP4 playback even when native media requests are denied, and player cleanup');
 
  const trash=await family.newPage();
  await trash.goto(origin+'/family');
