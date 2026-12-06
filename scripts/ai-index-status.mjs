@@ -17,6 +17,11 @@ if(heartbeatTable[0].present)console.log('Scheduled indexing heartbeat: '+JSON.s
 else console.log('Scheduled indexing heartbeat: schema not initialized yet');
 const failureTable=await read("SELECT COUNT(*) AS present FROM sqlite_master WHERE type='table' AND name='memory_ai_failures'");
 if(failureTable[0].present)console.log('Aggregate failure stages: '+JSON.stringify(await read("SELECT version,stage,count FROM memory_ai_failures ORDER BY version,stage")));
+const embeddingTable=await read("SELECT COUNT(*) AS present FROM sqlite_master WHERE type='table' AND name='memory_embeddings'");
+if(embeddingTable[0].present){
+ console.log('Aggregate semantic coverage: '+JSON.stringify(await read("SELECT COUNT(*) AS eligible,SUM(CASE WHEN e.file_id IS NOT NULL AND e.caption_updated=v.updated THEN 1 ELSE 0 END) AS indexed FROM memory_visual_index v JOIN files f ON f.id=v.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_embeddings e ON e.file_id=f.id WHERE v.state='complete' AND LENGTH(v.description)>0 AND f.state='complete' AND COALESCE(m.trashed,0)=0")));
+ console.log('Aggregate semantic usage: '+JSON.stringify(await read("SELECT day,calls,reported_neurons,missing_receipts FROM memory_embedding_usage ORDER BY day DESC LIMIT 3")));
+}
 const inventory=await read("SELECT COUNT(*) AS eligible, SUM(CASE WHEN v.state='complete' AND LENGTH(v.description)>0 THEN 1 ELSE 0 END) AS described, SUM(CASE WHEN v.state='failed' THEN 1 ELSE 0 END) AS failed, SUM(CASE WHEN v.state='processing' THEN 1 ELSE 0 END) AS processing, SUM(CASE WHEN v.file_id IS NULL THEN 1 ELSE 0 END) AS pending FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id WHERE f.state='complete' AND f.mime IN ('image/jpeg','image/png','image/webp') AND f.size BETWEEN 1 AND 8388608 AND COALESCE(m.trashed,0)=0");
 const usage=await read("SELECT day,neurons,attempts,uncertain,in_flight FROM memory_ai_usage ORDER BY day DESC LIMIT 3");
 console.log('Aggregate eligible inventory: '+JSON.stringify(inventory[0]));

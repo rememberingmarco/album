@@ -164,3 +164,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Preserve searchable completed captions across indexing model versions.
 
 // Private semantic embedding retrieval; activation follows synthetic provider acceptance.
+
+// Activate accepted multilingual semantic retrieval on owner-confirmed Workers Free plan.
