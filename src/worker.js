@@ -123,7 +123,7 @@ function cleanContext(raw){
   const field=(k,max)=>typeof c[k]==='string'?c[k].trim().slice(0,max):'';
   return {approximate_date:field('approximate_date',120),location:field('location',200),people:field('people',500),occasion:field('occasion',200),description:field('description',1500)};
 }
-async function start(req,env){
+async function start(req,env,privateImport=false){
   const data=await readJson(req,512*1024);
   requireThat(data&&typeof data==='object'&&Array.isArray(data.files)&&data.files.length<=MAX_FILES,'invalid_request');
   const name=String(data.name||'').trim().slice(0,150),story=String(data.story||'').trim().slice(0,12000);
@@ -134,9 +134,9 @@ async function start(req,env){
     return {id:crypto.randomUUID(),name:cleanName(f.name),mime,size:f.size,context:cleanContext(f.context)};
   });
   const bytes=manifest.reduce((a,f)=>a+f.size,0);requireThat(bytes<=MAX_SESSION,'too_large',413);
-  await admit(req,env,data,bytes);
+  if(!privateImport)await admit(req,env,data,bytes);
   const id=crypto.randomUUID(),token=randomToken(),time=now();
-  const stmts=[db(env,"INSERT INTO submissions(id,token_hash,name,story,consent,lang,status,reserved,created,updated) SELECT ?,?,?,?,?,?,'pending',?,?,? WHERE (SELECT COALESCE(SUM(reserved),0) FROM submissions)+?<=?",id,await hash(token),name,story,data.consent===true?1:0,data.lang==='es'?'es':'en',bytes,time,time,bytes,CAP)];
+  const stmts=[db(env,"INSERT INTO submissions(id,token_hash,name,story,consent,lang,status,reserved,created,updated) SELECT ?,?,?,?,?,?,'pending',?,?,? WHERE (SELECT COALESCE(SUM(reserved),0) FROM submissions)+?<=?",id,await hash(token),name,story,!privateImport&&data.consent===true?1:0,data.lang==='es'?'es':'en',bytes,time,time,bytes,CAP)];
   for(const f of manifest){
     stmts.push(db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM submissions WHERE id=?)",f.id,id,f.name,f.mime,f.size,'memories/'+id+'/'+f.id,id));
     const c=f.context;
@@ -602,7 +602,7 @@ export default {
     const url=new URL(req.url),p=url.pathname;
     if(url.protocol==='http:'&&['marcoforever.com','www.marcoforever.com','album.marcoarango1986.workers.dev'].includes(url.hostname)){url.protocol='https:';return new Response(null,{status:308,headers:{Location:url.href,'Cache-Control':'no-store'}});}
     try{
-      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-editor.js'||p==='/family-photo-editor.html'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
+      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-editor.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,storageBudgetBytes:CAP,manifestBatchSize:MAX_FILES,mediaContext:true,peopleContext:true});
       if(p.startsWith('/api/')){
@@ -618,6 +618,7 @@ export default {
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
         if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:productionIndexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:productionIndexingEnabled(env),productionDailyBudget:productionBudget(env),acceptancePassed:env.MEMORY_AI_ACCEPTANCE_PASSED==='true'});
+        if(p==='/api/family/import'&&req.method==='POST'){requireThat(req.headers.get('Origin')===url.origin,'unauthorized',403);return await start(req,env,true);}
         if(p==='/api/family/delete')return await permanentlyDelete(req,env,url);
         if(p==='/api/family/duplicates')return await duplicateReview(req,env,url);
         if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);

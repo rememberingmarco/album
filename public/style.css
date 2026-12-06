@@ -25,3 +25,5 @@
 .photo-editor-dialog{width:96vw;height:92dvh;max-width:none;max-height:none;padding:10px;box-sizing:border-box}.photo-editor-host{height:calc(100% - 100px);min-height:260px}.photo-editor-dialog>p{font-size:.85rem}
 
 .photo-editor-page{margin:0;height:100dvh;display:flex;flex-direction:column}.photo-editor-page header{padding:8px 12px;flex:none}.photo-editor-page header p{margin:6px 0;font-size:.85rem}.photo-editor-page .photo-editor-host{flex:1;min-height:0;height:auto;width:100%;overflow:auto}
+
+.import-drop{border:2px dashed #b5a28e;border-radius:14px;padding:18px;margin:16px 0}.import-drop input{max-width:100%}

@@ -168,6 +168,18 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal(sqlite.prepare('SELECT original_id FROM photo_edits WHERE file_id=?').get(editedId).original_id,'oldfile');
   assert.equal(sqlite.prepare('SELECT state FROM files WHERE id=?').get('oldfile').state,'complete');
   assert.equal(sqlite.prepare('SELECT reserved FROM submissions WHERE id=?').get('old').reserved,14);
+  assert.equal((await req('/family-import.html')).status,401);
+  assert.equal((await req('/family-import.js')).status,401);
+  const importBody=JSON.stringify({name:'Family import',consent:true,files:[{name:'bulk.jpg',type:'image/jpeg',size:3,context:{location:'Oakland'}}]});
+  assert.equal((await req('/api/family/import','POST',importBody)).status,401);
+  const imported=await req('/api/family/import','POST',importBody,familyAuth);
+  assert.equal(imported.status,200,await imported.clone().text());
+  const imp=await imported.json(),impAuth='Bearer '+imp.token;
+  assert.equal((await req('/api/part?file='+imp.files[0].id+'&part=1','PUT',new Uint8Array([5,6,7]),impAuth)).status,200);
+  assert.equal((await req('/api/complete-file?file='+imp.files[0].id,'POST',undefined,impAuth)).status,200);
+  assert.equal((await req('/api/finish','POST',JSON.stringify({id:imp.id}),impAuth)).status,200);
+  assert.equal(sqlite.prepare('SELECT consent FROM submissions WHERE id=?').get(imp.id).consent,0);
+  assert.equal(sqlite.prepare('SELECT location FROM file_context WHERE file_id=?').get(imp.files[0].id).location,'Oakland');
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });
