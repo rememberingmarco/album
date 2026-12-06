@@ -18,7 +18,7 @@ jobs:
   ios-simulator:
     name: Safari on the Apple iPhone Simulator
     runs-on: macos-15-intel
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:

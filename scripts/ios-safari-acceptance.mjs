@@ -54,7 +54,7 @@ const portal=await startIsolatedPortal(8787,({temp,password})=>{
 try{
   if(phone.state!=='Booted')execFileSync('xcrun',['simctl','boot',phone.udid],{timeout:90000,killSignal:'SIGKILL'});
   console.log('Waiting for '+phone.name+' Simulator to finish booting.');
-  execFileSync('xcrun',['simctl','bootstatus',phone.udid,'-b'],{timeout:150000,killSignal:'SIGKILL',stdio:'inherit'});
+  execFileSync('xcrun',['simctl','bootstatus',phone.udid,'-b'],{timeout:300000,killSignal:'SIGKILL',stdio:'inherit'});
   console.log('Booted '+phone.name+' Simulator.');
   try{
     execFileSync('open',['-a','Simulator','--args','-CurrentDeviceUDID',phone.udid],{timeout:30000,killSignal:'SIGKILL',stdio:'ignore'});
