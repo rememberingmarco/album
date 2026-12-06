@@ -1,0 +1,29 @@
+name: Connect Marco Forever domain
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/custom-domain.yml'
+      - 'scripts/custom-domain.mjs'
+permissions:
+  contents: read
+concurrency:
+  group: marco-custom-domain
+  cancel-in-progress: false
+jobs:
+  connect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Configure and verify custom domain
+        env:
+          CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node --check scripts/custom-domain.mjs && node scripts/custom-domain.mjs
