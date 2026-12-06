@@ -28,7 +28,29 @@ if(existing){
   assert.notEqual(existing.enabled,false,'Custom domain is disabled.');
   console.log('Existing custom domain retained.');
 }else{
-  const attached=await api('/workers/domains','PUT',{hostname:host,service:worker,zone_id:zone,enabled:true,previews_enabled:false});
+  const attach=()=>api('/workers/domains','PUT',{hostname:host,service:worker,zone_id:zone,enabled:true,previews_enabled:false});
+  let attached;
+  try{attached=await attach();}catch(e){
+    if(!e.message.includes('100117'))throw e;
+    // Only remove the exact, previously reviewed IONOS parking records at the apex.
+    // Never modify mail, verification records, subdomains or unrecognized targets.
+    const dnsBase='https://api.cloudflare.com/client/v4/zones/'+zone+'/dns_records';
+    async function dns(path,method='GET'){
+      const r=await fetch(dnsBase+path,{method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
+      const j=await r.json();
+      if(!r.ok||!j.success)throw Error('DNS authorization required or request rejected: HTTP '+r.status+'; codes '+(j.errors||[]).map(e=>e.code).join(','));
+      return j.result;
+    }
+    const records=await dns('?name='+encodeURIComponent(host)+'&per_page=100');
+    const conflicts=records.filter(r=>r.name===host&&['A','AAAA','CNAME'].includes(r.type));
+    const known={A:'74.208.236.71',AAAA:'2607:f1c0:100f:f000::200'};
+    if(!conflicts.length||conflicts.some(r=>known[r.type]!==r.content||r.proxiable===false))throw Error('Unexpected DNS conflict; no records removed.');
+    console.log('Confirmed only the reviewed default IONOS apex parking records conflict.');
+    for(const record of conflicts){
+      await dns('/'+record.id,'DELETE');console.log('Removed reviewed '+record.type+' parking record at '+host);
+    }
+    attached=await attach();
+  }
   assert.equal(attached.hostname,host);assert.equal(attached.service,worker);assert.equal(attached.zone_id,zone);
   console.log('Cloudflare accepted the custom domain attachment.');
 }
