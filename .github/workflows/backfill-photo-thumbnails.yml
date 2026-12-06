@@ -1,0 +1,28 @@
+name: Backfill existing private photo thumbnails
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/backfill-photo-thumbnails.yml','scripts/backfill-photo-thumbnails.mjs']
+permissions:
+  contents: read
+concurrency:
+  group: marco-photo-thumbnail-backfill
+  cancel-in-progress: false
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+      - name: Generate only missing derivatives using private storage
+        env:
+          CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/backfill-photo-thumbnails.mjs
