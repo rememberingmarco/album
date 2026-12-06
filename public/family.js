@@ -18,10 +18,26 @@ function memoryMenu(f){
     trash.disabled=true;try{await saveMemory(f,'trash',!f.trashed);document.querySelector('.memory-viewer[open]')?.close();renderArchive();}catch{trash.disabled=false;$('archiveStatus').textContent='Unable to save. Please try again.';}
   };menu.append(edit,trash);return menu;
 }
+async function attachPeopleSuggestions(input,wrap){
+  const suggestions=node('div',undefined,'archive-actions');wrap.append(suggestions);
+  try{
+    const res=await fetch('/api/family/people',{cache:'no-store'});if(!res.ok)return;
+    const {names}=await res.json();
+    function draw(){
+      suggestions.replaceChildren();const parts=input.value.split(/[,;\n]+/),tail=parts.pop().trim().toLocaleLowerCase();
+      if(!tail)return;
+      const chosen=new Set(parts.map(x=>x.trim().toLocaleLowerCase()));
+      for(const name of names.filter(n=>n.toLocaleLowerCase().includes(tail)&&!chosen.has(n.toLocaleLowerCase())&&n.toLocaleLowerCase()!==tail).slice(0,6)){
+        const button=node('button',name,'small-button');button.type='button';button.onclick=()=>{input.value=[...parts.map(p=>p.trim()).filter(Boolean),name].join(', ')+', ';input.focus();draw();};suggestions.append(button);
+      }
+    }
+    input.addEventListener('input',draw);draw();
+  }catch{/* Optional suggestions must not interrupt editing. */}
+}
 function editMemory(f){
   const dialog=node('dialog',undefined,'album-dialog');dialog.append(node('h2','About this memory'),node('p','Add or change details if you like. All fields are optional.','meta'));
   const fields={};for(const [key,label] of [['approximate_date','When was this taken?'],['location','Where was this taken?'],['people','Who is in this photo?'],['occasion','What was the occasion?'],['description','Anything else you’d like to share?']]){
-    const wrap=node('label',label,'memory-edit-label'),input=node(key==='description'?'textarea':'input');input.value=f.context?.[key]||'';input.maxLength={approximate_date:120,location:200,people:500,occasion:200,description:1500}[key];fields[key]=input;wrap.append(input);dialog.append(wrap);
+    const wrap=node('label',label,'memory-edit-label'),input=node(key==='description'?'textarea':'input');input.value=f.context?.[key]||'';input.maxLength={approximate_date:120,location:200,people:500,occasion:200,description:1500}[key];fields[key]=input;wrap.append(input);dialog.append(wrap);if(key==='people'){input.placeholder='Names separated by commas';attachPeopleSuggestions(input,wrap);}
   }
   const error=node('p','','meta');const save=node('button','Save details','small-button'),cancel=node('button','Cancel','small-button');cancel.onclick=()=>dialog.close();save.onclick=async()=>{save.disabled=true;try{await saveMemory(f,'details',Object.fromEntries(Object.entries(fields).map(([k,input])=>[k,input.value])));dialog.close();document.querySelector('.memory-viewer[open]')?.close();renderArchive();}catch{error.textContent='Unable to save. Please try again.';save.disabled=false;}};
   dialog.append(error,save,cancel);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();

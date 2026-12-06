@@ -32,3 +32,5 @@ Verify authenticated workflows and public regression tests before declaring live
 - Compact gallery, large preview with previous/next, multi-select add to album, rename and move with cycle prevention: implemented in next release, pending acceptance. No originals altered. Cover photos, recursive album export, and AI remain open.
 
 - Public bilingual upload and private editable details: When was this taken?, Where was this taken?, Who is in this photo?, What was the occasion?, Anything else you'd like to share? All optional; family fields prefilled with contribution values, editable including clearing, original data retained. Names searchable in private collection and included in export. Private autocomplete and provenance-aware AI date suggestions remain planned.
+
+- Private people autocomplete from explicitly entered names, no public suggestions or face recognition. Expanded upload regression to cover existing records, names, family overrides and clearing. Pending acceptance.

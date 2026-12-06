@@ -191,6 +191,14 @@ async function familyList(env,url){
   for(const s of submissions)s.files=media.filter(f=>f.submission_id===s.id).map(({submission_id,approximate_date,location,people,occasion,description,...f})=>({...f,context:{approximate_date,location,people,occasion,description}}));
   return json({submissions,more});
 }
+async function peopleSuggestions(env){
+  const rows=await all(env,"SELECT DISTINCT COALESCE(p.family_override,p.contributed,'') AS people FROM memory_people p JOIN files f ON f.id=p.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0");
+  const names=new Map();
+  for(const row of rows)for(const value of row.people.split(/[,;\n]+/)){
+    const name=value.trim().slice(0,150);if(name&&!names.has(name.toLocaleLowerCase()))names.set(name.toLocaleLowerCase(),name);
+  }
+  return json({names:[...names.values()].sort((a,b)=>a.localeCompare(b))});
+}
 async function memoryDetails(req,env,url){
   requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
   const data=await readJson(req);
@@ -331,6 +339,7 @@ export default {
         if(p==='/api/complete-file'&&req.method==='POST')return await completeFile(req,env,url);
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
+        if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
         if(p==='/api/family/albums')return await albums(req,env,url);
         if(p==='/api/family/export'&&req.method==='GET')return await familyExport(env,url);
