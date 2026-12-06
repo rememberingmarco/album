@@ -1,0 +1,217 @@
+const PART = 8 * 1024 * 1024;
+const CAP = 9_000_000_000;
+const MAX_FILE = 1_000_000_000;
+const MAX_SESSION = 2_000_000_000;
+const MAX_FILES = 20;
+const MAX_AGE = 48 * 3600 * 1000;
+const allowed = new Set([
+  'image/jpeg','image/png','image/gif','image/webp','image/heic','image/heif','image/avif','image/bmp',
+  'video/mp4','video/quicktime','video/webm','video/3gpp','video/mpeg','video/x-msvideo',
+  'audio/mpeg','audio/mp4','audio/aac','audio/wav','audio/x-wav','audio/ogg','audio/webm','audio/flac','audio/x-m4a','audio/3gpp'
+]);
+const extTypes = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',heic:'image/heic',heif:'image/heif',avif:'image/avif',bmp:'image/bmp',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',m4v:'video/mp4',mpg:'video/mpeg',avi:'video/x-msvideo',mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',caf:'audio/x-m4a','3gp':'video/3gpp'};
+const security = {
+  'Cache-Control':'no-store',
+  'X-Content-Type-Options':'nosniff',
+  'X-Robots-Tag':'noindex, nofollow, noarchive',
+  'Referrer-Policy':'no-referrer',
+  'X-Frame-Options':'DENY',
+  'Permissions-Policy':'microphone=(self), camera=(), geolocation=()',
+  'Content-Security-Policy':"default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+};
+function response(body,status=200,headers={}) { return new Response(body,{status,headers:{...security,...headers}}); }
+function json(body,status=200) { return response(JSON.stringify(body),status,{'Content-Type':'application/json; charset=utf-8'}); }
+class Problem extends Error { constructor(code,status=400) { super(code); this.code=code; this.status=status; } }
+function requireThat(test,code,status=400){if(!test)throw new Problem(code,status);}
+const now=()=>Date.now();
+const db=(env,sql,...args)=>env.DB.prepare(sql).bind(...args);
+const first=(env,sql,...args)=>db(env,sql,...args).first();
+const all=async(env,sql,...args)=>(await db(env,sql,...args).all()).results;
+const run=(env,sql,...args)=>db(env,sql,...args).run();
+let schema;
+async function ready(env){
+  if(!schema) schema=env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS submissions (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, name TEXT NOT NULL, story TEXT NOT NULL, consent INTEGER NOT NULL, lang TEXT NOT NULL, status TEXT NOT NULL, reserved INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, submission_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, object_key TEXT NOT NULL, upload_id TEXT, state TEXT NOT NULL, FOREIGN KEY(submission_id) REFERENCES submissions(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS parts (file_id TEXT NOT NULL, number INTEGER NOT NULL, etag TEXT NOT NULL, PRIMARY KEY(file_id,number), FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS files_submission ON files(submission_id)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_updated ON submissions(status,updated)")
+  ]).catch(e=>{schema=undefined;throw e;});
+  await schema;
+}
+function randomToken(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');}
+async function hash(s){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('');}
+function same(a,b){if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
+function configured(env){return Boolean(env.TURNSTILE_SITE_KEY&&env.TURNSTILE_SECRET&&env.FAMILY_PASSWORD?.length>=20);}
+function typeFor(f){const type=String(f.type||'').toLowerCase().split(';')[0].trim();return allowed.has(type)?type:extTypes[String(f.name).split('.').pop().toLowerCase()];}
+function cleanName(s){return String(s||'').replace(/[\u0000-\u001f\u007f/\\]/g,'_').slice(0,180)||'memory';}
+async function bounded(request,limit){
+  const declared=request.headers.get('Content-Length');
+  if(declared!==null)requireThat(Number(declared)<=limit,'too_large',413);
+  if(!request.body)return new Uint8Array(0);
+  const reader=request.body.getReader();const chunks=[];let size=0;
+  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw new Problem('too_large',413);}chunks.push(value);}}finally{reader.releaseLock();}
+  const result=new Uint8Array(size);let pos=0;for(const c of chunks){result.set(c,pos);pos+=c.byteLength;}return result;
+}
+async function readJson(req){try{return JSON.parse(new TextDecoder().decode(await bounded(req,64*1024)));}catch(e){if(e instanceof Problem)throw e;throw new Problem('invalid_request');}}
+async function authorizeFamily(req,env){
+  if(!env.FAMILY_PASSWORD||env.FAMILY_PASSWORD.length<20)return false;
+  const auth=req.headers.get('Authorization')||'';
+  if(!auth.startsWith('Basic '))return false;
+  try{return same(await hash(atob(auth.slice(6))),await hash('family:'+env.FAMILY_PASSWORD));}catch{return false;}
+}
+const denied=()=>response('Private family collection',401,{'WWW-Authenticate':'Basic realm="Remembering Marco", charset="UTF-8"'});
+async function session(req,env,id){
+  const token=(req.headers.get('Authorization')||'').match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  requireThat(token&&typeof id==='string','unauthorized',401);
+  const s=await first(env,'SELECT * FROM submissions WHERE id=? AND token_hash=?',id,await hash(token));
+  requireThat(s,'unauthorized',401);
+  return s;
+}
+async function writable(req,env,id){
+  const s=await session(req,env,id);requireThat(s.status==='pending'&&s.updated>now()-MAX_AGE,'expired',409);return s;
+}
+async function fileFor(req,env,id){
+  const f=await first(env,'SELECT * FROM files WHERE id=?',id);requireThat(f,'not_found',404);
+  const s=await writable(req,env,f.submission_id);return {f,s};
+}
+async function start(req,env){
+  const data=await readJson(req);
+  requireThat(data&&typeof data==='object'&&Array.isArray(data.files)&&data.files.length<=MAX_FILES,'invalid_request');
+  const name=String(data.name||'').trim().slice(0,150),story=String(data.story||'').trim().slice(0,12000);
+  requireThat(story||data.files.length,'empty');
+  const manifest=data.files.map(f=>{
+    requireThat(f&&Number.isSafeInteger(f.size)&&f.size>0&&f.size<=MAX_FILE,'too_large',413);
+    const mime=typeFor(f);requireThat(mime,'unsupported');
+    return {id:crypto.randomUUID(),name:cleanName(f.name),mime,size:f.size};
+  });
+  const bytes=manifest.reduce((a,f)=>a+f.size,0);requireThat(bytes<=MAX_SESSION,'too_large',413);
+  requireThat(typeof data.challenge==='string'&&data.challenge.length>0&&data.challenge.length<=2048,'challenge');
+  const verify=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response:data.challenge})});
+  const result=await verify.json();
+  requireThat(result.success&&result.hostname===new URL(req.url).hostname,'challenge',403);
+  const id=crypto.randomUUID(),token=randomToken(),time=now();
+  const stmts=[db(env,"INSERT INTO submissions(id,token_hash,name,story,consent,lang,status,reserved,created,updated) SELECT ?,?,?,?,?,?,'pending',?,?,? WHERE (SELECT COALESCE(SUM(reserved),0) FROM submissions)+?<=?",id,await hash(token),name,story,data.consent===true?1:0,data.lang==='es'?'es':'en',bytes,time,time,bytes,CAP)];
+  for(const f of manifest)stmts.push(db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM submissions WHERE id=?)",f.id,id,f.name,f.mime,f.size,'memories/'+id+'/'+f.id,id));
+  const results=await env.DB.batch(stmts);
+  requireThat(results[0].meta.changes===1,'storage_full',503);
+  return json({id,token,files:manifest.map(f=>({id:f.id,parts:Math.ceil(f.size/PART)})),partSize:PART});
+}
+async function uploadPart(req,env,url){
+  const id=url.searchParams.get('file'),n=Number(url.searchParams.get('part'));
+  const {f,s}=await fileFor(req,env,id);
+  requireThat(Number.isInteger(n)&&n>=1&&n<=Math.ceil(f.size/PART),'invalid_request');
+  if(f.state==='complete')return json({ok:true});
+  requireThat(f.state==='pending','expired',409);
+  const expected=Math.min(PART,f.size-(n-1)*PART);
+  const body=await bounded(req,expected);requireThat(body.byteLength===expected,'invalid_size');
+  let uploadId=f.upload_id;
+  if(!uploadId){
+    const created=await env.MEDIA.createMultipartUpload(f.object_key,{httpMetadata:{contentType:f.mime}});
+    const updated=await run(env,"UPDATE files SET upload_id=? WHERE id=? AND upload_id IS NULL AND state='pending'",created.uploadId,id);
+    if(updated.meta.changes===1)uploadId=created.uploadId;
+    else {await created.abort();uploadId=(await first(env,'SELECT upload_id FROM files WHERE id=?',id))?.upload_id;}
+    requireThat(uploadId,'expired',409);
+  }
+  const part=await env.MEDIA.resumeMultipartUpload(f.object_key,uploadId).uploadPart(n,body);
+  await env.DB.batch([
+    db(env,'INSERT INTO parts(file_id,number,etag) VALUES(?,?,?) ON CONFLICT(file_id,number) DO UPDATE SET etag=excluded.etag',id,n,part.etag),
+    db(env,"UPDATE submissions SET updated=? WHERE id=? AND status='pending'",now(),s.id)
+  ]);
+  return json({ok:true});
+}
+async function completeFile(req,env,url){
+  const {f,s}=await fileFor(req,env,url.searchParams.get('file'));
+  if(f.state==='complete')return json({ok:true});
+  requireThat(f.state==='pending'&&f.upload_id,'incomplete',409);
+  const parts=await all(env,'SELECT number,etag FROM parts WHERE file_id=? ORDER BY number',f.id);
+  requireThat(parts.length===Math.ceil(f.size/PART)&&parts.every((p,i)=>p.number===i+1),'incomplete',409);
+  let object=await env.MEDIA.head(f.object_key);
+  if(!object){try{object=await env.MEDIA.resumeMultipartUpload(f.object_key,f.upload_id).complete(parts.map(p=>({partNumber:p.number,etag:p.etag})));}catch(e){object=await env.MEDIA.head(f.object_key);if(!object)throw e;}}
+  requireThat(object.size===f.size,'invalid_size',409);
+  await env.DB.batch([
+    db(env,"UPDATE files SET state='complete' WHERE id=? AND state='pending'",f.id),
+    db(env,"UPDATE submissions SET updated=? WHERE id=?",now(),s.id)
+  ]);
+  return json({ok:true});
+}
+async function finish(req,env){
+  const data=await readJson(req);const s=await session(req,env,data.id);
+  if(s.status==='submitted')return json({ok:true});
+  requireThat(s.status==='pending','expired',409);
+  const result=await run(env,"UPDATE submissions SET status='submitted',updated=? WHERE id=? AND status='pending' AND NOT EXISTS(SELECT 1 FROM files WHERE submission_id=? AND state!='complete')",now(),s.id,s.id);
+  requireThat(result.meta.changes===1,'incomplete',409);return json({ok:true});
+}
+async function familyList(env,url){
+  const offset=Math.max(0,Math.min(1000000,Number(url.searchParams.get('offset'))||0));
+  const rows=await all(env,"SELECT id,name,story,consent,lang,status,created FROM submissions WHERE status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete') ORDER BY created DESC,id DESC LIMIT 51 OFFSET ?",Math.floor(offset));
+  const more=rows.length>50;const submissions=rows.slice(0,50);
+  for(const s of submissions)s.files=await all(env,"SELECT id,name,mime,size FROM files WHERE submission_id=? AND state='complete' ORDER BY id",s.id);
+  return json({submissions,more});
+}
+async function media(req,env,url){
+  const id=url.pathname.split('/').pop();
+  const f=await first(env,"SELECT * FROM files WHERE id=? AND state='complete'",id);
+  requireThat(f,'not_found',404);
+  let o;
+  try{o=await env.MEDIA.get(f.object_key,{range:req.headers});}catch(e){if(String(e.message).includes('10039'))return response(null,416,{'Content-Range':'bytes */'+f.size});throw e;}
+  requireThat(o,'not_found',404);
+  const range=o.range;const partial=range&&(range.offset!==0||range.length!==o.size);
+  const download=url.searchParams.get('download')==='1';
+  const safe=encodeURIComponent(f.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
+  const headers={'Content-Type':download?'application/octet-stream':f.mime,'Content-Disposition':(download?'attachment':'inline')+"; filename*=UTF-8''"+safe,'Accept-Ranges':'bytes','Content-Length':String(partial?range.length:o.size)};
+  if(partial)headers['Content-Range']='bytes '+range.offset+'-'+(range.offset+range.length-1)+'/'+o.size;
+  return response(o.body,partial?206:200,headers);
+}
+async function cleanup(env){
+  await ready(env);
+  const old=await all(env,"SELECT id FROM submissions WHERE status='pending' AND updated<? LIMIT 20",now()-MAX_AGE);
+  for(const s of old){
+    const claimed=await run(env,"UPDATE submissions SET status='cleaning' WHERE id=? AND status='pending' AND updated<?",s.id,now()-MAX_AGE);
+    if(!claimed.meta.changes)continue;
+  }
+  const cleaning=await all(env,"SELECT id FROM submissions WHERE status='cleaning' LIMIT 20");
+  for(const s of cleaning){
+    const files=await all(env,"SELECT * FROM files WHERE submission_id=? AND state='pending'",s.id);
+    for(const f of files){
+      try{
+        const object=await env.MEDIA.head(f.object_key);
+        if(object?.size===f.size){await run(env,"UPDATE files SET state='complete' WHERE id=?",f.id);continue;}
+        if(object)await env.MEDIA.delete(f.object_key);
+        if(f.upload_id){try{await env.MEDIA.resumeMultipartUpload(f.object_key,f.upload_id).abort();}catch(e){if(!/NoSuchUpload|10024|not found|does not exist/i.test(String(e.message)))throw e;}}
+        await env.DB.batch([db(env,'DELETE FROM parts WHERE file_id=?',f.id),db(env,"UPDATE files SET state='abandoned' WHERE id=?",f.id)]);
+      }catch{continue;}
+    }
+    await run(env,"UPDATE submissions SET status='partial',reserved=(SELECT COALESCE(SUM(size),0) FROM files WHERE submission_id=? AND state='complete'),updated=? WHERE id=? AND NOT EXISTS(SELECT 1 FROM files WHERE submission_id=? AND state='pending')",s.id,now(),s.id,s.id);
+  }
+}
+export default {
+  async fetch(req,env){
+    const url=new URL(req.url),p=url.pathname;
+    try{
+      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p.startsWith('/api/family');
+      if(family&&!await authorizeFamily(req,env))return denied();
+      if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),siteKey:configured(env)?env.TURNSTILE_SITE_KEY:null,maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES});
+      if(p.startsWith('/api/')){
+        if(!family){
+          requireThat(configured(env),'not_ready',503);
+          requireThat(req.headers.get('Origin')===url.origin,'unauthorized',403);
+        }
+        await ready(env);
+        if(p==='/api/start'&&req.method==='POST')return await start(req,env);
+        if(p==='/api/part'&&req.method==='PUT')return await uploadPart(req,env,url);
+        if(p==='/api/complete-file'&&req.method==='POST')return await completeFile(req,env,url);
+        if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
+        if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
+        if(p.startsWith('/api/family/media/')&&req.method==='GET')return await media(req,env,url);
+        return json({error:'not_found'},404);
+      }
+      if(!['GET','HEAD'].includes(req.method))return response('Method not allowed',405);
+      const path=p==='/family'||p==='/family/'?'/family.html':p;
+      const asset=await env.ASSETS.fetch(new Request(new URL(path,url.origin),{method:req.method}));
+      const headers=new Headers(asset.headers);for(const [k,v] of Object.entries(security))headers.set(k,v);
+      return new Response(asset.body,{status:asset.status,headers});
+    }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
+  },
+  async scheduled(controller,env,ctx){ctx.waitUntil(cleanup(env));}
+};
