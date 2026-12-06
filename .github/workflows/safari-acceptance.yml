@@ -7,6 +7,7 @@ on:
       - '.github/workflows/safari-acceptance.yml'
       - 'scripts/*safari*.mjs'
       - 'scripts/isolated-*.mjs'
+      - 'scripts/ios-browser-fixture.mjs'
       - 'test/fixtures/capture-date-images.mjs'
       - 'public/**'
       - 'src/**'
@@ -42,5 +43,4 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-audit --no-fund
-      - run: /usr/bin/safaridriver --enable || sudo /usr/bin/safaridriver --enable
       - run: node scripts/ios-safari-acceptance.mjs

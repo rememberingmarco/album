@@ -4,7 +4,7 @@ import {spawn} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 
-export async function startIsolatedPortal(port=8787){
+export async function startIsolatedPortal(port=8787,prepare){
   const root=process.cwd(),temp=mkdtempSync(join(tmpdir(),'marco-qa-'));
   const origin='http://127.0.0.1:'+port,password=randomUUID();
   let server;
@@ -20,8 +20,9 @@ export async function startIsolatedPortal(port=8787){
     cpSync(join(root,'src'),join(temp,'src'),{recursive:true});
     cpSync(join(root,'public'),join(temp,'public'),{recursive:true});
     symlinkSync(join(root,'node_modules'),join(temp,'node_modules'),'dir');
+    const main=prepare?.({temp,password})||'src/worker.js';
     writeFileSync(join(temp,'wrangler.jsonc'),JSON.stringify({
-      name:'marco-isolated-qa',main:'src/worker.js',compatibility_date:'2026-12-01',
+      name:'marco-isolated-qa',main,compatibility_date:'2026-12-01',
       assets:{directory:'./public',binding:'ASSETS',run_worker_first:true,html_handling:'none'},
       vars:{FAMILY_PASSWORD:password,TURNSTILE_SECRET:'synthetic-local-config'},
       d1_databases:[{binding:'DB',database_name:'marco-qa',database_id:'00000000-0000-4000-8000-000000000001'}],
