@@ -36,7 +36,8 @@
     "MEMORY_AI_ENABLED": "true",
     "MEMORY_AI_PRIVACY_VERIFIED": "true",
     "MEMORY_AI_BUDGET_VERIFIED": "true",
-    "MEMORY_AI_DAILY_NEURONS": "10000"
+    "MEMORY_AI_DAILY_NEURONS": "10000",
+    "MEMORY_SEMANTIC_ENABLED": "false"
   },
   "ai": {
     "binding": "AI"

@@ -3,9 +3,10 @@ import {editPhoto} from '/family-photo-editor.js';
 import {memoryYear} from '/family-dates.js';
 const $=id=>document.getElementById(id);
 let offset=0,loading=false,records=[],view='recent',activeAlbum=null,albumData={albums:[],memberships:[]};
+let semanticMode=false;
 let selecting=false,selected=new Set(),visibleMedia=[],category='',searchTimer,loadGeneration=0;
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
-async function getPage(start,filtered=false){const params=new URLSearchParams({offset:String(start)});if(filtered){const q=$('search').value.trim();if(q)params.set('q',q);if(view==='discover'&&category)params.set('category',category);}const r=await fetch('/api/family?'+params,{cache:'no-store'});if(!r.ok)throw Error();return r.json();}
+async function getPage(start,filtered=false){const params=new URLSearchParams({offset:String(start)});if(filtered){const q=$('search').value.trim();if(q)params.set('q',q);if(view==='discover'&&category)params.set('category',category);}const r=filtered&&semanticMode&&params.has('q')?await fetch('/api/family/semantic-search',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:params.get('q'),offset:start,category:params.get('category')||''})}):await fetch('/api/family?'+params,{cache:'no-store'});if(!r.ok)throw Error();return r.json();}
 async function saveMemory(f,action,value){
   const payload={file_id:f.id,action,...(action==='details'?{context:value}:{value})};
   const res=await fetch('/api/family/details',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
@@ -191,7 +192,7 @@ function renderArchive(){renderAlbums();renderDiscover();visibleMedia=[];
       if(kind!=='all'&&kind!=='story'&&!f.mime.startsWith(kind+'/'))continue;
       if(['albums','montage'].includes(view)&&(!activeAlbum||!albumData.memberships.some(m=>m.album_id===activeAlbum&&m.file_id===f.id)))continue;
       if(view==='montage'&&!s.consent)continue;
-      const key=view==='timeline'?memoryYear(f.context?.approximate_date):['albums','montage'].includes(view)?'Memories':new Date(s.created).toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'});
+      const key=semanticMode?'Search by meaning':view==='timeline'?memoryYear(f.context?.approximate_date):['albums','montage'].includes(view)?'Memories':new Date(s.created).toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'});
       if(!groups.has(key))groups.set(key,[]);groups.get(key).push({s,f});
     }
     const keys=[...groups.keys()];if(view==='timeline')keys.sort((a,b)=>a==='Undated memories'?1:b==='Undated memories'?-1:a.localeCompare(b));
@@ -201,7 +202,8 @@ function renderArchive(){renderAlbums();renderDiscover();visibleMedia=[];
   renderMontageOrder();renderSelection();$('archiveStatus').textContent=(view==='stories'||kind==='story')?visible.filter(s=>s.story).length+' stories':visibleMedia.length+' memories';
   $('archiveTotals').textContent=records.length+' loaded contributions · '+records.reduce((n,s)=>n+s.files.length,0)+' files'+(!$('more').hidden?' · Load more to search additional memories':'');
 }
-$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(reloadSearch,250);});
+$('search').addEventListener('input',()=>{semanticMode=false;clearTimeout(searchTimer);searchTimer=setTimeout(reloadSearch,250);});
+$('semanticSearch').onclick=()=>{if(!$('search').value.trim())return;clearTimeout(searchTimer);semanticMode=true;reloadSearch();};
 $('kind').addEventListener('change',renderArchive);
 $('permission').addEventListener('change',renderArchive);
 $('more').onclick=load;

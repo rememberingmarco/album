@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {normalizeVector,parseEmbeddings,rankVectors,similarity} from '../src/semantic-search.js';
+const v=(a,b)=>[a,b,...Array(1022).fill(0)];
+test('semantic retrieval ranks related vectors and skips invalid or unrelated vectors',()=>{const q=normalizeVector(v(2,0));const scores=rankVectors(q,[{file_id:'related',vector:JSON.stringify(v(3,1))},{file_id:'unrelated',vector:JSON.stringify(v(0,1))},{file_id:'invalid',vector:'[]'}]);assert.ok(scores.get('related')>0.9);assert.equal(scores.size,1);assert.equal(similarity(q,q),1);});
+test('provider embedding response must match requested shape and cardinality',()=>{assert.equal(parseEmbeddings({data:[v(1,1)]},1).length,1);assert.throws(()=>parseEmbeddings({data:[]},1));assert.throws(()=>normalizeVector(v(0,0)));});

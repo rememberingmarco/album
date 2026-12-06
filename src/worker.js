@@ -1,3 +1,4 @@
+import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors} from './semantic-search.js';
 import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial} from './memorial.js';
 import {eligibleImage,describeImage,suggestPhotoDate,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories} from '../public/family-search.js';
@@ -54,6 +55,8 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_failures (version INTEGER NOT NULL,stage TEXT NOT NULL,count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(version,stage))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_usage (day TEXT PRIMARY KEY, neurons REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, uncertain INTEGER NOT NULL DEFAULT 0, in_flight INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_daily (day TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_embeddings (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, caption_updated INTEGER NOT NULL, vector TEXT NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_embedding_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0, reported_neurons REAL NOT NULL DEFAULT 0, missing_receipts INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_visual_index (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'pending', updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_people (file_id TEXT PRIMARY KEY, contributed TEXT NOT NULL DEFAULT '', family_override TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_albums (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES family_albums(id))"),
@@ -238,7 +241,33 @@ async function finish(req,env){
   const result=await run(env,"UPDATE submissions SET status='submitted',updated=? WHERE id=? AND status='pending' AND NOT EXISTS(SELECT 1 FROM files WHERE submission_id=? AND state!='complete')",now(),s.id,s.id);
   requireThat(result.meta.changes===1,'incomplete',409);return json({ok:true});
 }
-async function familyList(env,url){
+async function semanticEmbedding(env,texts){
+ const day=new Date().toISOString().slice(0,10);
+ const raw=await env.AI.run(EMBEDDING_MODEL,{text:texts});
+ const value=raw?.usage?.neurons,known=typeof value==='number'&&Number.isFinite(value)&&value>=0;
+ await run(env,"INSERT INTO memory_embedding_usage(day,calls,reported_neurons,missing_receipts) VALUES(?,1,?,?) ON CONFLICT(day) DO UPDATE SET calls=calls+1,reported_neurons=reported_neurons+excluded.reported_neurons,missing_receipts=missing_receipts+excluded.missing_receipts",day,known?value:0,known?0:1);
+ return parseEmbeddings(raw,texts.length);
+}
+function semanticEnabled(env){return productionIndexingEnabled(env)&&env.MEMORY_SEMANTIC_ENABLED==='true';}
+async function indexSemanticCaptions(env){
+ if(!semanticEnabled(env))return;
+ await ready(env);
+ const files=await all(env,"SELECT v.file_id,v.description,v.updated FROM memory_visual_index v JOIN files f ON f.id=v.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_embeddings e ON e.file_id=f.id WHERE v.state='complete' AND LENGTH(v.description)>0 AND f.state='complete' AND COALESCE(m.trashed,0)=0 AND (e.file_id IS NULL OR e.version!=? OR e.caption_updated!=v.updated) ORDER BY v.file_id LIMIT 20",EMBEDDING_VERSION);
+ if(!files.length)return;
+ const vectors=await semanticEmbedding(env,files.map(f=>f.description));
+ await env.DB.batch(files.map((f,i)=>db(env,"INSERT INTO memory_embeddings(file_id,version,caption_updated,vector) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM memory_visual_index WHERE file_id=? AND state='complete' AND updated=?) ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,caption_updated=excluded.caption_updated,vector=excluded.vector",f.file_id,EMBEDDING_VERSION,f.updated,JSON.stringify(vectors[i]),f.file_id,f.updated)));
+}
+async function semanticSearch(req,env,url){
+ requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+ requireThat(semanticEnabled(env),'semantic_unavailable',503);
+ const data=await readJson(req);
+ requireThat(typeof data.query==='string'&&data.query.trim().length>0&&data.query.length<=200,'invalid_request');
+ const rows=await all(env,"SELECT e.file_id,e.vector FROM memory_embeddings e JOIN memory_visual_index v ON v.file_id=e.file_id AND v.updated=e.caption_updated AND v.state='complete' JOIN files f ON f.id=e.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE e.version=? AND f.state='complete' AND COALESCE(m.trashed,0)=0",EMBEDDING_VERSION);
+ const scores=rows.length?rankVectors((await semanticEmbedding(env,[data.query.trim()]))[0],rows):new Map();
+ const target=new URL('/api/family',url.origin);target.searchParams.set('q',data.query.trim());target.searchParams.set('offset',String(data.offset||0));if(typeof data.category==='string')target.searchParams.set('category',data.category);
+ return familyList(env,target,scores);
+}
+async function familyList(env,url,semanticScores=null){
   const offset=Math.max(0,Math.min(1000000,Math.floor(Number(url.searchParams.get('offset'))||0)));
   const query=(url.searchParams.get('q')||'').trim().slice(0,200),category=url.searchParams.get('category')||'';
   const searching=Boolean(query||category);
@@ -265,12 +294,14 @@ async function familyList(env,url){
     let files=grouped.get(s.id)||[];
     if(searching){
       const storyMatch=query&&matchesMemory(query,[s.name,s.story]);
-      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context),f.visual.description,...f.visual.tags])));
+      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context),f.visual.description,...f.visual.tags])||(!f.trashed&&semanticScores?.has(f.id))));
       if(!files.length&&(!storyMatch||category))continue;
     }
+    if(semanticScores)files.sort((a,b)=>(semanticScores.get(b.id)||0)-(semanticScores.get(a.id)||0));
     submissions.push({...s,files});
   }
-  return json({submissions:searching?submissions.slice(offset,offset+50):submissions,more:searching?submissions.length>offset+50:rows.length>50});
+  if(semanticScores)submissions.sort((a,b)=>Math.max(0,...b.files.map(f=>semanticScores.get(f.id)||0))-Math.max(0,...a.files.map(f=>semanticScores.get(f.id)||0)));
+  return json({semantic:!!semanticScores,submissions:searching?submissions.slice(offset,offset+50):submissions,more:searching?submissions.length>offset+50:rows.length>50});
 }
 async function scheduledVisualIndex(env){
   // Aggregate operational evidence only; never log file IDs, prompts or private content.
@@ -347,6 +378,7 @@ async function permanentlyDelete(req,env,url){
     db(env,'DELETE FROM family_album_files WHERE file_id=?',f.id),
     db(env,'DELETE FROM montage_notes WHERE file_id=?',f.id),
     db(env,'DELETE FROM montage_order WHERE item_id=?','f:'+f.id),
+    db(env,'DELETE FROM memory_embeddings WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_visual_index WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_fingerprints WHERE file_id=?',f.id),
     db(env,'DELETE FROM photo_similarity WHERE file_id=?',f.id),
@@ -820,6 +852,7 @@ export default {
         if(p==='/api/part'&&req.method==='PUT')return await uploadPart(req,env,url);
         if(p==='/api/complete-file'&&req.method==='POST')return await completeFile(req,env,url);
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
+        if(p==='/api/family/semantic-search')return await semanticSearch(req,env,url);
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
         if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:productionIndexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:productionIndexingEnabled(env),productionDailyBudget:productionBudget(env),acceptancePassed:env.MEMORY_AI_ACCEPTANCE_PASSED==='true'});
         if(p==='/api/family/import-organize')return await importOrganize(req,env,url);
@@ -852,5 +885,5 @@ export default {
       return new Response(asset.body,{status:asset.status,headers});
     }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
   },
-  async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));ctx.waitUntil(scheduledVisualIndex(env));}
+  async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));ctx.waitUntil((async()=>{await scheduledVisualIndex(env);await indexSemanticCaptions(env);})());}
 };

@@ -1,0 +1,5 @@
+import assert from 'node:assert/strict';import {parseEmbeddings,similarity,EMBEDDING_MODEL} from '../src/semantic-search.js';
+const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;assert.ok(account&&token);
+const res=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/ai/run/'+EMBEDDING_MODEL,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({text:['People celebrating a birthday near a cake','Celebración de cumpleaños','A submarine exploring the ocean']})});
+const result=await res.json();assert.ok(res.ok&&result.success,'Embedding provider HTTP '+res.status);
+const [a,b,c]=parseEmbeddings(result.result,3);const related=similarity(a,b),unrelated=similarity(a,c);assert.ok(related>unrelated&&related>=0.45,'Synthetic semantic relevance failed');console.log('Synthetic multilingual embedding acceptance passed; related='+related.toFixed(3)+' unrelated='+unrelated.toFixed(3));console.log('Neuron receipt present: '+String(typeof result.result.usage?.neurons==='number'));
