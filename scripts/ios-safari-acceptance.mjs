@@ -30,7 +30,15 @@ const portal=await startIsolatedPortal(8787,({temp,password})=>{
     import original from './worker.js';
     export default {
       async fetch(request,env,ctx){
-        if(new URL(request.url).pathname!=='/__qa/result')return original.fetch(request,env,ctx);
+        const path=new URL(request.url).pathname;
+        if(path==='/synthetic-ios-qa.js'){
+          await env.MEDIA.put('synthetic-ios-qa-stage','Safari requested the test module');
+        }
+        if(path==='/__qa/stage'){
+          const marker=await env.MEDIA.get('synthetic-ios-qa-stage');
+          return marker?new Response(marker.body):new Response(null,{status:404});
+        }
+        if(path!=='/__qa/result')return original.fetch(request,env,ctx);
         if(request.method==='POST'){
           await env.MEDIA.put('synthetic-ios-qa-result',await request.text());
           return new Response(null,{status:204});
@@ -57,13 +65,24 @@ try{
       await delay(3000);
     }
   }
-  let result;
-  for(let i=0;i<120&&!result;i++){
-    const response=await fetch(portal.origin+'/__qa/result',{signal:AbortSignal.timeout(4000)});
-    if(response.ok)result=await response.json();
-    else await delay(750);
+  console.log('Simulator accepted the Safari URL.');
+  const deadline=Date.now()+105000;
+  let result,timedOut=0;
+  while(Date.now()<deadline&&!result){
+    try{
+      const response=await fetch(portal.origin+'/__qa/result',{signal:AbortSignal.timeout(6000)});
+      if(response.ok)result=await response.json();
+    }catch(error){
+      if(error.name!=='TimeoutError')throw error;
+      timedOut++;
+    }
+    if(!result)await delay(750);
   }
-  assert.ok(result,'Safari did not return the isolated browser test result.');
+  if(!result){
+    const marker=await fetch(portal.origin+'/__qa/stage',{signal:AbortSignal.timeout(5000)}).catch(()=>null);
+    const stage=marker?.ok?await marker.text():'The test module was never requested';
+    throw Error('Safari did not return the test result. '+stage+'. Local poll timeouts: '+timedOut+'.');
+  }
   assert.ok(result.ok,result.error);
   console.log('PASS: Safari on the '+phone.name+' Simulator submitted a photo, preserved bilingual context, enforced family sign-in and downloaded the unchanged original.');
 }finally{
