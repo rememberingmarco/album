@@ -5,6 +5,11 @@ es:{inMemory:"EN MEMORIA DE",tagline:"Un pedacito de él, de parte de todos noso
 let lang=(navigator.language||'en').startsWith('es')?'es':'en';
 try{lang=localStorage.getItem('marco-lang')||lang;}catch{}
 if(!copy[lang])lang='en';
+const contextCopy={
+en:{contextTitle:"Add a little context (optional)",contextHint:"All fields are optional. It's okay if you don't remember.",dateLabel:"Approximate date or year",datePlaceholder:"e.g. Summer 2015",locationLabel:"Location",locationPlaceholder:"e.g. San Francisco, CA",occasionLabel:"Occasion",occasionPlaceholder:"e.g. Birthday, family BBQ, vacation",descriptionLabel:"Description",descriptionPlaceholder:"Who was there? What made this moment special?",applyContext:"Fill empty details on all selected photos and videos",contextSaved:"Details added"},
+es:{contextTitle:"Agrega un poco de contexto (opcional)",contextHint:"Todos los campos son opcionales. No pasa nada si no recuerdas.",dateLabel:"Fecha o año aproximado",datePlaceholder:"P. ej., verano de 2015",locationLabel:"Lugar",locationPlaceholder:"P. ej., San Francisco, CA",occasionLabel:"Ocasión",occasionPlaceholder:"P. ej., cumpleaños, reunión familiar, vacaciones",descriptionLabel:"Descripción",descriptionPlaceholder:"¿Quién estaba allí? ¿Qué hizo especial este momento?",applyContext:"Completar los detalles vacíos de todas las fotos y videos seleccionados",contextSaved:"Detalles agregados"}};
+for(const language of ['en','es'])Object.assign(copy[language],contextCopy[language]);
+const contexts=new Map(),expanded=new Set(),mediaFiles=new Set();
 let files=[],config=null,challenge='',widget=null,busy=false,session=null,recording=null,statusKey='',doneBytes=0;
 const translate=k=>copy[lang][k]||copy[lang].try_again;
 function setStatus(k){statusKey=k;$('status').textContent=k?translate(k):'';}
@@ -12,14 +17,42 @@ function updateSubmit(){
   $('submit').disabled=busy||!!recording||!config?.enabled||(!session&&!challenge);
   $('submit').textContent=translate(session&&!busy&&statusKey==='try_again'?'retry':'submit');
 }
+const contextFields=[['approximate_date','dateLabel','datePlaceholder',120],['location','locationLabel','locationPlaceholder',200],['occasion','occasionLabel','occasionPlaceholder',200],['description','descriptionLabel','descriptionPlaceholder',1500]];
+const hasContext=f=>Object.values(contexts.get(f)||{}).some(v=>v.trim());
 function drawFiles(){
   $('files').replaceChildren();
   files.forEach((f,i)=>{
-    const li=document.createElement('li'),label=document.createElement('span'),remove=document.createElement('button');
+    const li=document.createElement('li'),head=document.createElement('div'),label=document.createElement('span'),remove=document.createElement('button');
+    li.className='file-entry';head.className='file-heading';
     label.textContent=f.name+' · '+(f.size/1_000_000).toFixed(1)+' MB';
     remove.type='button';remove.textContent=translate('remove');remove.disabled=busy||!!session||!!recording;
-    remove.onclick=()=>{files.splice(i,1);drawFiles();};
-    li.append(label,remove);$('files').append(li);
+    remove.onclick=()=>{contexts.delete(f);expanded.delete(f);mediaFiles.delete(f);files.splice(i,1);drawFiles();};
+    head.append(label,remove);li.append(head);
+    if(mediaFiles.has(f)){
+      const details=document.createElement('details'),summary=document.createElement('summary'),hint=document.createElement('p'),fields=document.createElement('div');
+      details.className='file-context';details.open=expanded.has(f);
+      const summaryText=()=>translate('contextTitle')+(hasContext(f)?' · '+translate('contextSaved'):'');
+      summary.textContent=summaryText();hint.className='context-hint';hint.textContent=translate('contextHint');fields.className='context-fields';
+      details.ontoggle=()=>{if(details.open)expanded.add(f);else expanded.delete(f);};
+      let values=contexts.get(f);if(!values){values={};contexts.set(f,values);}
+      for(const [key,labelKey,placeholder,max] of contextFields){
+        const field=document.createElement('label'),caption=document.createElement('span'),input=document.createElement(key==='description'?'textarea':'input');
+        caption.textContent=translate(labelKey);input.value=values[key]||'';input.placeholder=translate(placeholder);input.maxLength=max;input.disabled=busy||!!session;
+        if(key==='description')input.rows=3;else input.type='text';
+        input.oninput=()=>{values[key]=input.value;summary.textContent=summaryText();};
+        field.append(caption,input);fields.append(field);
+      }
+      details.append(summary,hint,fields);
+      if(files.filter(file=>mediaFiles.has(file)).length>1){
+        const apply=document.createElement('button');apply.type='button';apply.className='context-apply';apply.textContent=translate('applyContext');apply.disabled=busy||!!session;
+        apply.onclick=()=>{
+          for(const other of files){if(other===f||!mediaFiles.has(other))continue;const previous=contexts.get(other)||{};for(const [key] of contextFields){if(!String(previous[key]||'').trim()&&String(values[key]||'').trim())previous[key]=values[key];}contexts.set(other,previous);}
+          drawFiles();
+        };details.append(apply);
+      }
+      li.append(details);
+    }
+    $('files').append(li);
   });
 }
 function setLanguage(value){
@@ -32,15 +65,17 @@ function setLanguage(value){
   setStatus(statusKey);drawFiles();updateSubmit();
 }
 $('en').onclick=()=>setLanguage('en');$('es').onclick=()=>setLanguage('es');
-function addFiles(incoming){
+function addFiles(incoming,isVisual=false){
   if(busy||session)return;
   const selected=Array.from(incoming).filter(f=>f.size>0);
   if(selected.some(f=>!(/^(image|video|audio)\//i.test(f.type)||/\.(jpg|jpeg|png|gif|webp|heic|heif|avif|bmp|mp4|mov|webm|m4v|mpg|avi|mp3|m4a|aac|wav|ogg|flac|caf|opus|3gp)$/i.test(f.name)))){setStatus('unsupported');return;}
   const combined=files.concat(selected.filter(f=>!files.some(old=>old.name===f.name&&old.size===f.size&&old.lastModified===f.lastModified)));
   if(combined.length>20||combined.some(f=>f.size>1_000_000_000)||combined.reduce((a,f)=>a+f.size,0)>2_000_000_000){setStatus('too_large');return;}
+  const newFiles=combined.filter(f=>!files.includes(f));for(const f of newFiles){if(isVisual&&!f.type.startsWith('audio/'))mediaFiles.add(f);}
+  if(newFiles.some(f=>mediaFiles.has(f))&&!files.some(f=>mediaFiles.has(f)))expanded.add(newFiles.find(f=>mediaFiles.has(f)));
   files=combined;drawFiles();setStatus('');
 }
-for(const id of ['photos','audio'])$(id).addEventListener('change',e=>{addFiles(e.target.files);e.target.value='';});
+for(const id of ['photos','audio'])$(id).addEventListener('change',e=>{addFiles(e.target.files,id==='photos');e.target.value='';});
 $('record').onclick=async()=>{
   if(recording){if(recording.state==='recording')recording.stop();return;}
   if(busy||session)return;
@@ -97,7 +132,7 @@ $('memoryForm').addEventListener('submit',async e=>{
   const total=files.reduce((sum,f)=>sum+f.size,0);
   try{
     if(!session){
-      const data={name:$('name').value,story:$('story').value,consent:$('consent').checked,lang,challenge,files:files.map(f=>({name:f.name,type:f.type,size:f.size}))};
+      const data={name:$('name').value,story:$('story').value,consent:$('consent').checked,lang,challenge,files:files.map(f=>({name:f.name,type:f.type,size:f.size,context:contexts.get(f)||{}}))};
       const result=await request('/api/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
       session={...result,next:files.map(()=>1),completed:files.map(()=>false)};
       doneBytes=0;
@@ -116,7 +151,7 @@ $('memoryForm').addEventListener('submit',async e=>{
       session.completed[i]=true;
     }
     await request('/api/finish',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({id:session.id})},2);
-    session=null;$('memoryForm').hidden=true;$('thankYou').hidden=false;$('thankYou').scrollIntoView({block:'center'});files=[];setStatus('');
+    session=null;$('memoryForm').hidden=true;$('thankYou').hidden=false;$('thankYou').scrollIntoView({block:'center'});files=[];contexts.clear();expanded.clear();mediaFiles.clear();setStatus('');
   }catch(e){
     const key=Object.hasOwn(copy.en,e.message)?e.message:'try_again';
     setStatus(session&&!['expired','storage_full'].includes(key)?'try_again':key);
@@ -124,7 +159,7 @@ $('memoryForm').addEventListener('submit',async e=>{
   }finally{busy=false;freeze(!!session);updateSubmit();}
 });
 $('again').onclick=()=>{
-  session=null;files=[];doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('progress').hidden=true;freeze(false);setStatus('');resetChallenge();window.scrollTo(0,0);
+  session=null;files=[];contexts.clear();expanded.clear();mediaFiles.clear();doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('progress').hidden=true;freeze(false);setStatus('');resetChallenge();window.scrollTo(0,0);
 };
 window.addEventListener('beforeunload',e=>{if(busy||session){e.preventDefault();e.returnValue='';}});
 setLanguage(lang);setup();
