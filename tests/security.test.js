@@ -5,7 +5,7 @@ import worker from '../src/worker.js';
 const base='https://remembering-marco.example';
 const req=(path,options)=>new Request(base+path,options);
 const password='test-only-not-a-real-password';
-const env={FAMILY_PASSWORD:password,TURNSTILE_SITE_KEY:'test',TURNSTILE_SECRET:'test',ASSETS:{fetch:r=>new Response(new URL(r.url).pathname)}};
+const env={FAMILY_PASSWORD:password,TURNSTILE_SITE_KEY:'test',TURNSTILE_SECRET:'test',DB:{},MEDIA:{},ASSETS:{fetch:r=>new Response(new URL(r.url).pathname)}};
 
 test('public landing is served without exposing family data',async()=>{
   const r=await worker.fetch(req('/'),env);
