@@ -91,6 +91,7 @@ try{
  await gallery.getByRole('heading',{name:'Agregar recuerdos',exact:true}).waitFor();
  assert.equal(await gallery.locator('html').getAttribute('lang'),'es');
  await gallery.getByRole('button',{name:'English',exact:true}).click();
+ await gallery.getByRole('button',{name:'English',exact:true,pressed:true}).waitFor();
  await gallery.getByRole('heading',{name:'Add memories',exact:true}).waitFor();
  await gallery.getByRole('link',{name:'Back to family memories',exact:true}).click();
  await gallery.getByRole('heading',{name:'Remembering Marco',exact:true}).waitFor();
