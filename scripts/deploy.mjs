@@ -130,3 +130,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Optional nested album organization for bulk folder imports.
 
 // Recursive directory drag-and-drop with complete directory reader pagination.
+
+// Persist private bulk import checkpoints across browser reloads.
