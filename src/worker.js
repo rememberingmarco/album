@@ -314,12 +314,12 @@ async function storageStatus(env){
 }
 async function memorialDraft(req,env,url){
   const row=await first(env,'SELECT content,revision,updated FROM memorial_draft WHERE id=1');
-  if(req.method==='GET')return json({draft:row?JSON.parse(row.content):emptyMemorial(),revision:row?.revision||0,updated:row?.updated||null});
+  if(req.method==='GET')return json({draft:row?{...emptyMemorial(),...JSON.parse(row.content)}:emptyMemorial(),revision:row?.revision||0,updated:row?.updated||null});
   requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
   const data=await readJson(req,512*1024);
   requireThat(Number.isSafeInteger(data.revision)&&data.revision>=0,'invalid_request');
   let draft;try{draft=normalizeMemorial(data.draft);}catch{throw new Problem('invalid_request');}
-  for(const id of new Set([draft.portrait,draft.cover].filter(Boolean))){
+  for(const id of new Set([draft.portrait,draft.cover,...draft.gallery].filter(Boolean))){
     requireThat(await first(env,"SELECT f.id FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0",id),'invalid_photo');
   }
   const result=data.revision===0?await run(env,'INSERT OR IGNORE INTO memorial_draft(id,content,revision,updated) VALUES(1,?,1,?)',JSON.stringify(draft),now()):await run(env,'UPDATE memorial_draft SET content=?,revision=revision+1,updated=? WHERE id=1 AND revision=?',JSON.stringify(draft),now(),data.revision);

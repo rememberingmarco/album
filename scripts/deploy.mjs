@@ -110,3 +110,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release exact duplicate review; no automatic cleanup.
 
 // Private memorial draft editor; public gathering page unchanged.
+
+// Memorial draft gallery selection, ordering and framing.

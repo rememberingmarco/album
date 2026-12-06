@@ -153,6 +153,11 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await saveDraft({draft,revision:0})).status,409);
   const saved=await (await req('/api/family/memorial','GET',undefined,familyAuth)).json();
   assert.equal(saved.revision,1);assert.deepEqual(saved.draft,draft);
+  const galleryDraft={...saved.draft,gallery:['oldfile'],portraitPosition:'top',coverPosition:'left'};
+  assert.equal((await saveDraft({draft:galleryDraft,revision:1})).status,200);
+  assert.equal((await saveDraft({draft:{...galleryDraft,gallery:[file.id]},revision:2})).status,400);
+  assert.equal((await saveDraft({draft:{...galleryDraft,gallery:['oldfile','oldfile']},revision:2})).status,400);
+  assert.equal((await saveDraft({draft:{...galleryDraft,coverPosition:'invalid'},revision:2})).status,400);
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });
