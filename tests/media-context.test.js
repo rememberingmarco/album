@@ -217,6 +217,18 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await req('/api/part?file='+expiry.files[1].id+'&part=1','PUT',new Uint8Array([3,4,5]),expiryAuth)).status,200);
   assert.equal((await req('/api/complete-file?file='+expiry.files[1].id,'POST',undefined,expiryAuth)).status,200);
   assert.equal((await req('/api/finish','POST',JSON.stringify({id:expiry.id}),expiryAuth)).status,200);
+  const permission=data=>req('/api/family/memorial-permission','POST',JSON.stringify(data),familyAuth);
+  const grant={file_id:'oldfile',granted:true,evidence:'Synthetic rights holder approval',confirmed:true};
+  assert.equal((await req('/api/family/memorial-permission','POST',JSON.stringify(grant))).status,401);
+  assert.equal((await permission({...grant,evidence:''})).status,400);
+  assert.equal((await permission({...grant,confirmed:false})).status,400);
+  assert.equal((await permission(grant)).status,200);
+  const eligible=await (await req('/api/family/memorial-photos','GET',undefined,familyAuth)).json();
+  assert.equal(eligible.photos.find(f=>f.id==='oldfile').public_permission,1);
+  assert.equal(eligible.photos.find(f=>f.id===editedId).public_permission,0);
+  assert.equal((await permission({file_id:'oldfile',granted:false})).status,200);
+  const revoked=await (await req('/api/family/memorial-photos','GET',undefined,familyAuth)).json();
+  assert.equal(revoked.photos.find(f=>f.id==='oldfile').public_permission,0);
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });

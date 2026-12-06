@@ -42,6 +42,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS file_context (file_id TEXT PRIMARY KEY, approximate_date TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', occasion TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admission (id TEXT PRIMARY KEY, network TEXT NOT NULL, created INTEGER NOT NULL, bytes INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_photo_permission (file_id TEXT PRIMARY KEY, granted INTEGER NOT NULL CHECK(granted IN (0,1)), evidence TEXT NOT NULL, updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_draft (id INTEGER PRIMARY KEY CHECK(id=1),content TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS import_album_paths (job_id TEXT NOT NULL, path TEXT NOT NULL, album_id TEXT NOT NULL, PRIMARY KEY(job_id,path), FOREIGN KEY(album_id) REFERENCES family_albums(id) ON DELETE CASCADE)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_edits (file_id TEXT PRIMARY KEY, original_id TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id), FOREIGN KEY(original_id) REFERENCES files(id))"),
@@ -311,6 +312,7 @@ async function permanentlyDelete(req,env,url){
     db(env,'DELETE FROM montage_order WHERE item_id=?','f:'+f.id),
     db(env,'DELETE FROM memory_visual_index WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_fingerprints WHERE file_id=?',f.id),
+    db(env,'DELETE FROM memorial_photo_permission WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_people WHERE file_id=?',f.id),
     db(env,'DELETE FROM file_context WHERE file_id=?',f.id),
     db(env,'DELETE FROM parts WHERE file_id=?',f.id),
@@ -391,8 +393,19 @@ async function memorialDraft(req,env,url){
   requireThat(result.meta.changes===1,'revision_conflict',409);
   return json({draft,revision:data.revision+1});
 }
+async function memorialPermission(req,env,url){
+  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const data=await readJson(req);
+  requireThat(typeof data.file_id==='string'&&typeof data.granted==='boolean','invalid_request');
+  const evidence=typeof data.evidence==='string'?data.evidence.trim():'';
+  requireThat(!data.granted||(data.confirmed===true&&evidence.length>0&&evidence.length<=2000),'permission_required',400);
+  const f=await first(env,"SELECT f.id,f.state,f.mime,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",data.file_id);
+  requireThat(f&&f.mime.startsWith('image/')&&(!data.granted||(f.state==='complete'&&!f.trashed)),'not_found',404);
+  await run(env,"INSERT INTO memorial_photo_permission(file_id,granted,evidence,updated) VALUES(?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET granted=excluded.granted,evidence=excluded.evidence,updated=excluded.updated",f.id,data.granted?1:0,data.granted?evidence:'',now());
+  return json({ok:true,granted:data.granted});
+}
 async function memorialPhotos(env){
-  const photos=await all(env,"SELECT f.id,f.name,s.name AS contributor FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id");
+  const photos=await all(env,"SELECT f.id,f.name,s.name AS contributor,COALESCE(p.granted,0) AS public_permission,COALESCE(p.evidence,'') AS permission_evidence FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memorial_photo_permission p ON p.file_id=f.id WHERE f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id");
   return json({photos});
 }
 async function peopleSuggestions(env){
@@ -686,6 +699,7 @@ export default {
         if(p==='/api/family/duplicates')return await duplicateReview(req,env,url);
         if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);
         if(p==='/api/family/photo-edit')return await photoEdit(req,env,url);
+        if(p==='/api/family/memorial-permission')return await memorialPermission(req,env,url);
         if(p==='/api/family/memorial')return await memorialDraft(req,env,url);
         if(p==='/api/family/memorial-photos'&&req.method==='GET')return await memorialPhotos(env);
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
