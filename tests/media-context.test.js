@@ -110,6 +110,11 @@ test('optional per-file context survives upload, completion and authorized expor
   const montageList=await (await req('/api/family/albums','GET',undefined,familyAuth)).json();
   assert.equal(montageList.notes.find(n=>n.album_id===chapter&&n.file_id===file.id).caption,'Opening memory');
   assert.equal((await req('/api/family/montage-export?id='+child,'GET',undefined,familyAuth)).status,404);
+  const found=await (await req('/api/family?q=summer%20oakland','GET',undefined,familyAuth)).json();
+  assert.ok(found.submissions.some(s=>s.files.some(f=>f.id===file.id)));
+  assert.equal((await req('/api/family?q=oakland')).status,401);
+  const discovered=await (await req('/api/family?category=gatherings','GET',undefined,familyAuth)).json();
+  assert.ok(discovered.submissions.some(s=>s.files.some(f=>f.id===file.id)));
   const download=await req('/api/family/media/'+file.id+'?download=1','GET',undefined,familyAuth);
   assert.equal(download.status,200);
   assert.deepEqual(new Uint8Array(await download.arrayBuffer()),new Uint8Array([1,1,1]));

@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {matchesMemory,discoverCategories} from '../public/family-search.js';
+test('search matches accent-insensitive words across fields',()=>{assert.equal(matchesMemory('Mexico verano',['México','Verano 2015']),true);assert.equal(matchesMemory('beach',['birthday']),false);});
+test('Discover uses supplied details only',()=>{assert.deepEqual(discoverCategories({mime:'image/jpeg',context:{}}),[]);assert.deepEqual(discoverCategories({mime:'image/jpeg',context:{occasion:'Cumpleaños',location:'playa'}}),['celebrations','outdoors']);});

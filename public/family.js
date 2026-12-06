@@ -1,9 +1,9 @@
 import {memoryYear} from '/family-dates.js';
 const $=id=>document.getElementById(id);
 let offset=0,loading=false,records=[],view='recent',activeAlbum=null,albumData={albums:[],memberships:[]};
-let selecting=false,selected=new Set(),visibleMedia=[];
+let selecting=false,selected=new Set(),visibleMedia=[],category='',searchTimer,loadGeneration=0;
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
-async function getPage(start){const r=await fetch('/api/family?offset='+start,{cache:'no-store'});if(!r.ok)throw Error();return r.json();}
+async function getPage(start,filtered=false){const params=new URLSearchParams({offset:String(start)});if(filtered){const q=$('search').value.trim();if(q)params.set('q',q);if(view==='discover'&&category)params.set('category',category);}const r=await fetch('/api/family?'+params,{cache:'no-store'});if(!r.ok)throw Error();return r.json();}
 async function saveMemory(f,action,value){
   const payload={file_id:f.id,action,...(action==='details'?{context:value}:{value})};
   const res=await fetch('/api/family/details',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
@@ -94,13 +94,19 @@ function memoryCard(s){
   const gallery=node('div',undefined,'media-grid');for(const f of s.files)gallery.append(fileCard(f));card.append(gallery);return card;
 }
 async function load(){
-  if(loading)return;loading=true;$('more').disabled=true;
+  if(loading)return;loading=true;const generation=loadGeneration;$('more').disabled=true;
   try{
-    const data=await getPage(offset);for(const s of data.submissions)if(!records.some(r=>r.id===s.id))records.push(s);
-    offset+=data.submissions.length;$('more').hidden=!data.more;
-    renderArchive();
-  }catch{$('archiveStatus').textContent='Unable to load. Refresh to try again.';}
-  finally{loading=false;$('more').disabled=false;}
+    const data=await getPage(offset,true);if(generation!==loadGeneration)return;
+    for(const s of data.submissions)if(!records.some(r=>r.id===s.id))records.push(s);
+    offset+=data.submissions.length;$('more').hidden=!data.more;renderArchive();
+  }catch{if(generation===loadGeneration)$('archiveStatus').textContent='Unable to load. Refresh to try again.';}
+  finally{if(generation===loadGeneration){loading=false;$('more').disabled=false;}}
+}
+function reloadSearch(){loadGeneration++;loading=false;offset=0;records=[];resetSelection();$('memories').replaceChildren();$('archiveStatus').textContent='Finding memories…';load();}
+function renderDiscover(){
+  $('discoverTools').hidden=view!=='discover';if(view!=='discover')return;
+  const labels=[['','All categories'],['celebrations','Celebrations'],['holidays','Holidays'],['outdoors','Outdoors'],['travel','Travel'],['music','Music'],['gatherings','Gatherings'],['videos','Videos'],['recordings','Voice recordings']];
+  $('discoverCategories').replaceChildren(...labels.map(([id,label])=>{const button=node('button',label,'small-button');button.type='button';button.setAttribute('aria-pressed',String(category===id));button.onclick=()=>{category=id;reloadSearch();};return button;}));
 }
 async function refreshAlbums(){const r=await fetch('/api/family/albums',{cache:'no-store'});if(!r.ok)throw Error('Albums unavailable');albumData=await r.json();}
 async function albumAction(data){const r=await fetch('/api/family/albums',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error('Unable to save');await refreshAlbums();}
@@ -140,13 +146,13 @@ function editMontageNotes(fileId,label){
   const a=node('label','Caption (optional)','memory-edit-label'),z=node('label','Editing notes (optional)','memory-edit-label');a.append(caption);z.append(note);
   const save=node('button','Save','small-button'),cancel=node('button','Cancel','small-button');save.onclick=async()=>{save.disabled=true;try{await montageAction({action:'notes',album_id:albumId,file_id:fileId,caption:caption.value,note:note.value});dialog.close();renderArchive();}catch{save.disabled=false;error.textContent='Unable to save notes.';}};cancel.onclick=()=>dialog.close();dialog.append(node('h2',label),a,z,save,cancel,error);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
 }
-function renderArchive(){renderAlbums();visibleMedia=[];
+function renderArchive(){renderAlbums();renderDiscover();visibleMedia=[];
   const q=$('search').value.trim().toLocaleLowerCase(),kind=$('kind').value,permission=$('permission').value;
   const visible=records.filter(s=>{
     if(permission!=='all'&&Boolean(s.consent)!==(permission==='yes'))return false;
     if(kind==='story'&&!s.story&&view!=='trash'&&view!=='favorites')return false;
     if(!['all','story'].includes(kind)&&!s.files.some(f=>f.mime.startsWith(kind+'/')))return false;
-    return !q||[s.name,s.story,...s.files.flatMap(f=>[f.name,...Object.values(f.context||{})])].filter(Boolean).join(' ').toLocaleLowerCase().includes(q);
+    return true;
   });
   const out=$('memories');out.replaceChildren();
   if(view==='stories'||(kind==='story'&&view!=='trash'&&view!=='favorites')){for(const s of visible.filter(s=>s.story))out.append(memoryCard({...s,files:[]}));}
@@ -168,15 +174,15 @@ function renderArchive(){renderAlbums();visibleMedia=[];
   renderMontageOrder();renderSelection();$('archiveStatus').textContent=(view==='stories'||kind==='story')?visible.filter(s=>s.story).length+' stories':visibleMedia.length+' memories';
   $('archiveTotals').textContent=records.length+' loaded contributions · '+records.reduce((n,s)=>n+s.files.length,0)+' files'+(!$('more').hidden?' · Load more to search additional memories':'');
 }
-$('search').addEventListener('input',renderArchive);
+$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(reloadSearch,250);});
 $('kind').addEventListener('change',renderArchive);
 $('permission').addEventListener('change',renderArchive);
 $('more').onclick=load;
-document.querySelectorAll('[data-view]').forEach(button=>button.onclick=async()=>{resetSelection();view=button.dataset.view;activeAlbum=view==='montage'?MONTAGE:null;document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));if(['albums','montage'].includes(view))try{await refreshAlbums();}catch{$('archiveStatus').textContent='Albums unavailable.';}renderArchive();});
+document.querySelectorAll('[data-view]').forEach(button=>button.onclick=async()=>{resetSelection();const previous=view;view=button.dataset.view;activeAlbum=view==='montage'?MONTAGE:null;if(previous==='discover'&&view!=='discover'){category='';reloadSearch();}document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));if(['albums','montage'].includes(view))try{await refreshAlbums();}catch{$('archiveStatus').textContent='Albums unavailable.';}renderArchive();});
 $('albumBack').onclick=()=>{resetSelection();activeAlbum=albumData.albums.find(a=>a.id===activeAlbum)?.parent_id||null;renderArchive();};
 $('newAlbum').onclick=async()=>{const name=prompt('Album name');if(!name?.trim())return;try{await albumAction({action:'create',name,parent_id:activeAlbum});renderArchive();}catch{$('archiveStatus').textContent='Unable to create album.';}};
 
-$('refresh').onclick=()=>{if(loading)return;offset=0;records=[];$('memories').replaceChildren();load();};
+$('refresh').onclick=reloadSearch;
 $('export').onclick=async()=>{
   const button=$('export');button.disabled=true;
   try{

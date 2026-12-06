@@ -40,3 +40,5 @@ Verify authenticated workflows and public regression tests before declaring live
 - Album covers and safe removal release deployed; recursive ZIP interaction remains unverified. Dedicated montage root, optional chapters, individual additions with tribute permission, manual order and numbered original ZIP implemented; pending acceptance. Captions, music planning, bulk montage selection and chronological arrangement remain open.
 
 - Montage foundation passed production deployment and automated checks. Bulk tribute-permitted additions, optional per-membership captions and editing notes, year/decade ordering with undated items last, and numbered chapter downloads implemented next. YouTube embedding remains a future memorial website feature.
+
+- Montage organizer release passed deployment and automated checks. Search now queries the full archive across explicitly provided information; initial Discover categories use contributor/family context and media type only, not visual AI. AI indexing, visual search, transcription and optional date assistant remain inactive. Pending acceptance.

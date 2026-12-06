@@ -1,3 +1,4 @@
+import {matchesMemory,discoverCategories} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
 const PART = 8 * 1024 * 1024;
 const CAP = 9_000_000_000;
@@ -186,13 +187,36 @@ async function finish(req,env){
   requireThat(result.meta.changes===1,'incomplete',409);return json({ok:true});
 }
 async function familyList(env,url){
-  const offset=Math.max(0,Math.min(1000000,Number(url.searchParams.get('offset'))||0));
-  const rows=await all(env,"SELECT id,name,story,consent,lang,status,created FROM submissions WHERE status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete') ORDER BY created DESC,id DESC LIMIT 51 OFFSET ?",Math.floor(offset));
-  const more=rows.length>50;const submissions=rows.slice(0,50);
-  const ids=submissions.map(s=>s.id);
-  const media=ids.length?await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,COALESCE(m.approximate_date,c.approximate_date,'') AS approximate_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.state='complete' AND f.submission_id IN ("+ids.map(()=>'?').join(',')+") ORDER BY f.id",...ids):[];
-  for(const s of submissions)s.files=media.filter(f=>f.submission_id===s.id).map(({submission_id,approximate_date,location,people,occasion,description,...f})=>({...f,context:{approximate_date,location,people,occasion,description}}));
-  return json({submissions,more});
+  const offset=Math.max(0,Math.min(1000000,Math.floor(Number(url.searchParams.get('offset'))||0)));
+  const query=(url.searchParams.get('q')||'').trim().slice(0,200),category=url.searchParams.get('category')||'';
+  const searching=Boolean(query||category);
+  // Search all completed private media, not merely the first page of contributions.
+  // Query-only requests never modify the archive.
+  const rows=await all(env,"SELECT id,name,story,consent,lang,status,created FROM submissions WHERE status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete') ORDER BY created DESC,id DESC"+(searching?"":" LIMIT 51 OFFSET ?"),...(searching?[]:[offset]));
+  const selected=searching?rows:rows.slice(0,50);
+  const ids=selected.map(s=>s.id),media=[];
+  for(let i=0;i<ids.length;i+=50){
+    const part=ids.slice(i,i+50);
+    media.push(...await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,COALESCE(m.approximate_date,c.approximate_date,'') AS approximate_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.state='complete' AND f.submission_id IN ("+part.map(()=>'?').join(',')+") ORDER BY f.id",...part));
+  }
+  const grouped=new Map();
+  for(const {submission_id,approximate_date,location,people,occasion,description,...f} of media){
+    const file={...f,context:{approximate_date,location,people,occasion,description}};
+    file.categories=discoverCategories(file);
+    if(!grouped.has(submission_id))grouped.set(submission_id,[]);
+    grouped.get(submission_id).push(file);
+  }
+  const submissions=[];
+  for(const s of selected){
+    let files=grouped.get(s.id)||[];
+    if(searching){
+      const storyMatch=query&&matchesMemory(query,[s.name,s.story]);
+      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context)])));
+      if(!files.length&&(!storyMatch||category))continue;
+    }
+    submissions.push({...s,files});
+  }
+  return json({submissions:searching?submissions.slice(offset,offset+50):submissions,more:searching?submissions.length>offset+50:rows.length>50});
 }
 async function peopleSuggestions(env){
   const rows=await all(env,"SELECT DISTINCT COALESCE(p.family_override,p.contributed,'') AS people FROM memory_people p JOIN files f ON f.id=p.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0");
@@ -439,7 +463,7 @@ export default {
     const url=new URL(req.url),p=url.pathname;
     if(url.protocol==='http:'&&['marcoforever.com','www.marcoforever.com','album.marcoarango1986.workers.dev'].includes(url.hostname)){url.protocol='https:';return new Response(null,{status:308,headers:{Location:url.href,'Cache-Control':'no-store'}});}
     try{
-      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p.startsWith('/api/family');
+      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,mediaContext:true,peopleContext:true});
       if(p.startsWith('/api/')){
