@@ -20,8 +20,8 @@ function memoryMenu(f){
 }
 function editMemory(f){
   const dialog=node('dialog',undefined,'album-dialog');dialog.append(node('h2','About this memory'),node('p','Add or change details if you like. All fields are optional.','meta'));
-  const fields={};for(const [key,label] of [['approximate_date','Date or approximate year'],['location','Location'],['occasion','Occasion'],['description','Description']]){
-    const wrap=node('label',label,'memory-edit-label'),input=node(key==='description'?'textarea':'input');input.value=f.context?.[key]||'';fields[key]=input;wrap.append(input);dialog.append(wrap);
+  const fields={};for(const [key,label] of [['approximate_date','When was this taken?'],['location','Where was this taken?'],['people','Who is in this photo?'],['occasion','What was the occasion?'],['description','Anything else you’d like to share?']]){
+    const wrap=node('label',label,'memory-edit-label'),input=node(key==='description'?'textarea':'input');input.value=f.context?.[key]||'';input.maxLength={approximate_date:120,location:200,people:500,occasion:200,description:1500}[key];fields[key]=input;wrap.append(input);dialog.append(wrap);
   }
   const error=node('p','','meta');const save=node('button','Save details','small-button'),cancel=node('button','Cancel','small-button');cancel.onclick=()=>dialog.close();save.onclick=async()=>{save.disabled=true;try{await saveMemory(f,'details',Object.fromEntries(Object.entries(fields).map(([k,input])=>[k,input.value])));dialog.close();document.querySelector('.memory-viewer[open]')?.close();renderArchive();}catch{error.textContent='Unable to save. Please try again.';save.disabled=false;}};
   dialog.append(error,save,cancel);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
@@ -61,7 +61,7 @@ function openMemory(id){
     if(!f.trashed){const favorite=node('button',f.favorite?'♥ Favorited':'♡ Favorite','small-button');favorite.setAttribute('aria-pressed',String(Boolean(f.favorite)));favorite.onclick=async()=>{favorite.disabled=true;try{await saveMemory(f,'favorite',!f.favorite);draw();}catch{favorite.disabled=false;error.textContent='Unable to save favorite.';}};const add=node('button','Add to album','small-button');add.onclick=()=>chooseAlbum(f);actions.append(favorite,add);}
     const error=node('p','','meta');error.setAttribute('role','status');actions.append(download);
     if(view==='albums'&&activeAlbum){const remove=node('button','Remove from album','small-button');remove.onclick=async()=>{try{await albumAction({action:'remove',album_id:activeAlbum,file_id:f.id});dialog.close();}catch{error.textContent='Unable to remove.';}};actions.append(remove);}
-    const details=node('div',undefined,'archive-context');for(const [key,label] of [['approximate_date','Date'],['location','Location'],['occasion','Occasion'],['description','Description']])if(f.context?.[key]){const p=node('p');p.append(node('strong',label),document.createTextNode(f.context[key]));details.append(p);}
+    const details=node('div',undefined,'archive-context');for(const [key,label] of [['approximate_date','When was this taken?'],['location','Where was this taken?'],['people','Who is in this photo?'],['occasion','What was the occasion?'],['description','Anything else you’d like to share?']])if(f.context?.[key]){const p=node('p');p.append(node('strong',label),document.createTextNode(f.context[key]));details.append(p);}
     dialog.append(top,media,actions,error,node('h2',f.name),node('p','Shared by '+(s.name||'Anonymous')+' · '+(s.consent?'Tribute permission recorded':'Private only'),'meta'),details,memoryMenu(f));
   }
   dialog.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,video,audio'))return;if(e.key==='ArrowLeft'&&index>0){index--;draw();}if(e.key==='ArrowRight'&&index<items.length-1){index++;draw();}});

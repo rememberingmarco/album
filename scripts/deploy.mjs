@@ -61,7 +61,7 @@ assert.equal(status.verification,'first-party','First-party admission missing.')
 assert.equal(status.mediaContext,true,'Live backend does not support memory context.');
 const client=await fetch(origin+'/app.js');
 assert.equal(client.status,200);
-assert.match(await client.text(),/Approximate date or year/);
+const clientText=await client.text();assert.ok(clientText.includes('When was this taken?'));assert.ok(clientText.includes('Who is in this photo?'));assert.equal(status.peopleContext,true);
 console.log('Live optional media context feature confirmed.');
 const custom='https://marcoforever.com';
 const redirect=await fetch('http://marcoforever.com/',{redirect:'manual'});

@@ -1,11 +1,11 @@
 # MarcoForever roadmap
 
 ## Product rules
-Public submissions remain bilingual; private family workspace is English, mobile-first, simple and welcoming. No mandatory enrichment, review queues or AI date guesses. Never alter originals. Private by default; tribute permission is not public publication permission. Keep operating costs controlled and preserve all existing contributions.
+Public submissions remain bilingual; private family workspace is English, mobile-first, simple and welcoming. No mandatory enrichment, review queues or automatic AI date guesses. Never alter originals. Private by default; tribute permission is not public publication permission. Keep operating costs controlled and preserve all existing contributions.
 
 ## 1. Family workspace
 - Default All Memories: individual media, grouped by upload day, newest contributions first. Stories accessible separately. All undated media remain visible and searchable.
-- Timeline: contributor-provided dates, years or decades first; reliable original capture metadata only when provenance supports it. Never substitute upload, screenshot, scan or reproduction dates. Unknown dates stay unknown. Family edits are optional and take precedence.
+- Timeline: contributor-provided dates, years or decades first; reliable original capture metadata only when provenance supports it. Never substitute upload, screenshot, scan or reproduction dates. Unknown dates stay unknown. Family edits are optional and take precedence. A private-only Ask AI button beside the individual memory's When was this taken? field may suggest an approximate date with evidence or abstain; accept, decline or give more context to reconsider. Never automatically apply suggestions. No public AI controls.
 - Discover: automatic content categories, visual descriptions, semantic search, OCR and transcription where feasible. No family work required. No automatic identity recognition or speculative chronology. AI activation requires private processing and cost verification.
 - Favorites, full-screen previews, direct uploads, search, filters, backups and original downloads. Hide advanced settings.
 
@@ -30,3 +30,5 @@ Verify authenticated workflows and public regression tests before declaring live
 
 - Favorites, recoverable trash and optional details: deployment and source checks passed; signed-in interaction acceptance remains open.
 - Compact gallery, large preview with previous/next, multi-select add to album, rename and move with cycle prevention: implemented in next release, pending acceptance. No originals altered. Cover photos, recursive album export, and AI remain open.
+
+- Public bilingual upload and private editable details: When was this taken?, Where was this taken?, Who is in this photo?, What was the occasion?, Anything else you'd like to share? All optional; family fields prefilled with contribution values, editable including clearing, original data retained. Names searchable in private collection and included in export. Private autocomplete and provenance-aware AI date suggestions remain planned.

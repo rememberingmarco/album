@@ -38,6 +38,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS file_context (file_id TEXT PRIMARY KEY, approximate_date TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', occasion TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admission (id TEXT PRIMARY KEY, network TEXT NOT NULL, created INTEGER NOT NULL, bytes INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_people (file_id TEXT PRIMARY KEY, contributed TEXT NOT NULL DEFAULT '', family_override TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_albums (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES family_albums(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_files (album_id TEXT NOT NULL, file_id TEXT NOT NULL, PRIMARY KEY(album_id,file_id), FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS admission_network_time ON admission(network,created)"),
@@ -109,7 +110,7 @@ async function fileFor(req,env,id){
 function cleanContext(raw){
   const c=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
   const field=(k,max)=>typeof c[k]==='string'?c[k].trim().slice(0,max):'';
-  return {approximate_date:field('approximate_date',120),location:field('location',200),occasion:field('occasion',200),description:field('description',1500)};
+  return {approximate_date:field('approximate_date',120),location:field('location',200),people:field('people',500),occasion:field('occasion',200),description:field('description',1500)};
 }
 async function start(req,env){
   const data=await readJson(req,512*1024);
@@ -129,6 +130,7 @@ async function start(req,env){
     stmts.push(db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM submissions WHERE id=?)",f.id,id,f.name,f.mime,f.size,'memories/'+id+'/'+f.id,id));
     const c=f.context;
     if(Object.values(c).some(Boolean))stmts.push(db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.approximate_date,c.location,c.occasion,c.description,f.id));
+    if(c.people)stmts.push(db(env,"INSERT INTO memory_people(file_id,contributed) SELECT ?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.people,f.id));
   }
   const results=await env.DB.batch(stmts);
   requireThat(results[0].meta.changes===1,'storage_full',503);
@@ -185,8 +187,8 @@ async function familyList(env,url){
   const rows=await all(env,"SELECT id,name,story,consent,lang,status,created FROM submissions WHERE status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete') ORDER BY created DESC,id DESC LIMIT 51 OFFSET ?",Math.floor(offset));
   const more=rows.length>50;const submissions=rows.slice(0,50);
   const ids=submissions.map(s=>s.id);
-  const media=ids.length?await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,COALESCE(m.approximate_date,c.approximate_date,'') AS approximate_date,COALESCE(m.location,c.location,'') AS location,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND f.submission_id IN ("+ids.map(()=>'?').join(',')+") ORDER BY f.id",...ids):[];
-  for(const s of submissions)s.files=media.filter(f=>f.submission_id===s.id).map(({submission_id,approximate_date,location,occasion,description,...f})=>({...f,context:{approximate_date,location,occasion,description}}));
+  const media=ids.length?await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,COALESCE(m.approximate_date,c.approximate_date,'') AS approximate_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.state='complete' AND f.submission_id IN ("+ids.map(()=>'?').join(',')+") ORDER BY f.id",...ids):[];
+  for(const s of submissions)s.files=media.filter(f=>f.submission_id===s.id).map(({submission_id,approximate_date,location,people,occasion,description,...f})=>({...f,context:{approximate_date,location,people,occasion,description}}));
   return json({submissions,more});
 }
 async function memoryDetails(req,env,url){
@@ -199,7 +201,9 @@ async function memoryDetails(req,env,url){
     await run(env,'INSERT INTO family_memory_details(file_id,'+field+') VALUES(?,?) ON CONFLICT(file_id) DO UPDATE SET '+field+'=excluded.'+field,data.file_id,data.value?1:0);
   }else if(data.action==='details'){
     const context=cleanContext(data.context);
-    await run(env,'INSERT INTO family_memory_details(file_id,approximate_date,location,occasion,description) VALUES(?,?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET approximate_date=excluded.approximate_date,location=excluded.location,occasion=excluded.occasion,description=excluded.description',data.file_id,context.approximate_date,context.location,context.occasion,context.description);
+    const changes=[db(env,'INSERT INTO family_memory_details(file_id,approximate_date,location,occasion,description) VALUES(?,?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET approximate_date=excluded.approximate_date,location=excluded.location,occasion=excluded.occasion,description=excluded.description',data.file_id,context.approximate_date,context.location,context.occasion,context.description)];
+    if(Object.hasOwn(data.context||{},'people'))changes.push(db(env,"INSERT INTO memory_people(file_id,family_override) VALUES(?,?) ON CONFLICT(file_id) DO UPDATE SET family_override=excluded.family_override",data.file_id,context.people));
+    await env.DB.batch(changes);
   }else throw new Problem('invalid_request');
   return json({ok:true});
 }
@@ -239,9 +243,9 @@ async function albums(req,env,url){
     requireThat(Array.isArray(data.file_ids)&&data.file_ids.length>0&&data.file_ids.length<=50&&data.file_ids.every(id=>typeof id==='string'),'invalid_request');
     requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',data.album_id),'not_found',404);
     const ids=[...new Set(data.file_ids)];
-    const valid=await all(env,"SELECT f.id FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0 AND f.id IN ("+ids.map(()=>'?').join(',')+")",...ids);
+    const valid=await all(env,"SELECT f.id FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0 AND f.id IN ("+ids.map(()=>'?').join(',')+")",...ids);
     requireThat(valid.length===ids.length,'not_found',404);
-    await env.DB.batch(ids.map(id=>db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND COALESCE(m.trashed,0)=0",data.album_id,id)));
+    await env.DB.batch(ids.map(id=>db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.id=? AND f.state='complete' AND COALESCE(m.trashed,0)=0",data.album_id,id)));
     return json({ok:true});
   }
   if(data.action==='add'||data.action==='remove'){
@@ -261,7 +265,7 @@ async function familyExport(env,url){
     yield textEntry('README.txt','Marco Forever private collection\nScope: '+scope+'\nOriginals are unchanged. Each contribution folder contains its written memory and recorded permission. Keep private-only memories out of any shared tribute.\n');
     for(const s of rows){
       const dir=new Date(s.created).toISOString().slice(0,10)+'_'+safeSegment(s.name||'Anonymous')+'_'+s.id;
-      const files=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.object_key,COALESCE(m.approximate_date,c.approximate_date,'') AS approximate_date,COALESCE(m.location,c.location,'') AS location,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.submission_id=? AND f.state='complete' AND (?='all' OR COALESCE(m.trashed,0)=0) ORDER BY f.id",s.id,scope);
+      const files=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.object_key,COALESCE(m.approximate_date,c.approximate_date,'') AS approximate_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.submission_id=? AND f.state='complete' AND (?='all' OR COALESCE(m.trashed,0)=0) ORDER BY f.id",s.id,scope);
       const manifest={...s,files:files.map(({object_key,...f})=>({...f,archivePath:'originals/'+f.id+'_'+safeSegment(f.name)}))};
       yield textEntry(dir+'/memory.json',JSON.stringify(manifest,null,2),s.created);
       if(s.story)yield textEntry(dir+'/story.txt',s.story,s.created);
@@ -314,7 +318,7 @@ export default {
     try{
       const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
-      if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,mediaContext:true});
+      if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,mediaContext:true,peopleContext:true});
       if(p.startsWith('/api/')){
         if(!family){
           requireThat(configured(env),'not_ready',503);
