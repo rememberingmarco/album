@@ -29,4 +29,19 @@ console.log('Aggregate usage receipts: '+JSON.stringify(usage));
 assert.ok(inventory[0]);
 if(inventory[0].eligible>0&&!(inventory[0].described>0))throw Error('No completed eligible description yet; inspect scheduled inference.');
 if(usage.some(x=>x.uncertain||x.in_flight))console.log('Usage uncertainty or active request requires follow-up.');
+const expanded=await read("SELECT COUNT(*) AS present FROM sqlite_master WHERE type='table' AND name IN ('memory_photo_text','memory_transcriptions','memorial_display_assets','photo_edit_transfers')");
+if(expanded[0].present===4){
+ const coverage=await read("SELECT (SELECT COUNT(*) FROM memory_photo_text) AS photos_checked,(SELECT COUNT(*) FROM memory_photo_text WHERE LENGTH(text)>0) AS photos_with_text,(SELECT COUNT(*) FROM memory_transcriptions WHERE state='complete') AS completed_transcripts,(SELECT COUNT(*) FROM memory_transcript_chunks) AS transcript_chunks,(SELECT COUNT(*) FROM memory_embeddings WHERE version=2) AS expanded_embeddings");
+ const storage=await read("SELECT (SELECT COALESCE(SUM(size),0) FROM files WHERE state IN ('complete','deleting')) AS originals_bytes,(SELECT COALESCE(SUM(size),0) FROM photo_previews WHERE state='ready') AS compatibility_bytes,(SELECT COALESCE(SUM(size),0) FROM memorial_display_assets WHERE state='ready') AS memorial_derivative_bytes,(SELECT COALESCE(SUM(reserved),0) FROM submissions)+(SELECT COALESCE(SUM(size),0) FROM photo_previews)+(SELECT COALESCE(SUM(size),0) FROM memorial_display_assets)+(SELECT COALESCE(SUM(size),0) FROM photo_edit_transfers) AS reserved_bytes");
+ const speech=await read("SELECT day,calls,audio_seconds,reported_neurons,missing_receipts FROM memory_transcript_usage ORDER BY day DESC LIMIT 3");
+ console.log('Aggregate OCR, transcript and expanded embedding coverage: '+JSON.stringify(coverage[0]));
+ console.log('Aggregate archive storage: '+JSON.stringify(storage[0]));
+ console.log('Aggregate speech recognition usage: '+JSON.stringify(speech));
+}
+try{
+ const metrics=await api('/r2/metrics');
+ const classes={standard:metrics.standard||{},infrequentAccess:metrics.infrequentAccess||{}};
+ const result=Object.fromEntries(Object.entries(classes).map(([name,value])=>[name,Object.fromEntries(['published','uploaded'].map(state=>[state,Object.fromEntries(['payloadSize','metadataSize','objects'].filter(key=>typeof value[state]?.[key]==='number').map(key=>[key,value[state][key]]))]))]));
+ console.log('Observed R2 account snapshot; not billed GB-month: '+JSON.stringify(result));
+}catch(error){console.log('R2 provider snapshot unavailable. '+error.message);}
 console.log('Read-only verification complete. No private content or identifiers retrieved.');

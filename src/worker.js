@@ -1190,20 +1190,55 @@ async function albumExport(env,url){
   }
   return response(zipStream(entries()),200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="marco-album-'+id+'.zip"'});
 }
+async function archiveStructure(env){
+  const albums=await all(env,"SELECT a.id,a.name,a.parent_id,a.created,c.file_id AS cover_file_id FROM family_albums a LEFT JOIN family_album_covers c ON c.album_id=a.id ORDER BY a.created,a.id");
+  const memberships=await all(env,"SELECT af.album_id,af.file_id FROM family_album_files af JOIN files f ON f.id=af.file_id WHERE f.state='complete' ORDER BY af.album_id,af.file_id");
+  const order=await all(env,"SELECT album_id,item_id,position FROM montage_order ORDER BY album_id,position");
+  const notes=await all(env,"SELECT album_id,file_id,caption,note FROM montage_notes ORDER BY album_id,file_id");
+  const soundtrack=await all(env,"SELECT album_id,note FROM montage_soundtrack ORDER BY album_id");
+  const permissions=await all(env,"SELECT p.file_id,p.granted,p.evidence,p.updated,CASE WHEN p.granted=1 AND x.object_key=d.object_key THEN 1 ELSE 0 END AS display_authorized FROM memorial_photo_permission p JOIN files f ON f.id=p.file_id AND f.state='complete' LEFT JOIN memorial_display_assets d ON d.file_id=p.file_id AND d.state='ready' LEFT JOIN memorial_display_permission x ON x.file_id=p.file_id ORDER BY p.file_id");
+  const assets=await all(env,"SELECT d.file_id,d.size,d.object_key FROM memorial_display_assets d JOIN files f ON f.id=d.file_id AND f.state='complete' WHERE d.state='ready' ORDER BY d.file_id");
+  const versions=await all(env,"SELECT id,created,content FROM memorial_versions ORDER BY created,id");
+  const draft=await first(env,"SELECT content,revision,updated FROM memorial_draft WHERE id=1");
+  const live=await first(env,"SELECT version_id FROM memorial_live WHERE id=1");
+  return {assets,manifest:{
+    version:1,archive:'Marco Forever',exported_at:new Date().toISOString(),
+    albums,memberships,order,montage:{notes,soundtrack},public_photo_permissions:permissions,
+    display_assets:assets.map(({file_id,size})=>({file_id,size,archivePath:'display/'+file_id+'.jpg'})),
+    memorial:{draft:draft?{revision:draft.revision,updated:draft.updated,content:JSON.parse(draft.content)}:null,
+      versions:versions.map(row=>({id:row.id,created:row.created,content:JSON.parse(row.content)})),
+      live_version:live?.version_id||null}
+  }};
+}
 async function familyExport(env,url){
   const scope=url.searchParams.get('scope')||'all';
   requireThat(['all','tribute'].includes(scope),'invalid_request');
   // Snapshot the visible contribution IDs, then read only completed originals.
-  const rows=await all(env,"SELECT id,name,story,consent,lang,status,created FROM submissions WHERE (status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete')) AND (?='all' OR consent=1 OR EXISTS(SELECT 1 FROM files f JOIN montage_permissions mp ON mp.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.submission_id=submissions.id AND f.state='complete' AND mp.granted=1 AND COALESCE(m.trashed,0)=0)) ORDER BY created,id",scope);
+  const rows=await all(env,"SELECT id,name,story,consent,lang,status,created,(EXISTS(SELECT 1 FROM family_import_sources i WHERE i.submission_id=submissions.id) OR EXISTS(SELECT 1 FROM import_batches b WHERE b.submission_id=submissions.id)) AS family_import FROM submissions WHERE (status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete')) AND (?='all' OR consent=1 OR EXISTS(SELECT 1 FROM files f JOIN montage_permissions mp ON mp.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.submission_id=submissions.id AND f.state='complete' AND mp.granted=1 AND COALESCE(m.trashed,0)=0)) ORDER BY created,id",scope);
+  const structure=scope==='all'?await archiveStructure(env):null;
   async function* entries(){
-    yield textEntry('README.txt','Marco Forever private collection\nScope: '+scope+'\nOriginals are unchanged. Each contribution folder contains its written memory and recorded permission. Keep private-only memories out of any shared tribute.\n');
+    yield textEntry('README.txt','Marco Forever private collection\nScope: '+scope+'\nOriginals are unchanged. Each contribution folder contains its written memory and recorded permission. Keep private-only memories out of any shared tribute.\n'+(structure?'archive.json records album relationships, photo permissions and memorial versions. Any previous live version is reference information.\n':''));
+    if(structure){
+      yield textEntry('archive.json',JSON.stringify(structure.manifest,null,2));
+      for(const asset of structure.assets)yield {name:'display/'+asset.file_id+'.jpg',size:asset.size,open:async()=>{
+        const object=await env.MEDIA.get(asset.object_key);
+        if(object?.size!==asset.size)throw Error('Display asset unavailable');
+        return object.body;
+      }};
+    }
     for(const s of rows){
       const dir=new Date(s.created).toISOString().slice(0,10)+'_'+safeSegment(s.name||'Anonymous')+'_'+s.id;
-      const files=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.object_key,"+TRIBUTE_SQL+" AS tribute_permission,CASE WHEN ?='all' THEN mp.evidence ELSE NULL END AS montage_permission_evidence,"+EXPORT_DATE_SQL+",COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.trashed,0) AS trashed FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN montage_permissions mp ON mp.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.submission_id=? AND f.state='complete' AND (?='all' OR ("+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0)) ORDER BY f.id",scope,s.id,scope);
+      const files=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.object_key,"+TRIBUTE_SQL+" AS tribute_permission,CASE WHEN ?='all' THEN mp.evidence ELSE NULL END AS montage_permission_evidence,COALESCE(mp.granted,0) AS montage_permission_granted,"+EXPORT_DATE_SQL+",COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.trashed,0) AS trashed,COALESCE(m.favorite,0) AS favorite FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN montage_permissions mp ON mp.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.submission_id=? AND f.state='complete' AND (?='all' OR ("+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0)) ORDER BY f.id",scope,s.id,scope);
       const story=scope==='all'||s.consent?s.story:'';
       const manifest={...s,story,files:files.map(({object_key,...f})=>({...f,archivePath:'originals/'+f.id+'_'+safeSegment(f.name)}))};
       yield textEntry(dir+'/memory.json',JSON.stringify(manifest,null,2),s.created);
       if(story)yield textEntry(dir+'/story.txt',story,s.created);
+      if(structure){
+        const recognized=await all(env,"SELECT o.file_id,o.version,o.text,o.confidence,o.updated FROM memory_photo_text o JOIN files f ON f.id=o.file_id WHERE f.submission_id=? AND f.state='complete' ORDER BY o.file_id",s.id);
+        if(recognized.length)yield textEntry(dir+'/photo-text.json',JSON.stringify(recognized,null,2));
+        const transcripts=await all(env,"SELECT t.file_id,t.state,c.number,c.seconds,c.text FROM memory_transcriptions t JOIN files f ON f.id=t.file_id LEFT JOIN memory_transcript_chunks c ON c.file_id=t.file_id WHERE f.submission_id=? AND f.state='complete' ORDER BY t.file_id,c.number",s.id);
+        if(transcripts.length)yield textEntry(dir+'/transcripts.json',JSON.stringify(transcripts,null,2));
+      }
       for(const f of files)yield {name:dir+'/originals/'+f.id+'_'+safeSegment(f.name),size:f.size,time:s.created,open:async()=>{const object=await env.MEDIA.get(f.object_key);if(!object||object.size!==f.size)throw Error('Original unavailable');return object.body;}};
     }
   }

@@ -32,3 +32,10 @@ The visible family archive can run Tesseract.js 7 with English and Spanish train
 ### Private audio transcription
 
 The archive uses a pinned [Mediabunny browser bundle and source](https://github.com/Vanilagy/mediabunny), licensed under MPL-2.0, to extract short audio chunks from supported recordings and video files. Deployment self-hosts the unmodified bundle and license. When synthetic acceptance is confirmed, the existing [Workers AI Whisper model](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/) transcribes English and Spanish on the account's free allocation. The model is documented as zero data retention. Original files remain private and unchanged. Local development can prepare the browser dependency with `node scripts/prepare-transcription-assets.mjs`.
+
+
+### Verify and recover a full family backup
+
+In the private collection, choose **More options**, then **Download archive (ZIP)**. The full backup includes original memory files, context, album structure, edit links, permission records, text and transcript evidence, and memorial versions. It also includes the prepared display images associated with those records. Treat the ZIP and any recovered folder as private. The tribute-only export is intended for authorized tribute work and does not include the global archive manifest.
+
+Run `python3 scripts/verify-family-backup.py /path/to/backup.zip` to check ZIP entry integrity, the recorded original sizes and archive relationships. To recover original files and structured manifests into a fresh directory, add `--recover-to /path/to/new-folder`. Recovery never changes Cloudflare or switches the current public website mode. Keep the recovered original archive for stewardship and test restoration in an isolated environment before using any recovery material with a live account.

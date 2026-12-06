@@ -240,7 +240,12 @@ test('optional per-file context survives upload, completion and authorized expor
     assert.equal((await rights(importedFile,false)).status,200);
     assert.doesNotMatch(await zipped('/api/family/montage-export'),/bulk\.jpg/);
     assert.doesNotMatch(await zipped('/api/family/export?scope=tribute'),/bulk\.jpg/);
-    assert.match(await zipped('/api/family/export?scope=all'),/bulk\.jpg/);
+    const backup=await zipped('/api/family/export?scope=all');
+    assert.match(backup,/bulk\.jpg/);
+    assert.match(backup,/archive\.json/);
+    assert.match(backup,/Open with the family playlist/);
+    assert.match(backup,/"montage_permission_granted": 0/);
+    assert.doesNotMatch(await zipped('/api/family/export?scope=tribute'),/archive\.json/);
     assert.equal((await add()).status,403);
     assert.equal((await req('/api/family/media/'+importedFile,'GET',undefined,familyAuth)).status,200);
   });
@@ -294,7 +299,7 @@ test('optional per-file context survives upload, completion and authorized expor
   const revoked=await (await req('/api/family/memorial-photos','GET',undefined,familyAuth)).json();
   assert.equal(revoked.photos.find(f=>f.id==='oldfile').public_permission,0);
   const publish=data=>req('/api/family/memorial-publish','POST',JSON.stringify(data),familyAuth);
-  const shareDraft={...galleryDraft,shareImage:editedId,shareTitle:'Remembering Marco',shareDescription:'Synthetic sharing text'};
+  const shareDraft={...galleryDraft,shareImage:editedId,shareTitle:'Remembering Marco',shareDescription:'Synthetic sharing text',frames:{portrait:{id:'oldfile',x:30,y:72,zoom:140},gallery:[{id:editedId,x:18,y:54,zoom:160}]}};
   assert.equal((await saveDraft({draft:shareDraft,revision:2})).status,200);
   const pub={action:'publish',revision:3,expected_live:null,confirmed:true};
   assert.equal((await req('/api/family/memorial-publish')).status,401);
