@@ -33,8 +33,9 @@ try{
   if(phone.state!=='Booted')execFileSync('xcrun',['simctl','boot',phone.udid],{timeout:120000});
   execFileSync('xcrun',['simctl','bootstatus',phone.udid,'-b'],{timeout:180000});
   console.log('Booted '+phone.name+' Simulator.');
-  const driverPath=execFileSync('xcrun',['--find','safaridriver'],{encoding:'utf8'}).trim();
-  driver=spawn(driverPath,['--port',String(driverPort)],{stdio:['ignore','inherit','inherit']});
+  execFileSync('open',['-a','Simulator'],{timeout:15000});
+  execFileSync('xcrun',['simctl','launch',phone.udid,'com.apple.mobilesafari'],{timeout:30000});
+  driver=spawn('/usr/bin/safaridriver',['-p',String(driverPort),'--diagnose'],{stdio:['ignore','inherit','inherit']});
   let driverError;
   driver.once('error',error=>{driverError=error;});
   for(let attempt=0;attempt<30&&!driverHost;attempt++){
@@ -44,7 +45,7 @@ try{
     if(!driverHost)await new Promise(resolve=>setTimeout(resolve,500));
   }
   assert.ok(driverHost,'Safari WebDriver did not bind a loopback port.');
-  const result=await command('/session','POST',{capabilities:{alwaysMatch:{
+  const result=await command('/session','POST',{capabilities:{firstMatch:[{}],alwaysMatch:{
     browserName:'Safari',platformName:'iOS','safari:useSimulator':true,'safari:deviceUDID':phone.udid
   }}});
   session='/session/'+result.sessionId;

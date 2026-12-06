@@ -32,7 +32,7 @@ jobs:
       - run: node scripts/isolated-acceptance.mjs --webkit
   ios-simulator:
     name: Safari on the Apple iPhone Simulator
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -42,5 +42,5 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-audit --no-fund
-      - run: sudo /usr/bin/safaridriver --enable
+      - run: /usr/bin/safaridriver --enable || sudo /usr/bin/safaridriver --enable
       - run: node scripts/ios-safari-acceptance.mjs
