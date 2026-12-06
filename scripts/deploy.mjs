@@ -77,7 +77,10 @@ assert.deepEqual(imageBytes,readFileSync('public/marco-preview.jpg'),'Published 
 assert.equal(imageBytes.length,325022);
 const sharePage=await fetch(custom+'/',{cache:'no-store'});
 assert.equal(sharePage.status,200);const shareHtml=await sharePage.text();assert.match(shareHtml, /<input\b[^>]*id="consent"[^>]*\bchecked\b/);assert.match(shareHtml,/property="og:image" content="https:\/\/marcoforever\.com\/marco-preview\.jpg"/);
-console.log('Approved full-resolution preview and Open Graph metadata confirmed live.');
+assert.match(shareHtml, /<div class="portrait"><img src="\/marco-preview\.jpg" alt="Marco Arango"/);
+const heroStyles=await fetch(custom+'/style.css',{cache:'no-store'});
+assert.equal(heroStyles.status,200);assert.match(await heroStyles.text(),/\.portrait img\{position:absolute;max-width:none;width:216\.338%/);
+console.log('Approved full-resolution preview, original-image circular hero and Open Graph metadata confirmed live.');
 const home=await fetch(origin);
 assert.equal(home.status,200);
 assert.match(await home.text(),/Marco Arango/);
