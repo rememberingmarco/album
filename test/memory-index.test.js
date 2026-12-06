@@ -18,9 +18,19 @@ test('production never inherits the temporary test cap',async()=>{
  assert.equal(SYNTHETIC_TEST_CALL_LIMIT,20);
  assert.equal(productionBudget(env),null);
  assert.equal(productionIndexingEnabled(env),false);
- const accepted={...env,MEMORY_AI_PRODUCTION_DAILY_CALLS:'125'};
+ const accepted={...env,MEMORY_AI_DAILY_NEURONS:'125'};
  assert.equal(productionBudget(accepted),125);assert.equal(productionIndexingEnabled(accepted),true);
- for(const value of ['0','-1','NaN','20.5','Infinity',''])assert.equal(productionBudget({...accepted,MEMORY_AI_PRODUCTION_DAILY_CALLS:value}),null);
+ for(const value of ['0','-1','NaN','20.5','Infinity',''])assert.equal(productionBudget({...accepted,MEMORY_AI_DAILY_NEURONS:value}),null);
  assert.equal(productionIndexingEnabled({...accepted,MEMORY_AI_ACCEPTANCE_PASSED:'false'}),false);
  assert.equal(productionIndexingEnabled({...accepted,MEMORY_AI_BUDGET_VERIFIED:'false'}),false);
+});
+
+test('actual provider neuron receipts are captured even if generated JSON is invalid',async()=>{
+ const {describeImage,reportedNeurons}=await import('../src/memory-index.js');
+ const env={AI:{async run(){return {response:'invalid JSON',usage:{neurons:8.071761889125}};}},MEMORY_AI_ENABLED:'true',MEMORY_AI_LICENSE_ACCEPTED:'true',MEMORY_AI_PRIVACY_VERIFIED:'true',MEMORY_AI_BUDGET_VERIFIED:'true'};
+ let receipt;
+ await assert.rejects(describeImage(env,new Uint8Array([1]),async n=>{receipt=n;}));
+ assert.equal(receipt,8.071761889125);
+ assert.equal(reportedNeurons({}),null);
+ assert.equal(reportedNeurons({usage:{neurons:-1}}),null);
 });

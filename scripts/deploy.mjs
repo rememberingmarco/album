@@ -148,3 +148,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Versioned memorial sharing metadata and permission-checked preview image.
 
 // Private local perceptual photo similarity review.
+
+// Bind accepted Workers AI model and persist actual neuron receipts; automatic inference remains disabled pending account-wide budget verification.
