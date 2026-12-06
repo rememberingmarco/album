@@ -58,6 +58,11 @@ for(let attempt=0;attempt<12;attempt++){
 }
 assert.equal(status?.enabled,true,'Live configuration did not become ready.');
 assert.equal(status.siteKey,widget.sitekey,'Unexpected site key.');
+assert.equal(status.mediaContext,true,'Live backend does not support memory context.');
+const client=await fetch(origin+'/app.js');
+assert.equal(client.status,200);
+assert.match(await client.text(),/Approximate date or year/);
+console.log('Live optional media context feature confirmed.');
 const home=await fetch(origin);
 assert.equal(home.status,200);
 assert.match(await home.text(),/Marco Arango/);
