@@ -27,3 +27,6 @@ Verify authenticated workflows and public regression tests before declaring live
 ## Implementation checkpoint
 - Previous gallery, explicit-date timeline and nested-album release: automated checks and production deployment passed; authenticated interaction testing remains open.
 - Shared favorites, recoverable trash, optional family details layered over contributor metadata: implementation in progress. Complete private backup includes trashed originals; tribute export excludes trashed files. No permanent deletion in this release.
+
+- Favorites, recoverable trash and optional details: deployment and source checks passed; signed-in interaction acceptance remains open.
+- Compact gallery, large preview with previous/next, multi-select add to album, rename and move with cycle prevention: implemented in next release, pending acceptance. No originals altered. Cover photos, recursive album export, and AI remain open.

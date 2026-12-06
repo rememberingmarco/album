@@ -219,6 +219,31 @@ async function albums(req,env,url){
     await run(env,'INSERT INTO family_albums(id,parent_id,name,created) VALUES(?,?,?,?)',id,parent,name,now());
     return json({id});
   }
+  if(data.action==='rename'||data.action==='move'){
+    const current=await first(env,'SELECT id,parent_id,name FROM family_albums WHERE id=?',data.album_id);
+    requireThat(current,'not_found',404);
+    if(data.action==='rename'){
+      const name=typeof data.name==='string'?data.name.trim().slice(0,100):'';
+      requireThat(name,'invalid_request');
+      await run(env,'UPDATE family_albums SET name=? WHERE id=?',name,current.id);
+    }else{
+      const parent=data.parent_id||null;
+      if(parent)requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',parent),'not_found',404);
+      // Check and update in a single SQL statement to prevent cycles even under concurrent moves.
+      const result=await run(env,"WITH RECURSIVE descendants(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN descendants d ON a.parent_id=d.id) UPDATE family_albums SET parent_id=? WHERE id=? AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM descendants WHERE id=?))",current.id,parent,current.id,parent,parent);
+      requireThat(result.meta.changes===1,'invalid_parent',409);
+    }
+    return json({ok:true});
+  }
+  if(data.action==='bulk_add'){
+    requireThat(Array.isArray(data.file_ids)&&data.file_ids.length>0&&data.file_ids.length<=50&&data.file_ids.every(id=>typeof id==='string'),'invalid_request');
+    requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',data.album_id),'not_found',404);
+    const ids=[...new Set(data.file_ids)];
+    const valid=await all(env,"SELECT f.id FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0 AND f.id IN ("+ids.map(()=>'?').join(',')+")",...ids);
+    requireThat(valid.length===ids.length,'not_found',404);
+    await env.DB.batch(ids.map(id=>db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND COALESCE(m.trashed,0)=0",data.album_id,id)));
+    return json({ok:true});
+  }
   if(data.action==='add'||data.action==='remove'){
     requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',data.album_id),'not_found',404);
     requireThat(await first(env,"SELECT id FROM files WHERE id=? AND state='complete'",data.file_id),'not_found',404);
