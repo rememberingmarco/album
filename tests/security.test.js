@@ -13,6 +13,8 @@ test('public landing is served without exposing family data',async()=>{
   assert.equal(await r.text(),'/index.html');
   assert.match(r.headers.get('X-Robots-Tag'),/noindex/);
 });
+test('contribution page remains available independently of publication storage',async()=>{const r=await worker.fetch(req('/contribute'),env);assert.equal(r.status,200);assert.equal(await r.text(),'/index.html');});
+test('public photo access fails closed if publication storage is unavailable',async()=>{const r=await worker.fetch(req('/memorial-photo/example'),env);assert.ok(r.status>=400);});
 test('private routes require authorization',async()=>{
   for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/media/example']){
     const r=await worker.fetch(req(path),env);

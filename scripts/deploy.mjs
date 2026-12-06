@@ -142,3 +142,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Separate public-photo permission records in private memorial editor.
 
 // Explicit versioned memorial publication and current-permission photo delivery.
+
+// Fix gathering availability when publication storage is unavailable.
