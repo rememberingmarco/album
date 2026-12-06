@@ -17,7 +17,7 @@ const security = {
   'Referrer-Policy':'no-referrer',
   'X-Frame-Options':'DENY',
   'Permissions-Policy':'microphone=(self), camera=(), geolocation=()',
-  'Content-Security-Policy':"default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+  'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 };
 function response(body,status=200,headers={}) { return new Response(body,{status,headers:{...security,...headers}}); }
 function json(body,status=200) { return response(JSON.stringify(body),status,{'Content-Type':'application/json; charset=utf-8'}); }
@@ -35,6 +35,8 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, submission_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, object_key TEXT NOT NULL, upload_id TEXT, state TEXT NOT NULL, FOREIGN KEY(submission_id) REFERENCES submissions(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS parts (file_id TEXT NOT NULL, number INTEGER NOT NULL, etag TEXT NOT NULL, PRIMARY KEY(file_id,number), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS file_context (file_id TEXT PRIMARY KEY, approximate_date TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', occasion TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS admission (id TEXT PRIMARY KEY, network TEXT NOT NULL, created INTEGER NOT NULL, bytes INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS admission_network_time ON admission(network,created)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS files_submission ON files(submission_id)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_updated ON submissions(status,updated)")
   ]).catch(e=>{schema=undefined;throw e;});
@@ -44,7 +46,30 @@ function randomToken(){return Array.from(crypto.getRandomValues(new Uint8Array(3
 async function hash(s){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('');}
 function same(a,b){if(a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
 function familyConfigured(env){return Boolean(env.FAMILY_PASSWORD?.length>=20||/^[a-f0-9]{64}$/.test(env.FAMILY_PASSWORD_HASH||''));}
-function configured(env){return Boolean(env.TURNSTILE_SITE_KEY&&env.TURNSTILE_SECRET&&familyConfigured(env));}
+function configured(env){return Boolean(env.TURNSTILE_SECRET&&familyConfigured(env)&&env.DB&&env.MEDIA);}
+async function sign(env,value){
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(env.TURNSTILE_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(value))),n=>n.toString(16).padStart(2,'0')).join('');
+}
+async function networkKey(req,env){
+  // Never store a raw IP; rotate the keyed digest daily.
+  const ip=req.headers.get('CF-Connecting-IP')||'local';
+  return sign(env,'network:'+Math.floor(now()/86400000)+':'+ip);
+}
+async function ticket(req,env){
+  const n=randomToken(),time=now(),net=await networkKey(req,env);
+  const value=n+'.'+time;
+  return json({ticket:value+'.'+await sign(env,'ticket:'+value+':'+net+':'+new URL(req.url).origin)});
+}
+async function admit(req,env,data,bytes){
+  requireThat(typeof data.challenge==='string'&&/^[a-f0-9]{64}\.\d{13}\.[a-f0-9]{64}$/.test(data.challenge),'challenge',403);
+  requireThat(!data.website,'challenge',403);
+  const [id,time,sig]=data.challenge.split('.'),age=now()-Number(time),network=await networkKey(req,env);
+  requireThat(age>=0&&age<3600000,'challenge',403);
+  requireThat(same(sig,await sign(env,'ticket:'+id+'.'+time+':'+network+':'+new URL(req.url).origin)),'challenge',403);
+  const result=await run(env,"INSERT OR IGNORE INTO admission(id,network,created,bytes) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM admission WHERE network=? AND created>?)<30 AND (SELECT COALESCE(SUM(bytes),0) FROM admission WHERE network=? AND created>?) + ?<=4000000000 AND (SELECT COUNT(*) FROM admission WHERE created>?)<300",id,network,now(),bytes,network,now()-3600000,network,now()-3600000,bytes,now()-3600000);
+  requireThat(result.meta.changes===1,'rate_limited',429);
+}
 function typeFor(f){const type=String(f.type||'').toLowerCase().split(';')[0].trim();return allowed.has(type)?type:extTypes[String(f.name).split('.').pop().toLowerCase()];}
 function cleanName(s){return String(s||'').replace(/[\u0000-\u001f\u007f/\\]/g,'_').slice(0,180)||'memory';}
 async function bounded(request,limit){
@@ -93,10 +118,7 @@ async function start(req,env){
     return {id:crypto.randomUUID(),name:cleanName(f.name),mime,size:f.size,context:cleanContext(f.context)};
   });
   const bytes=manifest.reduce((a,f)=>a+f.size,0);requireThat(bytes<=MAX_SESSION,'too_large',413);
-  requireThat(typeof data.challenge==='string'&&data.challenge.length>0&&data.challenge.length<=2048,'challenge');
-  const verify=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response:data.challenge})});
-  const result=await verify.json();
-  requireThat(result.success&&result.hostname===new URL(req.url).hostname,'challenge',403);
+  await admit(req,env,data,bytes);
   const id=crypto.randomUUID(),token=randomToken(),time=now();
   const stmts=[db(env,"INSERT INTO submissions(id,token_hash,name,story,consent,lang,status,reserved,created,updated) SELECT ?,?,?,?,?,?,'pending',?,?,? WHERE (SELECT COALESCE(SUM(reserved),0) FROM submissions)+?<=?",id,await hash(token),name,story,data.consent===true?1:0,data.lang==='es'?'es':'en',bytes,time,time,bytes,CAP)];
   for(const f of manifest){
@@ -179,6 +201,7 @@ async function media(req,env,url){
 }
 async function cleanup(env){
   await ready(env);
+  await run(env,'DELETE FROM admission WHERE created<?',now()-86400000);
   const old=await all(env,"SELECT id FROM submissions WHERE status='pending' AND updated<? LIMIT 20",now()-MAX_AGE);
   for(const s of old){
     const claimed=await run(env,"UPDATE submissions SET status='cleaning' WHERE id=? AND status='pending' AND updated<?",s.id,now()-MAX_AGE);
@@ -206,13 +229,14 @@ export default {
     try{
       const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
-      if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),siteKey:configured(env)?env.TURNSTILE_SITE_KEY:null,maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,mediaContext:true});
+      if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,mediaContext:true});
       if(p.startsWith('/api/')){
         if(!family){
           requireThat(configured(env),'not_ready',503);
           requireThat(req.headers.get('Origin')===url.origin,'unauthorized',403);
         }
         await ready(env);
+        if(p==='/api/ticket'&&req.method==='POST')return await ticket(req,env);
         if(p==='/api/start'&&req.method==='POST')return await start(req,env);
         if(p==='/api/part'&&req.method==='PUT')return await uploadPart(req,env,url);
         if(p==='/api/complete-file'&&req.method==='POST')return await completeFile(req,env,url);
