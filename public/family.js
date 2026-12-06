@@ -15,7 +15,14 @@ function fileCard(f){
     preview.replaceWith(media);
   };
   const link=node('a','Download original / Descargar original');link.href=url+'?download=1';link.download=f.name;
-  card.append(name,preview,link);return card;
+  card.append(name,preview);
+  const context=node('div',undefined,'archive-context');
+  for(const [key,label] of [['approximate_date','Approximate date / Fecha aproximada'],['location','Location / Lugar'],['occasion','Occasion / Ocasión'],['description','Description / Descripción']]){
+    const value=f.context?.[key];if(!value)continue;
+    const p=node('p');p.append(node('strong',label),document.createTextNode(value));context.append(p);
+  }
+  if(context.childElementCount)card.append(context);
+  card.append(link);return card;
 }
 function memoryCard(s){
   const card=node('article',undefined,'memory'),title=node('h2',s.name||'Anonymous / Anónimo');
