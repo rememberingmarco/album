@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import worker from '../src/worker.js';
 import {AUDIO_RATE,monoWav} from '../public/audio-chunks.js';
@@ -40,7 +41,11 @@ test('optional per-file context survives upload, completion and authorized expor
   const sqlite=new DatabaseSync(':memory:');
   t.after(()=>sqlite.close());
   sqlite.exec("PRAGMA foreign_keys=ON; CREATE TABLE submissions (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, name TEXT NOT NULL, story TEXT NOT NULL, consent INTEGER NOT NULL, lang TEXT NOT NULL, status TEXT NOT NULL, reserved INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL); CREATE TABLE files (id TEXT PRIMARY KEY, submission_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, object_key TEXT NOT NULL, upload_id TEXT, state TEXT NOT NULL, FOREIGN KEY(submission_id) REFERENCES submissions(id)); INSERT INTO submissions VALUES ('old','hash','Earlier contributor','Earlier story',1,'en','submitted',1,1,1); INSERT INTO files VALUES ('oldfile','old','old.jpg','image/jpeg',1,'oldkey',NULL,'complete');");
-  const env={DB:makeD1(sqlite),MEDIA:makeMedia(),FAMILY_PASSWORD:password,TURNSTILE_SITE_KEY:'test',TURNSTILE_SECRET:'test'};
+  const index=readFileSync(new URL('../public/index.html',import.meta.url));
+  const assets={fetch:async request=>new URL(request.url).pathname==='/index.html'
+    ? new Response(index,{headers:{'Content-Type':'text/html'}})
+    : new Response(null,{status:404})};
+  const env={DB:makeD1(sqlite),MEDIA:makeMedia(),ASSETS:assets,FAMILY_PASSWORD:password,TURNSTILE_SITE_KEY:'test',TURNSTILE_SECRET:'test'};
   await env.MEDIA.put('oldkey',new Uint8Array([1]));
   const req=(path,method='GET',body,auth)=>worker.fetch(new Request(origin+path,{method,body,headers:{Origin:origin,...(auth?{Authorization:auth}:{}),...(typeof body==='string'?{'Content-Type':'application/json'}:{})}}),env);
   const context={approximate_date:'  Summer 2015 ',location:'Oakland, CA',people:'Marco, Test Friend',occasion:'Family BBQ',description:'Marco con sus amigos ♡'};
@@ -348,7 +353,21 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await permission({file_id:'oldfile',granted:false})).status,200);
   assert.equal((await req('/memorial-photo/oldfile')).status,404);
   assert.doesNotMatch(await (await req('/')).text(),/memorial-photo\/oldfile/);
-  assert.equal((await publish({action:'gathering',expected_live:version,confirmed:true})).status,200);
+  assert.match(await (await req('/')).text(),/href="\/contribute"/);
+  const archiveDraft={...shareDraft,mode:'archive',portrait:'',cover:'',gallery:[],shareImage:'',frames:{gallery:[]}};
+  const savedArchive=await saveDraft({draft:archiveDraft,revision:3});
+  assert.equal(savedArchive.status,200,await savedArchive.clone().text());
+  const archived=await publish({action:'publish',revision:4,expected_live:version,confirmed:true});
+  assert.equal(archived.status,200,await archived.clone().text());
+  const archiveVersion=(await archived.json()).live;
+  const archivePage=await (await req('/')).text();
+  assert.match(archivePage,/Private synthetic story/);
+  assert.doesNotMatch(archivePage,/href="\/contribute"|memorial-photo\//);
+  assert.equal((await req('/api/family')).status,401);
+  assert.equal((await req('/contribute')).status,200);
+  assert.equal((await publish({action:'gathering',expected_live:archiveVersion,confirmed:true})).status,200);
+  assert.equal(await (await req('/')).text(),index.toString());
+  assert.equal((await req('/contribute')).status,200);
   assert.equal((await req('/api/family/similarity')).status,401);
   const sim=await req('/api/family/similarity','POST',JSON.stringify({file_id:'oldfile',visual_hash:'123456789abcdef0'}),familyAuth);assert.equal(sim.status,200,await sim.clone().text());
   const similar=await (await req('/api/family/similarity','GET',undefined,familyAuth)).json();assert.equal(similar.photos.find(f=>f.id==='oldfile').visual_hash,'123456789abcdef0');
