@@ -44,12 +44,13 @@ const portal=await startIsolatedPortal(8787,({temp,password})=>{
 });
 
 try{
-  if(phone.state!=='Booted')execFileSync('xcrun',['simctl','boot',phone.udid],{timeout:120000});
-  execFileSync('xcrun',['simctl','bootstatus',phone.udid,'-b'],{timeout:180000});
+  if(phone.state!=='Booted')execFileSync('xcrun',['simctl','boot',phone.udid],{timeout:90000,killSignal:'SIGKILL'});
+  console.log('Waiting for '+phone.name+' Simulator to finish booting.');
+  execFileSync('xcrun',['simctl','bootstatus',phone.udid,'-b'],{timeout:150000,killSignal:'SIGKILL',stdio:'inherit'});
   console.log('Booted '+phone.name+' Simulator.');
   for(let attempt=0;attempt<3;attempt++){
     try{
-      execFileSync('xcrun',['simctl','openurl',phone.udid,portal.origin],{timeout:35000});
+      execFileSync('xcrun',['simctl','openurl',phone.udid,portal.origin],{timeout:35000,killSignal:'SIGKILL'});
       break;
     }catch(error){
       if(attempt===2)throw error;

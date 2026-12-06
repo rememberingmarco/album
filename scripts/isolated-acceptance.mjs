@@ -156,6 +156,26 @@ try{
  assert.deepEqual(Buffer.from(await originalResponse.arrayBuffer()),readFileSync(photo));
  console.log('PASS: directory selection, interrupted finish, reload and reselect resume, nested album and exact original bytes');
 
+ const montage=await family.newPage();
+ await montage.goto(origin+'/family');
+ await montage.getByRole('button',{name:'Open qa.wav',exact:true}).click();
+ await montage.getByRole('button',{name:'Add to montage',exact:true}).click();
+ await montage.getByRole('button',{name:'Add memory',exact:true}).click();
+ await montage.getByText('Added to montage.',{exact:true}).waitFor();
+ await montage.getByRole('button',{name:'Close',exact:true}).click();
+ await montage.getByRole('button',{name:'Montage',exact:true}).click();
+ await montage.getByRole('button',{name:'Soundtrack plan',exact:true}).click();
+ await montage.getByRole('textbox',{name:'Songs, links and timing notes'}).fill('Synthetic opening voice cue');
+ await montage.getByRole('button',{name:'Save soundtrack notes'}).click();
+ await montage.getByRole('button',{name:'Arrange memories by date'}).click();
+ await montage.getByRole('button',{name:'Open qa.wav',exact:true}).waitFor();
+ const montageResponse=await fetch(origin+'/api/family/montage-export',{headers:auth});
+ assert.equal(montageResponse.status,200);
+ const montageZip=Buffer.from(await montageResponse.arrayBuffer());
+ assert.ok(montageZip.includes(readFileSync(audio)));
+ assert.ok(montageZip.includes('Synthetic opening voice cue'));
+ console.log('PASS: montage retained the voice clip byte for byte with its soundtrack note');
+
  if(safari||process.argv.includes('--photo-editor')){
    const source=safari?heic:photo;
    const file=s.files.find(file=>file.name===(safari?'qa.heic':'qa.png'));
