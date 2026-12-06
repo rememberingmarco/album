@@ -202,6 +202,7 @@ async function cleanup(env){
 export default {
   async fetch(req,env){
     const url=new URL(req.url),p=url.pathname;
+    if(url.protocol==='http:'&&['marcoforever.com','www.marcoforever.com','album.marcoarango1986.workers.dev'].includes(url.hostname)){url.protocol='https:';return new Response(null,{status:308,headers:{Location:url.href,'Cache-Control':'no-store'}});}
     try{
       const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
