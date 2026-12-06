@@ -1261,6 +1261,17 @@ async function familyExport(env,url){
   }
   return response(zipStream(entries()),200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="marco-'+scope+'-'+new Date().toISOString().slice(0,10)+'.zip"'});
 }
+function mediaRange(header,size){
+  const parts=header?.trim().match(/^bytes=(\d*)-(\d*)$/i);
+  if(!parts||(!parts[1]&&!parts[2]))return null;
+  const [,start,end]=parts;
+  if(!start){
+    const length=Math.min(Number(end),size);
+    return length>0?{offset:size-length,length}:false;
+  }
+  const offset=Number(start),last=end?Math.min(Number(end),size-1):size-1;
+  return offset<size&&offset<=last?{offset,length:last-offset+1}:false;
+}
 async function media(req,env,url){
   const id=url.pathname.split('/').pop();
   const f=await first(env,"SELECT * FROM files WHERE id=? AND state='complete'",id);
@@ -1274,14 +1285,15 @@ async function media(req,env,url){
     }
     if(url.searchParams.get('only')==='1')return response(null,404);
   }
-  let o;
-  try{o=req.method==='HEAD'?await env.MEDIA.head(f.object_key):await env.MEDIA.get(f.object_key,{range:req.headers});}catch(e){if(String(e.message).includes('10039'))return response(null,416,{'Content-Range':'bytes */'+f.size});throw e;}
-  requireThat(o,'not_found',404);
-  const range=o.range;const partial=range&&(range.offset!==0||range.length!==o.size);
+  const head=req.method==='HEAD';
+  const range=head||req.headers.has('If-Range')?null:mediaRange(req.headers.get('Range'),f.size);
+  if(range===false)return response(null,416,{'Content-Range':'bytes */'+f.size,'Accept-Ranges':'bytes'});
+  const object=head?await env.MEDIA.head(f.object_key):await env.MEDIA.get(f.object_key,range?{range}:undefined);
+  requireThat(object?.size===f.size,'not_found',404);
   const safe=encodeURIComponent(f.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
-  const headers={'Content-Type':download?'application/octet-stream':f.mime,'Content-Disposition':(download?'attachment':'inline')+"; filename*=UTF-8''"+safe,'Accept-Ranges':'bytes','Content-Length':String(partial?range.length:o.size)};
-  if(partial)headers['Content-Range']='bytes '+range.offset+'-'+(range.offset+range.length-1)+'/'+o.size;
-  return response(req.method==='HEAD'?null:o.body,partial?206:200,headers);
+  const headers={'Content-Type':download?'application/octet-stream':f.mime,'Content-Disposition':(download?'attachment':'inline')+"; filename*=UTF-8''"+safe,'Accept-Ranges':'bytes','Content-Length':String(range?range.length:object.size)};
+  if(range)headers['Content-Range']='bytes '+range.offset+'-'+(range.offset+range.length-1)+'/'+object.size;
+  return response(head?null:object.body,range?206:200,headers);
 }
 async function cleanup(env){
   await ready(env);

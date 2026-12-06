@@ -1,4 +1,7 @@
 const spanish = {
+  "Getting the video ready…": "Preparando el video…",
+  "Open video": "Abrir video",
+  "This video couldn’t play here. Try opening it on its own or download the original.": "No pudimos reproducir el video aquí. Prueba abrirlo aparte o descarga el original.",
   "? This removes the original file and cannot be undone. Download a backup first if you want to keep a copy.": "? Se borrará el archivo original sin posibilidad de recuperarlo. Si quieres conservarlo, descarga una copia primero.",
   "A dropped folder could not be read. No files from this drop were added. Try Choose folder instead.": "No pudimos abrir la carpeta. Prueba con el botón Elegir una carpeta.",
   "AI estimate accepted by family": "Fecha aproximada aceptada por la familia",

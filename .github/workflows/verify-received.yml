@@ -65,7 +65,7 @@ jobs:
                 '-of','json', target
               ],{timeout:30000,stdio:['ignore','pipe','ignore']});
               const probe=JSON.parse(output);
-              console.log(JSON.stringify({videoProbe:{container:probe.format?.format_name,brand:probe.format?.tags?.major_brand,streams:probe.streams}}));
+              console.log(JSON.stringify({videoProbe:{fitsEmbeddedPlaybackFallback:video.size<=64*1024*1024,container:probe.format?.format_name,brand:probe.format?.tags?.major_brand,streams:probe.streams}}));
             }catch{console.log(JSON.stringify({videoProbe:'unreadable'}));}
           }
           console.log(JSON.stringify({recent:rows.map(({marker,location,kind})=>({marker,location,kind,originalStored:true}))}));

@@ -249,6 +249,38 @@ try{
  assert.deepEqual(Buffer.from(await kept.arrayBuffer()),readFileSync(photo));
  console.log('PASS: favorites, bulk album membership, custom cover, manual order, recursive original ZIP and child promotion after album removal');
 
+ const playback=await family.newPage();
+ const uploadedVideo=s.files.find(file=>file.name==='qa.mp4');
+ const mediaPath='/api/family/media/'+uploadedVideo.id;
+ const storedVideo=readFileSync(video);
+ for(const [requested,first,last] of [
+   ['bytes=0-1',0,1],['bytes=0-',0,storedVideo.length-1],
+   ['bytes=-5',storedVideo.length-5,storedVideo.length-1]
+ ]){
+   const response=await fetch(origin+mediaPath,{headers:{...auth,Range:requested}});
+   assert.equal(response.status,206);
+   assert.equal(response.headers.get('content-range'),'bytes '+first+'-'+last+'/'+storedVideo.length);
+   assert.deepEqual(Buffer.from(await response.arrayBuffer()),storedVideo.subarray(first,last+1));
+ }
+ const invalidRange=await fetch(origin+mediaPath,{headers:{...auth,Range:'bytes='+storedVideo.length+'-'}});
+ assert.equal(invalidRange.status,416);
+ await playback.route('**'+mediaPath,route=>{
+   if(route.request().resourceType()==='media')return route.fulfill({status:401,body:''});
+   return route.continue();
+ });
+ await playback.goto(origin+'/family');
+ await playback.getByRole('button',{name:'Open qa.mp4',exact:true}).click();
+ const videoPlayer=playback.locator('.memory-viewer[open] video');
+ await playback.waitForFunction(()=>{
+   const player=document.querySelector('.memory-viewer[open] video');
+   return player?.src.startsWith('blob:')&&player.readyState>=2;
+ },null,{timeout:20000});
+ assert.equal(await videoPlayer.evaluate(player=>player.playsInline),true);
+ await videoPlayer.evaluate(async player=>{player.muted=true;await player.play();});
+ await playback.waitForFunction(()=>document.querySelector('.memory-viewer[open] video')?.currentTime>0.1);
+ await playback.getByRole('button',{name:'Close',exact:true}).click();
+ console.log('PASS: signed-in video ranges, inline MP4 playback even when native media requests are denied, and player cleanup');
+
  const trash=await family.newPage();
  await trash.goto(origin+'/family');
  await trash.getByRole('button',{name:'Open qa.mp4',exact:true}).click();
