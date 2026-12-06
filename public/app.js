@@ -9,8 +9,8 @@ const contextCopy={
 en:{contextTitle:"Add a little context (optional)",contextHint:"All fields are optional. It's okay if you don't remember.",dateLabel:"Approximate date or year",datePlaceholder:"e.g. Summer 2015",locationLabel:"Location",locationPlaceholder:"e.g. San Francisco, CA",occasionLabel:"Occasion",occasionPlaceholder:"e.g. Birthday, family BBQ, vacation",descriptionLabel:"Description",descriptionPlaceholder:"Who was there? What made this moment special?",applyContext:"Fill empty details on all selected photos and videos",contextSaved:"Details added"},
 es:{contextTitle:"Agrega un poco de contexto (opcional)",contextHint:"Todos los campos son opcionales. No pasa nada si no recuerdas.",dateLabel:"Fecha o año aproximado",datePlaceholder:"P. ej., verano de 2015",locationLabel:"Lugar",locationPlaceholder:"P. ej., San Francisco, CA",occasionLabel:"Ocasión",occasionPlaceholder:"P. ej., cumpleaños, reunión familiar, vacaciones",descriptionLabel:"Descripción",descriptionPlaceholder:"¿Quién estaba allí? ¿Qué hizo especial este momento?",applyContext:"Completar los detalles vacíos de todas las fotos y videos seleccionados",contextSaved:"Detalles agregados"}};
 for(const language of ['en','es'])Object.assign(copy[language],contextCopy[language]);
-Object.assign(copy.en,{verifying:"Checking security…",verificationFailed:"Security verification did not load. Tap Retry security check below. Your memories are still here.",retrySecurity:"Retry security check",secureRequired:"Open the secure HTTPS website before submitting."});
-Object.assign(copy.es,{verifying:"Verificando la seguridad…",verificationFailed:"No se pudo cargar la verificación. Toca Reintentar verificación. Tus recuerdos siguen aquí.",retrySecurity:"Reintentar verificación",secureRequired:"Abre el sitio seguro HTTPS antes de enviar."});
+Object.assign(copy.en,{rate_limited:"Too many submissions from this connection. Please try again later. Your memories are still here.",verifying:"Checking security…",verificationFailed:"Security verification did not load. Tap Retry security check below. Your memories are still here.",retrySecurity:"Retry security check",secureRequired:"Open the secure HTTPS website before submitting."});
+Object.assign(copy.es,{rate_limited:"Demasiados envíos desde esta conexión. Inténtalo más tarde. Tus recuerdos siguen aquí.",verifying:"Verificando la seguridad…",verificationFailed:"No se pudo cargar la verificación. Toca Reintentar verificación. Tus recuerdos siguen aquí.",retrySecurity:"Reintentar verificación",secureRequired:"Abre el sitio seguro HTTPS antes de enviar."});
 let verificationState='loading',verifyTimer,setupGeneration=0;
 const verificationNotice=document.createElement('div');
 verificationNotice.id='verificationNotice';verificationNotice.setAttribute('role','status');
@@ -136,24 +136,10 @@ async function setup(){
     config=await request('/api/config');
     if(generation!==setupGeneration)return;
     if(!config.enabled){setStatus('not_ready');verifyState('failed');return;}
-    if(!window.turnstile){
-      await new Promise((resolve,reject)=>{
-        const previous=document.getElementById('turnstile-loader');if(previous)previous.remove();
-        const script=document.createElement('script');script.id='turnstile-loader';script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';script.async=true;
-        const timer=setTimeout(()=>{script.remove();reject(Error('timeout'));},15000);
-        script.onload=()=>{clearTimeout(timer);resolve();};script.onerror=()=>{clearTimeout(timer);script.remove();reject(Error('load'));};document.head.append(script);
-      });
-    }
+    const result=await request('/api/ticket',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     if(generation!==setupGeneration)return;
-    verifyTimer=setTimeout(()=>{if(generation===setupGeneration&&!challenge)verifyState('failed');},20000);
-    window.turnstile.ready(()=>{
-      if(generation!==setupGeneration)return;
-      try{
-        if(widget!==null){window.turnstile.remove?.(widget);widget=null;}
-        $('challenge').replaceChildren();
-        widget=window.turnstile.render('#challenge',{sitekey:config.siteKey,callback:token=>{if(generation!==setupGeneration)return;clearTimeout(verifyTimer);challenge=token;verifyState('ready');},'expired-callback':()=>{if(generation!==setupGeneration)return;challenge='';verifyState('failed');},'error-callback':()=>{if(generation!==setupGeneration)return;clearTimeout(verifyTimer);challenge='';verifyState('failed');},'timeout-callback':()=>{if(generation!==setupGeneration)return;challenge='';verifyState('failed');},theme:'light',language:lang});
-      }catch{verifyState('failed');}
-    });
+    challenge=result.ticket;verifyState('ready');
+    verifyTimer=setTimeout(()=>{if(!busy&&!session)setup();},45*60*1000);
   }catch{if(generation===setupGeneration)verifyState('failed');}
 }
 function showProgress(total){$('progress').hidden=false;$('progress').value=total?Math.round(100*doneBytes/total):0;}
