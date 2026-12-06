@@ -409,7 +409,7 @@ try{
    assert.equal(versions.length,2);
    const original=await fetch(origin+'/api/family/media/'+file.id+'?download=1',{headers:auth});
    assert.deepEqual(Buffer.from(await original.arrayBuffer()),readFileSync(source));
-   await editorPage.locator('.memory-viewer[open]').getByRole('heading',{name:file.name,exact:true}).waitFor();
+   await editorPage.locator('.memory-viewer[open]').getByText(file.name,{exact:true}).waitFor();
    assert.equal(await editorPage.getByRole('button',{name:'Timeline',exact:true}).getAttribute('aria-pressed'),'true');
    await editorPage.locator('.memory-viewer[open] .memory-menu summary').click();
    await editorPage.getByRole('button',{name:'See photo versions',exact:true}).click();
