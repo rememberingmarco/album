@@ -160,3 +160,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Plain caption inference v3 and aggregate failure-stage telemetry.
 
 // Private on-demand AI photo dating with explicit acceptance and shared neuron accounting.
+
+// Preserve searchable completed captions across indexing model versions.

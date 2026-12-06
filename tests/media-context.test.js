@@ -113,6 +113,9 @@ test('optional per-file context survives upload, completion and authorized expor
   const found=await (await req('/api/family?q=summer%20oakland','GET',undefined,familyAuth)).json();
   assert.ok(found.submissions.some(s=>s.files.some(f=>f.id===file.id)));
   assert.equal((await req('/api/family?q=oakland')).status,401);
+  sqlite.prepare("INSERT INTO memory_visual_index(file_id,version,description,tags_json,state,updated) VALUES(?,3,?,'[]','complete',?)").run(file.id,'A lighthouse beside the ocean',Date.now());
+  const visualSearch=await (await req('/api/family?q=lighthouse','GET',undefined,familyAuth)).json();
+  assert.ok(visualSearch.submissions.some(s=>s.files.some(f=>f.id===file.id&&f.visual.description.includes('lighthouse'))));
   const discovered=await (await req('/api/family?category=gatherings','GET',undefined,familyAuth)).json();
   assert.ok(discovered.submissions.some(s=>s.files.some(f=>f.id===file.id)));
   const download=await req('/api/family/media/'+file.id+'?download=1','GET',undefined,familyAuth);
