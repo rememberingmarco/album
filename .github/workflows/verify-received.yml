@@ -28,13 +28,29 @@ jobs:
           }
           const db=(await query('/d1/database?name=remembering-marco-archive')).find(d=>d.name==='remembering-marco-archive');
           assert.ok(db);
-          const sql="SELECT f.mime,f.size,f.object_key,s.status FROM files f JOIN submissions s ON s.id=f.submission_id WHERE s.status='submitted' AND f.state='complete' AND s.name NOT LIKE 'AUTOMATED QA %' ORDER BY s.created DESC LIMIT 5";
+          const sql=`
+            SELECT CASE
+              WHEN COALESCE(s.name,'') LIKE 'AUTOMATED QA %'
+                OR s.story = 'Synthetic test only; not a memory of Marco.'
+              THEN 'known_test' ELSE 'no_known_test_marker'
+            END AS marker,
+            CASE WHEN COALESCE(m.trashed,0)=1 THEN 'trash' ELSE 'collection' END AS location,
+            CASE WHEN f.mime LIKE 'video/%' THEN 'video' WHEN f.mime LIKE 'audio/%' THEN 'audio' ELSE 'other' END AS kind,
+            f.size, f.object_key
+            FROM files f JOIN submissions s ON s.id=f.submission_id
+            LEFT JOIN family_memory_details m ON m.file_id=f.id
+            WHERE s.status IN ('submitted','partial') AND f.state='complete'
+            ORDER BY s.created DESC LIMIT 5`;
           const rows=(await query('/d1/database/'+db.uuid+'/query',{sql}))[0].results;
-          console.log('Recent completed non-automated media count: '+rows.length);
           for(const row of rows){
-            const r=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+row.object_key,{headers});
-            assert.equal(r.status,200);
-            const bytes=await r.arrayBuffer();assert.equal(bytes.byteLength,row.size);
-            console.log('Stored media verified: '+row.mime+'; bytes='+row.size);
+            const r=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+row.object_key,{
+              headers:{...headers,Range:'bytes=0-0'}
+            });
+            const stored=r.status===206
+              ? r.headers.get('content-range')==='bytes 0-0/'+row.size
+              : r.ok && Number(r.headers.get('content-length'))===row.size;
+            await r.body?.cancel();
+            assert.ok(stored,'Could not verify the stored original');
           }
+          console.log(JSON.stringify({recent:rows.map(({marker,location,kind})=>({marker,location,kind,originalStored:true}))}));
           JS
