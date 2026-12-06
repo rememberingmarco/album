@@ -42,6 +42,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admission (id TEXT PRIMARY KEY, network TEXT NOT NULL, created INTEGER NOT NULL, bytes INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_draft (id INTEGER PRIMARY KEY CHECK(id=1),content TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS import_album_paths (job_id TEXT NOT NULL, path TEXT NOT NULL, album_id TEXT NOT NULL, PRIMARY KEY(job_id,path), FOREIGN KEY(album_id) REFERENCES family_albums(id) ON DELETE CASCADE)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_edits (file_id TEXT PRIMARY KEY, original_id TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id), FOREIGN KEY(original_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_fingerprints (file_id TEXT PRIMARY KEY, digest TEXT NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_daily (day TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)"),
@@ -425,6 +426,29 @@ async function montageAction(req,env,url){
   }
   throw new Problem('invalid_request');
 }
+async function importOrganize(req,env,url){
+  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const data=await readJson(req,512*1024);
+  requireThat(typeof data.job_id==='string'&&/^[a-f0-9-]{36}$/.test(data.job_id)&&Array.isArray(data.items)&&data.items.length>0&&data.items.length<=MAX_FILES,'invalid_request');
+  for(const item of data.items){
+    requireThat(typeof item.file_id==='string'&&Array.isArray(item.path)&&item.path.length>0&&item.path.every(n=>typeof n==='string'&&n.trim()&&n.length<=100&&n!=='.'&&n!=='..'&&!/[\/\\\u0000-\u001f]/.test(n)),'invalid_request');
+    requireThat(await first(env,"SELECT f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND s.consent=0 AND COALESCE(m.trashed,0)=0",item.file_id),'not_found',404);
+  }
+  for(const item of data.items){
+    let parent=null;
+    for(let i=0;i<item.path.length;i++){
+      const path=JSON.stringify(item.path.slice(0,i+1)),name=item.path[i],id=crypto.randomUUID();
+      await env.DB.batch([
+        db(env,"INSERT INTO family_albums(id,parent_id,name,created) SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM import_album_paths WHERE job_id=? AND path=?)",id,parent,name,now(),data.job_id,path),
+        db(env,"INSERT OR IGNORE INTO import_album_paths(job_id,path,album_id) SELECT ?,?,id FROM family_albums WHERE id=?",data.job_id,path,id)
+      ]);
+      const mapped=await first(env,'SELECT album_id FROM import_album_paths WHERE job_id=? AND path=?',data.job_id,path);
+      requireThat(mapped,'try_again',409);parent=mapped.album_id;
+    }
+    await run(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) VALUES(?,?)",parent,item.file_id);
+  }
+  return json({ok:true});
+}
 async function albums(req,env,url){
   await ensureMontage(env);
   if(req.method==='GET'){
@@ -462,6 +486,7 @@ async function albums(req,env,url){
       db(env,'DELETE FROM montage_order WHERE album_id=? OR item_id=?',current.id,'a:'+current.id),
       db(env,'DELETE FROM family_album_covers WHERE album_id=?',current.id),
       db(env,'DELETE FROM family_album_files WHERE album_id=?',current.id),
+      db(env,'DELETE FROM import_album_paths WHERE album_id=?',current.id),
       db(env,'DELETE FROM family_albums WHERE id=?',current.id)
     ]);
     return json({ok:true,parent_id:current.parent_id});
@@ -618,6 +643,7 @@ export default {
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
         if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:productionIndexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:productionIndexingEnabled(env),productionDailyBudget:productionBudget(env),acceptancePassed:env.MEMORY_AI_ACCEPTANCE_PASSED==='true'});
+        if(p==='/api/family/import-organize')return await importOrganize(req,env,url);
         if(p==='/api/family/import'&&req.method==='POST'){requireThat(req.headers.get('Origin')===url.origin,'unauthorized',403);return await start(req,env,true);}
         if(p==='/api/family/delete')return await permanentlyDelete(req,env,url);
         if(p==='/api/family/duplicates')return await duplicateReview(req,env,url);

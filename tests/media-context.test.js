@@ -180,6 +180,14 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await req('/api/finish','POST',JSON.stringify({id:imp.id}),impAuth)).status,200);
   assert.equal(sqlite.prepare('SELECT consent FROM submissions WHERE id=?').get(imp.id).consent,0);
   assert.equal(sqlite.prepare('SELECT location FROM file_context WHERE file_id=?').get(imp.files[0].id).location,'Oakland');
+  const organizeBody=JSON.stringify({job_id:crypto.randomUUID(),items:[{file_id:imp.files[0].id,path:['Family photos','2015']}]});
+  assert.equal((await req('/api/family/import-organize','POST',organizeBody)).status,401);
+  assert.equal((await req('/api/family/import-organize','POST',organizeBody,familyAuth)).status,200);
+  assert.equal((await req('/api/family/import-organize','POST',organizeBody,familyAuth)).status,200);
+  const importedAlbum=sqlite.prepare("SELECT id,parent_id FROM family_albums WHERE name='2015'").get();
+  assert.equal(sqlite.prepare("SELECT name FROM family_albums WHERE id=?").get(importedAlbum.parent_id).name,'Family photos');
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM family_albums WHERE name='2015'").get().n,1);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM family_album_files WHERE album_id=? AND file_id=?").get(importedAlbum.id,imp.files[0].id).n,1);
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });
