@@ -3,6 +3,9 @@ import {MAX_PREVIEW_BYTES, photoUrl} from './photo-preview-policy.js';
 const service = '/api/family/photo-preview';
 let backfillRunning = false;
 const preparing = new Map();
+const thumbnailAttempts = new Set();
+const THUMBNAIL_EDGE = 480;
+const MAX_BUFFERED_VIDEO = 64 * 1024 * 1024;
 
 async function decode(blob) {
   const url = URL.createObjectURL(blob);
@@ -57,8 +60,79 @@ function prepare(item) {
   return result;
 }
 
+async function frameAt(url) {
+  const video = document.createElement('video');
+  const canvas = document.createElement('canvas');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+
+  function waitForFrame() {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => finish(false), 15000);
+      function finish(ok) {
+        clearTimeout(timer);
+        video.onloadedmetadata = video.onloadeddata = video.onseeked = video.onerror = null;
+        if (ok) resolve();
+        else reject(Error('Could not read a video frame'));
+      }
+      function ready() {
+        if (!video.seeking && video.readyState >= 2 && video.videoWidth) finish(true);
+      }
+      video.onloadedmetadata = () => {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          video.currentTime = Math.min(1, video.duration / 3);
+        }
+      };
+      video.onseeked = video.onloadeddata = ready;
+      video.onerror = () => finish(false);
+      video.src = url;
+    });
+  }
+
+  try {
+    await waitForFrame();
+    const scale = Math.min(1, THUMBNAIL_EDGE / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    canvas.getContext('2d', {alpha: false}).drawImage(video, 0, 0, canvas.width, canvas.height);
+    const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.78));
+    if (!image?.size) throw Error('Could not save a video frame');
+    return image;
+  } finally {
+    video.removeAttribute('src');
+    video.load();
+    canvas.width = canvas.height = 1;
+  }
+}
+
+async function prepareVideo(file) {
+  if (thumbnailAttempts.has(file.id)) return;
+  thumbnailAttempts.add(file.id);
+  const url = '/api/family/media/' + encodeURIComponent(file.id);
+  let image;
+  try {
+    image = await frameAt(url);
+  } catch (error) {
+    // Some embedded browsers need the same signed-in fetch as the inline player.
+    if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_BUFFERED_VIDEO) throw error;
+    const original = await fetch(url, {signal: AbortSignal.timeout(30000)});
+    if (!original.ok) return;
+    const blob = await original.blob();
+    if (blob.size !== file.size) return;
+    const local = URL.createObjectURL(blob);
+    try { image = await frameAt(local); }
+    finally { URL.revokeObjectURL(local); }
+  }
+  const saved = await fetch(service + '?kind=video&file=' + encodeURIComponent(file.id), {
+    method: 'PUT', headers: {'Content-Type': 'image/jpeg'}, body: image
+  });
+  if (saved.ok) document.dispatchEvent(new CustomEvent('photo-preview-ready', {detail: file.id}));
+}
+
 export function previewImage(image, id, {onlyPrepared = false} = {}) {
   image.dataset.previewFile = id;
+  if (onlyPrepared) image.dataset.onlyPrepared = '1';
   image.src = photoUrl(id) + (onlyPrepared ? '&only=1' : '');
 }
 
@@ -66,7 +140,7 @@ if (typeof document !== 'undefined') document.addEventListener('photo-preview-re
   for (const image of document.querySelectorAll('img[data-preview-file]')) {
     if (image.dataset.previewFile === id) {
       image.hidden = false;
-      image.src = photoUrl(id) + '&ready=1';
+      image.src = photoUrl(id) + (image.dataset.onlyPrepared ? '&only=1' : '') + '&ready=1';
     }
   }
 });
@@ -77,16 +151,18 @@ export async function prepareArchivePreviews() {
   if (backfillRunning || document.visibilityState !== 'visible') return;
   backfillRunning = true;
   try {
-    let cursor = '';
-    while (document.visibilityState === 'visible') {
-      const response = await fetch(service + '?after=' + encodeURIComponent(cursor));
-      if (!response.ok) return;
-      const {files} = await response.json();
-      if (!files.length) return;
-      for (const file of files) {
-        if (document.visibilityState !== 'visible') return;
-        try { await prepare(file); } catch { /* Keep the original available and try on a future visit. */ }
-        cursor = file.id;
+    for (const [kind, create] of [['video', prepareVideo], ['photo', prepare]]) {
+      let cursor = '';
+      while (document.visibilityState === 'visible') {
+        const response = await fetch(service + '?kind=' + kind + '&after=' + encodeURIComponent(cursor));
+        if (!response.ok) break;
+        const {files} = await response.json();
+        if (!files.length) break;
+        for (const file of files) {
+          if (document.visibilityState !== 'visible') return;
+          try { await create(file); } catch { /* A later visit may use a browser that can decode it. */ }
+          cursor = file.id;
+        }
       }
     }
   } catch { /* Preview preparation must never interrupt archive use. */ }

@@ -68,6 +68,21 @@ try{
  const family=await browser.newContext({...iphone,httpCredentials:{username:'family',password,origin}});
  const gallery=await family.newPage();await gallery.goto(origin+'/family?lang=en');
  await gallery.getByRole('heading',{name:'Remembering Marco',exact:true}).waitFor();
+ if(!safari){
+   const clip=s.files.find(file=>file.name==='qa.mp4');
+   const tile=gallery.getByRole('button',{name:'Open qa.mp4',exact:true});
+   await tile.locator('.video-thumb-play').waitFor({state:'visible',timeout:35000});
+   const preview=origin+'/api/family/media/'+clip.id+'?preview=1&only=1';
+   assert.equal((await fetch(preview)).status,401);
+   const thumbnail=await fetch(preview,{headers:auth});
+   assert.equal(thumbnail.status,200);
+   assert.equal(thumbnail.headers.get('content-type'),'image/jpeg');
+   assert.ok((await thumbnail.arrayBuffer()).byteLength<256*1024);
+   const original=await fetch(origin+'/api/family/media/'+clip.id,{headers:auth});
+   assert.deepEqual(Buffer.from(await original.arrayBuffer()),readFileSync(video));
+   console.log('PASS: automatic private video thumbnail, play badge and exact original preserved');
+ }
+
  await gallery.getByRole('button',{name:'Español',exact:true}).click();
  await gallery.getByRole('heading',{name:'Recordando a Marco',exact:true}).waitFor();
  await gallery.getByRole('button',{name:'Abrir qa.png',exact:true}).click();

@@ -221,7 +221,16 @@ function fileCard(f){
   const thumb=node('button',undefined,'memory-tile');thumb.type='button';thumb.dataset.memoryId=f.id;thumb.setAttribute('aria-label',t("Open ")+f.name);
   if(f.mime.startsWith('image/')){
     const img=node('img'),placeholder=node('span',t("Photo"),'tile-placeholder');placeholder.hidden=true;img.loading='lazy';img.alt=f.name;img.className='memory-thumb';img.onerror=()=>{img.hidden=true;placeholder.hidden=false;};img.onload=()=>{img.hidden=false;placeholder.hidden=true;};thumb.append(img,placeholder);previewImage(img,f.id,{onlyPrepared:needsCompatiblePreview(f)&&!f.trashed});
-  }else thumb.append(node('span',f.mime.startsWith('video/')?t("▶ Video"):t("♫ Recording"),'tile-placeholder'));
+  }else if(f.mime.startsWith('video/')){
+    const image=node('img',undefined,'memory-thumb');
+    const placeholder=node('span',t('▶ Video'),'tile-placeholder');
+    const play=node('span','▶','video-thumb-play');
+    image.alt='';image.loading='lazy';image.hidden=true;
+    play.hidden=true;play.setAttribute('aria-hidden','true');
+    image.onerror=()=>{image.hidden=true;placeholder.hidden=false;play.hidden=true;};
+    image.onload=()=>{image.hidden=false;placeholder.hidden=true;play.hidden=false;};
+    thumb.append(image,placeholder,play);previewImage(image,f.id,{onlyPrepared:true});
+  }else thumb.append(node('span',t("♫ Recording"),'tile-placeholder'));
   thumb.onclick=()=>{if(selecting){toggleSelected(f.id);return;}openMemory(f.id);};
   if(selecting){const mark=node('span',selected.has(f.id)?'✓':'○','selection-mark');thumb.setAttribute('aria-pressed',String(selected.has(f.id)));thumb.append(mark);}
   else if(f.favorite&&!f.trashed)thumb.append(node('span','♥','favorite-mark'));
