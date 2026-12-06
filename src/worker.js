@@ -294,11 +294,11 @@ async function runVisualIndex(env){
   await run(env,"INSERT OR IGNORE INTO memory_ai_usage(day) VALUES(?)",day);
   const usage=await first(env,'SELECT neurons,uncertain,in_flight FROM memory_ai_usage WHERE day=?',day);
   if(usage&&(usage.uncertain||usage.in_flight||usage.neurons>=maxDailyNeurons))return {processed:0,deferred:true};
-  const files=await all(env,"SELECT f.id,f.mime,f.size,f.state,f.object_key,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id WHERE f.state='complete' AND f.mime IN ('image/jpeg','image/png','image/webp') AND f.size BETWEEN 1 AND 8388608 AND COALESCE(m.trashed,0)=0 AND v.file_id IS NULL ORDER BY f.id LIMIT 5");
+  const files=await all(env,"SELECT f.id,f.mime,f.size,f.state,f.object_key,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id WHERE f.state='complete' AND f.mime IN ('image/jpeg','image/png','image/webp') AND f.size BETWEEN 1 AND 8388608 AND COALESCE(m.trashed,0)=0 AND (v.file_id IS NULL OR (v.state='failed' AND v.version<?)) ORDER BY f.id LIMIT 5",INDEX_VERSION);
   let processed=0;
   for(const f of files){
     if(!eligibleImage(f))continue;
-    const claim=await run(env,"INSERT OR IGNORE INTO memory_visual_index(file_id,version,state,updated) VALUES(?,?,'processing',?)",f.id,INDEX_VERSION,now());
+    const claim=await run(env,"INSERT INTO memory_visual_index(file_id,version,state,updated) VALUES(?,?,'processing',?) ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,state='processing',updated=excluded.updated WHERE memory_visual_index.state='failed' AND memory_visual_index.version<excluded.version",f.id,INDEX_VERSION,now());
     if(!claim.meta.changes)continue;
     let locked=false,settled=false;
     try{

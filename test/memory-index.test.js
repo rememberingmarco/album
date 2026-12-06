@@ -34,3 +34,13 @@ test('actual provider neuron receipts are captured even if generated JSON is inv
  assert.equal(reportedNeurons({}),null);
  assert.equal(reportedNeurons({usage:{neurons:-1}}),null);
 });
+
+test('vision parser accepts structured and fenced provider output without retaining extraneous fields',async()=>{
+ const {parseVisualResponse}=await import('../src/memory-index.js');
+ const expected={description:'Beach',tags:['water']};
+ const raw={...expected,date:'1990',people:['name']};
+ assert.deepEqual(parseVisualResponse(raw),expected);
+ assert.deepEqual(parseVisualResponse('Here is the JSON:\n```json\n'+JSON.stringify(raw)+'\n```'),expected);
+ assert.deepEqual(parseVisualResponse(JSON.stringify(raw)),expected);
+ assert.throws(()=>parseVisualResponse('not valid'));
+});

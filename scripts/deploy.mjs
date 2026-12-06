@@ -154,3 +154,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Activate owner-approved free-plan visual indexing; daily provider quota is authoritative.
 
 // Add aggregate scheduler heartbeat to distinguish disabled, deferred and failed indexing.
+
+// Recover failed v1 visual indexing with tolerant structured response parser and longer generation allowance.
