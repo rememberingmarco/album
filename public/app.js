@@ -35,7 +35,7 @@ $('en').onclick=()=>setLanguage('en');$('es').onclick=()=>setLanguage('es');
 function addFiles(incoming){
   if(busy||session)return;
   const selected=Array.from(incoming).filter(f=>f.size>0);
-  if(selected.some(f=>!(/^(image|video|audio)\//i.test(f.type)||/\.(jpg|jpeg|png|gif|webp|heic|heif|avif|bmp|mp4|mov|webm|m4v|mpg|avi|mp3|m4a|aac|wav|ogg|flac|caf|3gp)$/i.test(f.name)))){setStatus('unsupported');return;}
+  if(selected.some(f=>!(/^(image|video|audio)\//i.test(f.type)||/\.(jpg|jpeg|png|gif|webp|heic|heif|avif|bmp|mp4|mov|webm|m4v|mpg|avi|mp3|m4a|aac|wav|ogg|flac|caf|opus|3gp)$/i.test(f.name)))){setStatus('unsupported');return;}
   const combined=files.concat(selected.filter(f=>!files.some(old=>old.name===f.name&&old.size===f.size&&old.lastModified===f.lastModified)));
   if(combined.length>20||combined.some(f=>f.size>1_000_000_000)||combined.reduce((a,f)=>a+f.size,0)>2_000_000_000){setStatus('too_large');return;}
   files=combined;drawFiles();setStatus('');
@@ -83,7 +83,7 @@ async function setup(){
     if(!config.enabled){setStatus('not_ready');return;}
     await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';script.async=true;script.onload=resolve;script.onerror=reject;document.head.append(script);});
     window.turnstile.ready(()=>{
-      widget=window.turnstile.render('#challenge',{sitekey:config.siteKey,callback:token=>{challenge=token;setStatus('');updateSubmit();},'expired-callback':()=>{challenge='';updateSubmit();},'error-callback':()=>{challenge='';setStatus('challenge');updateSubmit();},theme:'light'});
+      widget=window.turnstile.render('#challenge',{sitekey:config.siteKey,callback:token=>{challenge=token;setStatus('');updateSubmit();},'expired-callback':()=>{challenge='';updateSubmit();},'error-callback':()=>{challenge='';setStatus('challenge');updateSubmit();},theme:'light',language:lang});
     });
     setStatus('');
   }catch{setStatus('offline');}
