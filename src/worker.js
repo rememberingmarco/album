@@ -1,3 +1,4 @@
+import {emptyMemorial,normalizeMemorial} from './memorial.js';
 import {eligibleImage,describeImage,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
@@ -40,6 +41,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS file_context (file_id TEXT PRIMARY KEY, approximate_date TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', occasion TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admission (id TEXT PRIMARY KEY, network TEXT NOT NULL, created INTEGER NOT NULL, bytes INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_draft (id INTEGER PRIMARY KEY CHECK(id=1),content TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_fingerprints (file_id TEXT PRIMARY KEY, digest TEXT NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_daily (day TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_visual_index (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'pending', updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
@@ -310,6 +312,24 @@ async function storageStatus(env){
   const used=totals.reduce((sum,row)=>sum+row.bytes,0);
   return json({totals,used,reserved:reserved.bytes,budget:CAP,estimatedMonthlyStorage:Math.max(0,used/1e9-10)*0.015,largest,trash});
 }
+async function memorialDraft(req,env,url){
+  const row=await first(env,'SELECT content,revision,updated FROM memorial_draft WHERE id=1');
+  if(req.method==='GET')return json({draft:row?JSON.parse(row.content):emptyMemorial(),revision:row?.revision||0,updated:row?.updated||null});
+  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const data=await readJson(req,512*1024);
+  requireThat(Number.isSafeInteger(data.revision)&&data.revision>=0,'invalid_request');
+  let draft;try{draft=normalizeMemorial(data.draft);}catch{throw new Problem('invalid_request');}
+  for(const id of new Set([draft.portrait,draft.cover].filter(Boolean))){
+    requireThat(await first(env,"SELECT f.id FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0",id),'invalid_photo');
+  }
+  const result=data.revision===0?await run(env,'INSERT OR IGNORE INTO memorial_draft(id,content,revision,updated) VALUES(1,?,1,?)',JSON.stringify(draft),now()):await run(env,'UPDATE memorial_draft SET content=?,revision=revision+1,updated=? WHERE id=1 AND revision=?',JSON.stringify(draft),now(),data.revision);
+  requireThat(result.meta.changes===1,'revision_conflict',409);
+  return json({draft,revision:data.revision+1});
+}
+async function memorialPhotos(env){
+  const photos=await all(env,"SELECT f.id,f.name,s.name AS contributor FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id");
+  return json({photos});
+}
 async function peopleSuggestions(env){
   const rows=await all(env,"SELECT DISTINCT COALESCE(p.family_override,p.contributed,'') AS people FROM memory_people p JOIN files f ON f.id=p.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0");
   const names=new Map();
@@ -555,7 +575,7 @@ export default {
     const url=new URL(req.url),p=url.pathname;
     if(url.protocol==='http:'&&['marcoforever.com','www.marcoforever.com','album.marcoarango1986.workers.dev'].includes(url.hostname)){url.protocol='https:';return new Response(null,{status:308,headers:{Location:url.href,'Cache-Control':'no-store'}});}
     try{
-      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p.startsWith('/api/family');
+      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,storageBudgetBytes:CAP,manifestBatchSize:MAX_FILES,mediaContext:true,peopleContext:true});
       if(p.startsWith('/api/')){
@@ -574,6 +594,8 @@ export default {
         if(p==='/api/family/delete')return await permanentlyDelete(req,env,url);
         if(p==='/api/family/duplicates')return await duplicateReview(req,env,url);
         if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);
+        if(p==='/api/family/memorial')return await memorialDraft(req,env,url);
+        if(p==='/api/family/memorial-photos'&&req.method==='GET')return await memorialPhotos(env);
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
         if(p==='/api/family/album-export'&&req.method==='GET')return await albumExport(env,url);

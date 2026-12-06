@@ -141,6 +141,18 @@ test('optional per-file context survives upload, completion and authorized expor
   sqlite.prepare('INSERT INTO memory_fingerprints VALUES (?,?)').run(voice.id,'same-fixture-digest');
   const grouped=await (await req('/api/family/duplicates','GET',undefined,familyAuth)).json();
   assert.equal(grouped.groups.length,1);assert.equal(grouped.groups[0].length,2);assert.equal(grouped.pending.length,0);
+  assert.equal((await req('/api/family/memorial')).status,401);
+  assert.equal((await req('/family-memorial.html')).status,401);
+  const original=await (await req('/api/family/memorial','GET',undefined,familyAuth)).json();
+  assert.equal(original.revision,0);assert.equal(original.draft.mode,'gathering');
+  const draft={...original.draft,mode:'memorial',biography:'Private synthetic story',youtube:'https://youtu.be/abcdefghijk',music:[{label:'Song',url:'https://example.com/song'}]};
+  const saveDraft=async data=>req('/api/family/memorial','POST',JSON.stringify(data),familyAuth);
+  assert.equal((await saveDraft({draft:{...draft,portrait:file.id},revision:0})).status,400);
+  assert.equal((await saveDraft({draft:{...draft,youtube:'https://example.com/video'},revision:0})).status,400);
+  assert.equal((await saveDraft({draft,revision:0})).status,200);
+  assert.equal((await saveDraft({draft,revision:0})).status,409);
+  const saved=await (await req('/api/family/memorial','GET',undefined,familyAuth)).json();
+  assert.equal(saved.revision,1);assert.deepEqual(saved.draft,draft);
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });
