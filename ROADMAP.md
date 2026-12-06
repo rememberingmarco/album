@@ -42,3 +42,5 @@ Verify authenticated workflows and public regression tests before declaring live
 - Montage foundation passed production deployment and automated checks. Bulk tribute-permitted additions, optional per-membership captions and editing notes, year/decade ordering with undated items last, and numbered chapter downloads implemented next. YouTube embedding remains a future memorial website feature.
 
 - Montage organizer release passed deployment and automated checks. Search now queries the full archive across explicitly provided information; initial Discover categories use contributor/family context and media type only, not visual AI. AI indexing, visual search, transcription and optional date assistant remain inactive. Pending acceptance.
+
+- Search/Discover release passed production deployment. Private visual-index storage, bounded result normalization, search/Discover integration, eligibility checks and fail-closed activation gates implemented. No provider binding, calls, license acceptance, scheduling or spending enabled. Actual inference adapter, cost accounting, automatic backfill, semantic embeddings and Ask AI remain open.

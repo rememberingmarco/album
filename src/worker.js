@@ -1,3 +1,4 @@
+import {indexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
 const PART = 8 * 1024 * 1024;
@@ -39,6 +40,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS file_context (file_id TEXT PRIMARY KEY, approximate_date TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', occasion TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admission (id TEXT PRIMARY KEY, network TEXT NOT NULL, created INTEGER NOT NULL, bytes INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_visual_index (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'pending', updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_people (file_id TEXT PRIMARY KEY, contributed TEXT NOT NULL DEFAULT '', family_override TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_albums (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES family_albums(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS montage_notes (album_id TEXT NOT NULL, file_id TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', PRIMARY KEY(album_id,file_id))"),
@@ -197,11 +199,13 @@ async function familyList(env,url){
   const ids=selected.map(s=>s.id),media=[];
   for(let i=0;i<ids.length;i+=50){
     const part=ids.slice(i,i+50);
-    media.push(...await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,COALESCE(m.approximate_date,c.approximate_date,'') AS approximate_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.state='complete' AND f.submission_id IN ("+part.map(()=>'?').join(',')+") ORDER BY f.id",...part));
+    media.push(...await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,COALESCE(m.approximate_date,c.approximate_date,'') AS approximate_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed,COALESCE(v.description,'') AS visual_description,COALESCE(v.tags_json,'[]') AS visual_tags FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' AND v.version=1 WHERE f.state='complete' AND f.submission_id IN ("+part.map(()=>'?').join(',')+") ORDER BY f.id",...part));
   }
   const grouped=new Map();
-  for(const {submission_id,approximate_date,location,people,occasion,description,...f} of media){
+  for(const {submission_id,approximate_date,location,people,occasion,description,visual_description,visual_tags,...f} of media){
     const file={...f,context:{approximate_date,location,people,occasion,description}};
+    let tags=[];try{tags=JSON.parse(visual_tags);if(!Array.isArray(tags))tags=[];}catch{};
+    file.visual={description:visual_description,tags:tags.filter(x=>typeof x==='string')};
     file.categories=discoverCategories(file);
     if(!grouped.has(submission_id))grouped.set(submission_id,[]);
     grouped.get(submission_id).push(file);
@@ -211,7 +215,7 @@ async function familyList(env,url){
     let files=grouped.get(s.id)||[];
     if(searching){
       const storyMatch=query&&matchesMemory(query,[s.name,s.story]);
-      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context)])));
+      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context),f.visual.description,...f.visual.tags])));
       if(!files.length&&(!storyMatch||category))continue;
     }
     submissions.push({...s,files});
@@ -478,6 +482,7 @@ export default {
         if(p==='/api/complete-file'&&req.method==='POST')return await completeFile(req,env,url);
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
+        if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:indexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:false});
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
         if(p==='/api/family/album-export'&&req.method==='GET')return await albumExport(env,url);

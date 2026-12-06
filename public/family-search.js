@@ -5,7 +5,7 @@ export function matchesMemory(query,fields){
   return words.every(word=>hay.some(token=>token.includes(word)));
 }
 export function discoverCategories(file){
-  const text=[file.context?.occasion,file.context?.location,file.context?.description].filter(Boolean).join(' ');
+  const text=[file.context?.occasion,file.context?.location,file.context?.description,file.visual?.description,...(file.visual?.tags||[])].filter(Boolean).join(' ');
   const words=searchWords(text);const includes=terms=>terms.some(term=>{const tokens=searchWords(term);return tokens.length&&tokens.every(t=>words.includes(t));});
   const result=[];
   if(file.mime.startsWith('video/'))result.push('videos');
