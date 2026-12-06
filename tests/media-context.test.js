@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import worker from '../src/worker.js';
+
+const origin='https://remembering-marco.example';
+const password='test-only-not-a-real-password';
+function makeD1(sqlite){
+  function prep(sql,args=[]){
+    const stmt=()=>sqlite.prepare(sql);
+    return {
+      bind:(...values)=>prep(sql,values),
+      first:async()=>stmt().get(...args)||null,
+      all:async()=>({results:stmt().all(...args)}),
+      run:async()=>({meta:{changes:Number(stmt().run(...args).changes)}})
+    };
+  }
+  return {prepare:prep,batch:async statements=>{
+    sqlite.exec('BEGIN');
+    try{const out=[];for(const s of statements)out.push(await s.run());sqlite.exec('COMMIT');return out;}
+    catch(e){sqlite.exec('ROLLBACK');throw e;}
+  }};
+}
+function makeMedia(){
+  const uploads=new Map(),objects=new Map();
+  function resume(key,id){
+    return {uploadId:id,async uploadPart(n,body){
+      const bytes=new Uint8Array(body);uploads.get(id).set(n,bytes);return {partNumber:n,etag:'etag-'+n};
+    },async complete(parts){
+      const chunks=parts.map(p=>uploads.get(id).get(p.partNumber));
+      const size=chunks.reduce((n,b)=>n+b.length,0),bytes=new Uint8Array(size);
+      let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+      objects.set(key,bytes);uploads.delete(id);return {size};
+    },async abort(){uploads.delete(id);}};
+  }
+  return {async createMultipartUpload(key){const id=crypto.randomUUID();uploads.set(id,new Map());return resume(key,id);},resumeMultipartUpload:resume,async head(key){return objects.has(key)?{size:objects.get(key).length}:null;},async get(key){const b=objects.get(key);return b?{size:b.length,body:b}:null;}};
+}
+test('optional per-file context survives upload, completion and authorized export while older files remain intact',async t=>{
+  const sqlite=new DatabaseSync(':memory:');
+  t.after(()=>sqlite.close());
+  sqlite.exec("PRAGMA foreign_keys=ON; CREATE TABLE submissions (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, name TEXT NOT NULL, story TEXT NOT NULL, consent INTEGER NOT NULL, lang TEXT NOT NULL, status TEXT NOT NULL, reserved INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL); CREATE TABLE files (id TEXT PRIMARY KEY, submission_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, object_key TEXT NOT NULL, upload_id TEXT, state TEXT NOT NULL, FOREIGN KEY(submission_id) REFERENCES submissions(id)); INSERT INTO submissions VALUES ('old','hash','Earlier contributor','Earlier story',1,'en','submitted',1,1,1); INSERT INTO files VALUES ('oldfile','old','old.jpg','image/jpeg',1,'oldkey',NULL,'complete');");
+  const env={DB:makeD1(sqlite),MEDIA:makeMedia(),FAMILY_PASSWORD:password,TURNSTILE_SITE_KEY:'test',TURNSTILE_SECRET:'test'};
+  t.mock.method(globalThis,'fetch',async url=>{
+    assert.equal(String(url),'https://challenges.cloudflare.com/turnstile/v0/siteverify');
+    return Response.json({success:true,hostname:'remembering-marco.example'});
+  });
+  const req=(path,method='GET',body,auth)=>worker.fetch(new Request(origin+path,{method,body,headers:{Origin:origin,...(auth?{Authorization:auth}:{}),...(typeof body==='string'?{'Content-Type':'application/json'}:{})}}),env);
+  const context={approximate_date:'  Summer 2015 ',location:'Oakland, CA',occasion:'Family BBQ',description:'Marco con sus amigos ♡'};
+  const start=await req('/api/start','POST',JSON.stringify({name:'Test contributor',story:'',lang:'es',consent:true,challenge:'fake',files:[{name:'photo.jpg',type:'image/jpeg',size:3,context},{name:'video.mov',type:'video/quicktime',size:2,context:{approximate_date:'2019',location:'México',occasion:'Vacation',description:'Another memory'}},{name:'voice.m4a',type:'audio/mp4',size:1}]}));
+  assert.equal(start.status,200,await start.clone().text());
+  const session=await start.json(),auth='Bearer '+session.token;
+  for(let i=0;i<session.files.length;i++){
+    const id=session.files[i].id;
+    const uploaded=await req('/api/part?file='+id+'&part=1','PUT',new Uint8Array(3-i).fill(i+1),auth);
+    assert.equal(uploaded.status,200,await uploaded.clone().text());
+    const completed=await req('/api/complete-file?file='+id,'POST',undefined,auth);
+    assert.equal(completed.status,200,await completed.clone().text());
+  }
+  const finish=await req('/api/finish','POST',JSON.stringify({id:session.id}),auth);
+  assert.equal(finish.status,200,await finish.clone().text());
+  assert.equal((await req('/api/family')).status,401);
+  const familyAuth='Basic '+btoa('family:'+password);
+  const family=await req('/api/family','GET',undefined,familyAuth);
+  assert.equal(family.status,200,await family.clone().text());
+  const archive=await family.json();
+  const current=archive.submissions.find(s=>s.id===session.id),old=archive.submissions.find(s=>s.id==='old');
+  assert.ok(current&&old);
+  const file=current.files.find(f=>f.name==='photo.jpg');
+  assert.deepEqual(file.context,{...context,approximate_date:'Summer 2015'});
+  assert.equal(current.files.find(f=>f.name==='video.mov').context.approximate_date,'2019');
+  const empty={approximate_date:'',location:'',occasion:'',description:''};
+  assert.deepEqual(current.files.find(f=>f.name==='voice.m4a').context,empty);
+  assert.deepEqual(old.files[0].context,empty);
+  assert.equal(old.story,'Earlier story');
+  const download=await req('/api/family/media/'+file.id+'?download=1','GET',undefined,familyAuth);
+  assert.equal(download.status,200);
+  assert.deepEqual(new Uint8Array(await download.arrayBuffer()),new Uint8Array([1,1,1]));
+  const config=await req('/api/config');
+  assert.equal((await config.json()).mediaContext,true);
+});
