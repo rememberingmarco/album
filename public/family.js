@@ -1,3 +1,4 @@
+import {scanArchiveTranscripts} from '/family-transcription.js';
 import {scanArchivePhotoText} from '/family-ocr.js';
 import {prepareArchivePreviews, previewImage} from '/family-photo-previews.js';
 import {needsCompatiblePreview, photoUrl} from '/photo-preview-policy.js';
@@ -179,6 +180,31 @@ function renderSelection(){
   $('selectionCount').textContent=selected.size+' selected';
   $('bulkAlbum').disabled=!selected.size;$('bulkMontage').disabled=!selected.size;
 }
+function transcriptDetails(file){
+  const panel=node('details'),content=node('div'),status=node('p','','meta'),more=node('button','Load more transcript','small-button');
+  let after=-1,started=false;
+  more.type='button';more.hidden=true;
+  async function loadPart(){
+    more.disabled=true;status.textContent='Loading transcript…';
+    try{
+      const endpoint='/api/family/transcript?file='+encodeURIComponent(file.id)+'&after='+after;
+      const res=await fetch(endpoint);
+      if(!res.ok)throw Error();
+      const result=await res.json();
+      for(const chunk of result.chunks){
+        if(chunk.text)content.append(node('p',chunk.text,'story'));
+        after=chunk.number;
+      }
+      more.hidden=!result.more;
+      status.textContent=result.state==='complete'?'Automatically transcribed text can contain errors.':'Partial transcript. Recognition may continue when the archive is open.';
+    }catch{status.textContent='Unable to load the transcript.';more.hidden=false;}
+    finally{more.disabled=false;}
+  }
+  more.onclick=loadPart;
+  panel.ontoggle=()=>{if(panel.open&&!started){started=true;void loadPart();}};
+  panel.append(node('summary','Transcript'),content,status,more);
+  return panel;
+}
 function openMemory(id){
   let index=visibleMedia.findIndex(x=>x.f.id===id);
   if(index<0)return;
@@ -193,6 +219,7 @@ function openMemory(id){
     if(['albums','montage'].includes(view)&&activeAlbum&&!f.trashed&&f.mime.startsWith('image/')){const cover=node('button','Use as album cover','small-button');cover.onclick=async()=>{try{await albumAction({action:'cover',album_id:activeAlbum,file_id:f.id});dialog.close();}catch{error.textContent='Unable to set cover.';}};actions.append(cover);}
     if(['albums','montage'].includes(view)&&activeAlbum){const remove=node('button','Remove from album','small-button');remove.onclick=async()=>{try{await albumAction({action:'remove',album_id:activeAlbum,file_id:f.id});dialog.close();}catch{error.textContent='Unable to remove.';}};actions.append(remove);}
     const details=node('div',undefined,'archive-context');for(const [key,label] of [['approximate_date','When was this taken?'],['location','Where was this taken?'],['people','Who is in this photo?'],['occasion','What was the occasion?'],['description','Anything else you’d like to share?']])if(f.context?.[key]){const p=node('p');p.append(node('strong',label),document.createTextNode(f.context[key]));details.append(p);}
+    if(f.transcript_chunks)details.append(transcriptDetails(f));
     if(f.recognized_text){const extracted=node('details');extracted.append(node('summary','Text recognized in this photo'),node('p',f.recognized_text,'story'));details.append(extracted);}
     dialog.append(top,media,unavailable,actions,error,node('h2',f.name),node('p','Shared by '+(s.name||'Anonymous')+' · '+(f.tribute_permission?'Tribute permission recorded':'Private only'),'meta'),details,memoryMenu(f));
   }
@@ -214,7 +241,7 @@ async function load(){
     const data=await getPage(offset,true);if(generation!==loadGeneration)return;
     for(const s of data.submissions)if(!records.some(r=>r.id===s.id))records.push(s);
     offset+=data.submissions.length;$('more').hidden=!data.more;renderArchive();
-    if(offset===data.submissions.length)void prepareArchivePreviews().then(scanArchivePhotoText);
+    if(offset===data.submissions.length){void prepareArchivePreviews().then(scanArchivePhotoText);void scanArchiveTranscripts();}
   }catch{if(generation===loadGeneration)$('archiveStatus').textContent='Unable to load. Refresh to try again.';}
   finally{if(generation===loadGeneration){loading=false;$('more').disabled=false;}}
 }
@@ -440,5 +467,5 @@ $('storageSettings').onclick=async()=>{
   }
   refresh();
 };
-document.addEventListener('visibilitychange',()=>void prepareArchivePreviews().then(scanArchivePhotoText));
+document.addEventListener('visibilitychange',()=>{void prepareArchivePreviews().then(scanArchivePhotoText);void scanArchiveTranscripts();});
 load();

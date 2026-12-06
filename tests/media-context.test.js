@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import worker from '../src/worker.js';
+import {AUDIO_RATE,monoWav} from '../public/audio-chunks.js';
 
 const origin='https://remembering-marco.example';
 const password='test-only-not-a-real-password';
@@ -476,6 +477,44 @@ test('optional per-file context survives upload, completion and authorized expor
     modelEnv.AI={async run(){throw Error('Synthetic exhausted provider allocation');}};
     assert.ok((await invoke('posters 2011')).submissions.some(s=>s.files.some(f=>f.id==='oldfile')));
     assert.ok(sqlite.prepare("SELECT missing_receipts FROM memory_embedding_usage").get().missing_receipts>=2);
+  });
+  await t.test('transcription chunks resume in order and remain private, searchable evidence',async()=>{
+    const audio=current.files.find(f=>f.name==='voice.m4a');
+    let calls=0;
+    const modelEnv={
+      ...env,MEMORY_AI_ENABLED:'true',MEMORY_AI_LICENSE_ACCEPTED:'true',MEMORY_AI_PRIVACY_VERIFIED:'true',
+      MEMORY_AI_BUDGET_VERIFIED:'true',MEMORY_AI_ACCEPTANCE_PASSED:'true',MEMORY_AI_DAILY_NEURONS:'10000',
+      MEMORY_TRANSCRIPTION_ENABLED:'true',AI:{async run(model,body){
+        assert.equal(model,'@cf/openai/whisper-large-v3-turbo');
+        assert.match(body.audio,/^UklGR/);
+        return calls++===0?{text:'The choir is singing.'}:{text:'La familia recuerda el verano.',usage:{neurons:1}};
+      }}
+    };
+    const endpoint='/api/family/transcript?file='+audio.id;
+    const speech=(action,method,body,auth=familyAuth)=>worker.fetch(new Request(origin+endpoint+'&action='+action,{
+      method,headers:{Authorization:auth,Origin:origin,'Content-Type':'audio/wav'},body
+    }),modelEnv);
+    const chunk=monoWav(new Float32Array(AUDIO_RATE*2).fill(0.1));
+    assert.equal((await speech('chunk&part=0','PUT',chunk,'')).status,401);
+    assert.equal((await speech('chunk&part=1','PUT',chunk)).status,409);
+    assert.equal((await speech('chunk&part=0','PUT',chunk)).status,200);
+    assert.equal((await speech('chunk&part=0','PUT',chunk)).status,200);
+    assert.equal(calls,1);
+    assert.equal((await speech('finish&parts=2','POST')).status,409);
+    assert.equal((await speech('chunk&part=1','PUT',chunk)).status,200);
+    assert.equal((await speech('finish&parts=2','POST')).status,200);
+    const transcript=await (await req(endpoint,'GET',undefined,familyAuth)).json();
+    assert.equal(transcript.state,'complete');
+    assert.equal(transcript.chunks.length,2);
+    const spoken=await (await req('/api/family?q=choir%20verano','GET',undefined,familyAuth)).json();
+    assert.ok(spoken.submissions.some(s=>s.files.some(f=>f.id===audio.id&&f.transcript_state==='complete')));
+    const usage=sqlite.prepare('SELECT * FROM memory_transcript_usage').get();
+    assert.equal(usage.calls,2);
+    assert.equal(usage.audio_seconds,4);
+    assert.equal(usage.reported_neurons,1);
+    assert.equal(usage.missing_receipts,1);
+    const original=await req('/api/family/media/'+audio.id+'?download=1','GET',undefined,familyAuth);
+    assert.deepEqual(new Uint8Array(await original.arrayBuffer()),new Uint8Array([3]));
   });
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);

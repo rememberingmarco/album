@@ -1,3 +1,4 @@
+import './prepare-transcription-assets.mjs';
 import './prepare-ocr-assets.mjs';
 import './prepare-photo-decoder.mjs';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
@@ -31,6 +32,12 @@ writeFileSync('wrangler.jsonc',JSON.stringify(config,null,2));
 const sub=await api('/workers/subdomain');
 assert.ok(/^[a-z0-9-]+$/.test(sub.subdomain||''),'Workers subdomain not configured.');
 const host=worker+'.'+sub.subdomain+'.workers.dev';
+const origin='https://'+host;
+let previouslyReady=false;
+try{
+  const live=await fetch(origin+'/api/config',{cache:'no-store',signal:AbortSignal.timeout(6000)});
+  previouslyReady=live.ok&&(await live.json()).enabled===true;
+}catch{/* A new or temporarily unavailable installation is checked again after deploy. */}
 const widgetName='Remembering Marco upload protection';
 const widgets=await api('/challenges/widgets?per_page=100');
 let widget=widgets.find(w=>w.name===widgetName);
@@ -52,12 +59,12 @@ mkdirSync('public/vendor',{recursive:true});writeFileSync('public/vendor/filerob
 const license=await fetch('https://raw.githubusercontent.com/scaleflex/filerobot-image-editor/v4.8.1/LICENSE');
 assert.ok(license.ok,'Editor license unavailable');writeFileSync('public/vendor/FILEROBOT-LICENSE.txt',await license.text());
 execFileSync('npx',['--no-install','wrangler','deploy'],{stdio:'inherit',env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
-try{await api('/workers/scripts/'+worker+'/secrets-bulk','PATCH',{secrets:{
+if(!previouslyReady){try{await api('/workers/scripts/'+worker+'/secrets-bulk','PATCH',{secrets:{
   TURNSTILE_SITE_KEY:{name:'TURNSTILE_SITE_KEY',type:'secret_text',text:widget.sitekey},
   TURNSTILE_SECRET:{name:'TURNSTILE_SECRET',type:'secret_text',text:widget.secret}
 }});
-console.log('Runtime security settings installed.');}catch(e){if(!String(e.message).includes('codes 10215'))throw e;console.log('Existing runtime secret update rejected; checking actual live readiness before accepting deployment.');}
-const origin='https://'+host;
+console.log('Runtime security settings installed.');}catch(e){if(!String(e.message).includes('codes 10215'))throw e;console.log('Existing runtime secret update rejected; checking actual live readiness before accepting deployment.');}}
+else console.log('Existing runtime secrets retained.');
 let status;
 for(let attempt=0;attempt<12;attempt++){
   try{
@@ -94,9 +101,14 @@ console.log('Approved full-resolution preview, original-image circular hero and 
 const home=await fetch(origin+'/contribute');
 assert.equal(home.status,200);
 assert.match(await home.text(),/Marco Arango/);
-for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/semantic-search','/api/family/photo-date','/api/family/storage','/api/family/delete','/api/family/duplicates','/api/family/similarity','/family-similarity.js','/api/family/photo-edit','/api/family/photo-edit-transfer','/api/family/photo-versions','/api/family/photo-preview','/api/family/photo-text','/family-ocr.js','/vendor/ocr/worker.min.js','/family-photo-previews.js','/photo-preview-policy.js','/vendor/heic-to.js','/api/family/import','/api/family/import-organize','/family-import.html','/family-import.js','/family-photo-editor.js','/family-photo-editor.html','/vendor/filerobot-image-editor.min.js','/family-memorial.html','/family-memorial.js','/api/family/memorial','/api/family/memorial-photos','/api/family/memorial-permission','/api/family/memorial-publish','/api/family/album-export','/api/family/montage','/api/family/montage-permission','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
-  const r=await fetch(origin+path,{redirect:'manual'});
-  assert.equal(r.status,401,'Private route must reject anonymous access: '+path);
+for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/semantic-search','/api/family/photo-date','/api/family/storage','/api/family/delete','/api/family/duplicates','/api/family/similarity','/family-similarity.js','/api/family/photo-edit','/api/family/photo-edit-transfer','/api/family/photo-versions','/api/family/photo-preview','/api/family/photo-text','/api/family/transcript','/family-transcription.js','/audio-chunks.js','/vendor/transcription/mediabunny.mjs','/family-ocr.js','/vendor/ocr/worker.min.js','/family-photo-previews.js','/photo-preview-policy.js','/vendor/heic-to.js','/api/family/import','/api/family/import-organize','/family-import.html','/family-import.js','/family-photo-editor.js','/family-photo-editor.html','/vendor/filerobot-image-editor.min.js','/family-memorial.html','/family-memorial.js','/api/family/memorial','/api/family/memorial-photos','/api/family/memorial-permission','/api/family/memorial-publish','/api/family/album-export','/api/family/montage','/api/family/montage-permission','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
+  let access;
+  for(let attempt=0;attempt<8;attempt++){
+    access=await fetch(origin+path,{redirect:'manual',cache:'no-store'});
+    if(access.status!==404&&access.status!==503)break;
+    await new Promise(resolve=>setTimeout(resolve,1500));
+  }
+  assert.equal(access.status,401,'Private route must reject anonymous access: '+path);
 }
 // Confirm that the alternate host and the family domain use the same private preview boundary.
 const decoderLicense=await fetch(custom+'/vendor/HEIC-TO-LICENSE.txt',{cache:'no-store'});

@@ -1,9 +1,10 @@
+import {AUDIO_RATE, MAX_AUDIO_CHUNK, validMonoWav} from '../public/audio-chunks.js';
 import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, ORIGINAL_AI_BYTES, needsCompatiblePreview} from '../public/photo-preview-policy.js';
 import {cameraDate} from './camera-date.js';
 import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors,serializeVector} from './semantic-search.js';
 import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial} from './memorial.js';
 import {eligibleImage,describeImage,suggestPhotoDate,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
-import {matchesMemory,discoverCategories} from '../public/family-search.js';
+import {matchesMemory,discoverCategories,searchWords} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
 const PART = 8 * 1024 * 1024;
 const CAP = 250_000_000_000; // owner-approved storage allowance
@@ -82,6 +83,9 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_embedding_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0, reported_neurons REAL NOT NULL DEFAULT 0, missing_receipts INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_visual_index (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'pending', updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_photo_text (file_id TEXT PRIMARY KEY REFERENCES files(id), version INTEGER NOT NULL, text TEXT NOT NULL, confidence REAL NOT NULL, updated INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_transcriptions (file_id TEXT PRIMARY KEY REFERENCES files(id), next_chunk INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending', claim_at INTEGER, updated INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_transcript_chunks (file_id TEXT NOT NULL REFERENCES memory_transcriptions(file_id) ON DELETE CASCADE, number INTEGER NOT NULL, text TEXT NOT NULL, normalized TEXT NOT NULL, seconds REAL NOT NULL, PRIMARY KEY(file_id,number))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_transcript_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0, audio_seconds REAL NOT NULL DEFAULT 0, reported_neurons REAL NOT NULL DEFAULT 0, missing_receipts INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_people (file_id TEXT PRIMARY KEY, contributed TEXT NOT NULL DEFAULT '', family_override TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_albums (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES family_albums(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS montage_notes (album_id TEXT NOT NULL, file_id TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', PRIMARY KEY(album_id,file_id))"),
@@ -278,12 +282,13 @@ async function semanticEmbedding(env,texts){
   return parseEmbeddings(raw,texts.length);
 }
 function semanticEnabled(env){return productionIndexingEnabled(env)&&env.MEMORY_SEMANTIC_ENABLED==='true';}
-const SEMANTIC_REVISION="MAX(COALESCE(v.updated,0),COALESCE(o.updated,0),COALESCE(r.updated,0))";
-const SEMANTIC_SOURCES=" FROM files f LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' LEFT JOIN memory_photo_text o ON o.file_id=f.id LEFT JOIN memory_search_revisions r ON r.file_id=f.id";
+const SEMANTIC_REVISION="MAX(COALESCE(v.updated,0),COALESCE(o.updated,0),COALESCE(r.updated,0),COALESCE(t.updated,0))";
+const TRANSCRIPT_EVIDENCE="COALESCE((SELECT group_concat(text,' ') FROM (SELECT text FROM memory_transcript_chunks WHERE file_id=f.id ORDER BY number LIMIT 8)),'')";
+const SEMANTIC_SOURCES=" FROM files f LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' LEFT JOIN memory_photo_text o ON o.file_id=f.id LEFT JOIN memory_search_revisions r ON r.file_id=f.id LEFT JOIN memory_transcriptions t ON t.file_id=f.id";
 async function indexSemanticCaptions(env){
   if(!semanticEnabled(env))return;
   await ready(env);
-  const files=await all(env,"SELECT f.id AS file_id,"+SEMANTIC_REVISION+" AS updated,TRIM(COALESCE(v.description,'')||' '||COALESCE(v.tags_json,'')||' '||COALESCE(m.location,c.location,'')||' '||COALESCE(m.occasion,c.occasion,'')||' '||COALESCE(m.description,c.description,'')||' '||COALESCE(o.text,'')) AS evidence"+SEMANTIC_SOURCES+" JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN memory_embeddings e ON e.file_id=f.id WHERE f.mime LIKE 'image/%' AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND (LENGTH(COALESCE(v.description,''))>0 OR LENGTH(COALESCE(o.text,''))>0 OR LENGTH(COALESCE(m.location,c.location,'')||COALESCE(m.occasion,c.occasion,'')||COALESCE(m.description,c.description,''))>0) AND (e.file_id IS NULL OR e.version!=? OR e.caption_updated!="+SEMANTIC_REVISION+") ORDER BY f.id LIMIT 12",EMBEDDING_VERSION);
+  const files=await all(env,"SELECT f.id AS file_id,"+SEMANTIC_REVISION+" AS updated,TRIM(COALESCE(v.description,'')||' '||COALESCE(v.tags_json,'')||' '||COALESCE(m.location,c.location,'')||' '||COALESCE(m.occasion,c.occasion,'')||' '||COALESCE(m.description,c.description,'')||' '||COALESCE(o.text,'')||' '||"+TRANSCRIPT_EVIDENCE+") AS evidence"+SEMANTIC_SOURCES+" JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN memory_embeddings e ON e.file_id=f.id WHERE (f.mime LIKE 'image/%' OR t.next_chunk>0) AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND (LENGTH(COALESCE(v.description,''))>0 OR LENGTH(COALESCE(o.text,''))>0 OR t.next_chunk>0 OR LENGTH(COALESCE(m.location,c.location,'')||COALESCE(m.occasion,c.occasion,'')||COALESCE(m.description,c.description,''))>0) AND (e.file_id IS NULL OR e.version!=? OR e.caption_updated!="+SEMANTIC_REVISION+") ORDER BY f.id LIMIT 12",EMBEDDING_VERSION);
   if(!files.length)return;
   const vectors=await semanticEmbedding(env,files.map(f=>f.evidence.slice(0,7500)));
   await env.DB.batch(files.map((f,i)=>db(env,"INSERT INTO memory_embeddings(file_id,version,caption_updated,vector) SELECT ?,?,?,? WHERE EXISTS(SELECT 1"+SEMANTIC_SOURCES+" WHERE f.id=? AND f.state='complete' AND "+SEMANTIC_REVISION+"=?) ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,caption_updated=excluded.caption_updated,vector=excluded.vector",f.file_id,EMBEDDING_VERSION,f.updated,serializeVector(vectors[i]),f.file_id,f.updated)));
@@ -329,7 +334,7 @@ async function familyList(env,url,semanticScores=null){
   const ids=selected.map(s=>s.id),media=[];
   for(let i=0;i<ids.length;i+=50){
     const part=ids.slice(i,i+50);
-    media.push(...await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,"+IMPORTED_SQL+" AS family_import,"+TRIBUTE_SQL+" AS tribute_permission,(SELECT original_id FROM photo_edits WHERE file_id=f.id) AS original_id,"+DATE_VALUE_SQL+" AS approximate_date,"+DATE_SOURCE_SQL+" AS date_source,"+CAMERA_DATE_SQL+" AS camera_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed,COALESCE(v.description,'') AS visual_description,COALESCE(v.tags_json,'[]') AS visual_tags,COALESCE(o.text,'') AS recognized_text FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' LEFT JOIN memory_photo_text o ON o.file_id=f.id WHERE f.state='complete' AND f.submission_id IN ("+part.map(()=>'?').join(',')+") ORDER BY f.id",...part));
+    media.push(...await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,"+IMPORTED_SQL+" AS family_import,"+TRIBUTE_SQL+" AS tribute_permission,(SELECT original_id FROM photo_edits WHERE file_id=f.id) AS original_id,"+DATE_VALUE_SQL+" AS approximate_date,"+DATE_SOURCE_SQL+" AS date_source,"+CAMERA_DATE_SQL+" AS camera_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed,COALESCE(v.description,'') AS visual_description,COALESCE(v.tags_json,'[]') AS visual_tags,COALESCE(o.text,'') AS recognized_text,COALESCE(t.next_chunk,0) AS transcript_chunks,t.state AS transcript_state FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' LEFT JOIN memory_photo_text o ON o.file_id=f.id LEFT JOIN memory_transcriptions t ON t.file_id=f.id WHERE f.state='complete' AND f.submission_id IN ("+part.map(()=>'?').join(',')+") ORDER BY f.id",...part));
   }
   const grouped=new Map();
   for(const {submission_id,approximate_date,camera_date,location,people,occasion,description,visual_description,visual_tags,...f} of media){
@@ -340,12 +345,13 @@ async function familyList(env,url,semanticScores=null){
     if(!grouped.has(submission_id))grouped.set(submission_id,[]);
     grouped.get(submission_id).push(file);
   }
+  const spoken=await matchingTranscriptFiles(env,query);
   const submissions=[];
   for(const s of selected){
     let files=grouped.get(s.id)||[];
     if(searching){
       const storyMatch=query&&matchesMemory(query,[s.name,s.story]);
-      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context),f.camera_date,f.recognized_text,f.visual.description,...f.visual.tags])||(!f.trashed&&semanticScores?.has(f.id))));
+      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context),f.camera_date,f.recognized_text,f.visual.description,...f.visual.tags])||spoken.has(f.id)||(!f.trashed&&semanticScores?.has(f.id))));
       if(!files.length&&(!storyMatch||category))continue;
     }
     if(semanticScores)files.sort((a,b)=>(semanticScores.get(b.id)||0)-(semanticScores.get(a.id)||0));
@@ -414,6 +420,86 @@ async function photoText(req,env,url){
   const saved=await run(env,"INSERT INTO memory_photo_text(file_id,version,text,confidence,updated) SELECT f.id,?,?,?,? FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND f.mime LIKE 'image/%' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,text=excluded.text,confidence=excluded.confidence,updated=excluded.updated WHERE memory_photo_text.version<excluded.version",OCR_VERSION,text,data.confidence,now(),id);
   if(!saved.meta.changes)requireThat(await first(env,"SELECT 1 FROM memory_photo_text WHERE file_id=?",id),'not_found',404);
   return json({ok:true});
+}
+const SPEECH_MODEL='@cf/openai/whisper-large-v3-turbo';
+const SCAN_MEDIA="(f.mime LIKE 'audio/%' OR f.mime LIKE 'video/%')";
+function audioBase64(bytes){
+  if(typeof bytes.toBase64==='function')return bytes.toBase64();
+  const parts=[],length=16383;
+  for(let at=0;at<bytes.length;at+=length)parts.push(btoa(String.fromCharCode(...bytes.subarray(at,at+length))));
+  return parts.join('');
+}
+async function matchingTranscriptFiles(env,query){
+  const words=[...new Set(searchWords(query))];
+  if(!words.length)return new Set();
+  const matches=await all(env,"SELECT file_id FROM memory_transcript_chunks GROUP BY file_id HAVING "+words.map(()=>"(MAX(INSTR(normalized,?))>0)").join(' AND '),...words);
+  return new Set(matches.map(row=>row.file_id));
+}
+async function transcripts(req,env,url){
+  const id=url.searchParams.get('file');
+  if(req.method==='GET'&&id){
+    const accessible=await first(env,"SELECT t.state FROM files f JOIN memory_transcriptions t ON t.file_id=f.id WHERE f.id=? AND f.state='complete'",id);
+    requireThat(accessible,'not_found',404);
+    const after=Number(url.searchParams.get('after')??-1);
+    requireThat(Number.isSafeInteger(after)&&after>=-1,'invalid_request');
+    const chunks=await all(env,"SELECT number,text,seconds FROM memory_transcript_chunks WHERE file_id=? AND number>? ORDER BY number LIMIT 21",id,after);
+    return json({state:accessible.state,chunks:chunks.slice(0,20),more:chunks.length>20});
+  }
+  requireThat(productionIndexingEnabled(env)&&env.MEMORY_TRANSCRIPTION_ENABLED==='true','transcription_unavailable',503);
+  if(req.method==='GET'){
+    const files=await all(env,"SELECT f.id,COALESCE(t.next_chunk,0) AS next FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_transcriptions t ON t.file_id=f.id WHERE "+SCAN_MEDIA+" AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND f.id>? AND (t.file_id IS NULL OR t.state='pending') ORDER BY f.id LIMIT 10",url.searchParams.get('after')||'');
+    return json({files});
+  }
+  requireThat(['PUT','POST'].includes(req.method)&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const file=await first(env,"SELECT f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND "+SCAN_MEDIA+" AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0",id);
+  requireThat(file,'not_found',404);
+  const action=url.searchParams.get('action');
+  if(req.method==='POST'&&action==='no-audio'){
+    await run(env,"INSERT INTO memory_transcriptions(file_id,state,updated) VALUES(?,'no_audio',?) ON CONFLICT(file_id) DO NOTHING",id,now());
+    return json({ok:true});
+  }
+  if(req.method==='POST'&&action==='finish'){
+    const parts=Number(url.searchParams.get('parts'));
+    requireThat(Number.isSafeInteger(parts)&&parts>0,'invalid_request');
+    const saved=await run(env,"UPDATE memory_transcriptions SET state='complete',updated=? WHERE file_id=? AND next_chunk=? AND claim_at IS NULL AND state IN ('pending','complete')",now(),id,parts);
+    requireThat(saved.meta.changes===1,'transcript_incomplete',409);
+    return json({ok:true});
+  }
+  requireThat(req.method==='PUT'&&action==='chunk'&&req.headers.get('Content-Type')==='audio/wav','invalid_request');
+  const part=Number(url.searchParams.get('part'));
+  requireThat(url.searchParams.has('part')&&Number.isSafeInteger(part)&&part>=0,'invalid_request');
+  if(await first(env,'SELECT 1 FROM memory_transcript_chunks WHERE file_id=? AND number=?',id,part))return json({ok:true});
+  const bytes=await bounded(req,MAX_AUDIO_CHUNK);
+  requireThat(validMonoWav(bytes),'unsupported');
+  const claim=now();
+  await run(env,"INSERT OR IGNORE INTO memory_transcriptions(file_id,updated) VALUES(?,?)",id,claim);
+  const reserved=await run(env,"UPDATE memory_transcriptions SET claim_at=? WHERE file_id=? AND next_chunk=? AND state='pending' AND (claim_at IS NULL OR claim_at<?)",claim,id,part,claim-5*60*1000);
+  if(!reserved.meta.changes){
+    if(await first(env,'SELECT 1 FROM memory_transcript_chunks WHERE file_id=? AND number=?',id,part))return json({ok:true});
+    throw new Problem('try_again',409);
+  }
+  const day=new Date().toISOString().slice(0,10),seconds=(bytes.length-44)/(AUDIO_RATE*2);
+  try{
+    await run(env,"INSERT INTO memory_transcript_usage(day,calls,audio_seconds,missing_receipts) VALUES(?,1,?,1) ON CONFLICT(day) DO UPDATE SET calls=calls+1,audio_seconds=audio_seconds+excluded.audio_seconds,missing_receipts=missing_receipts+1",day,seconds);
+    const result=await env.AI.run(SPEECH_MODEL,{audio:audioBase64(bytes),task:'transcribe',vad_filter:true,condition_on_previous_text:false});
+    const receipt=result?.usage?.neurons;
+    if(typeof receipt==='number'&&Number.isFinite(receipt)&&receipt>=0){
+      await run(env,"UPDATE memory_transcript_usage SET reported_neurons=reported_neurons+?,missing_receipts=MAX(0,missing_receipts-1) WHERE day=?",receipt,day);
+    }
+    if(typeof result?.text!=='string')throw Error('Invalid transcription response');
+    const text=result.text.trim().slice(0,8000);
+    await env.DB.batch([
+      db(env,"INSERT INTO memory_transcript_chunks(file_id,number,text,normalized,seconds) SELECT t.file_id,?,?,?,? FROM memory_transcriptions t JOIN files f ON f.id=t.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE t.file_id=? AND t.claim_at=? AND f.state='complete' AND COALESCE(m.trashed,0)=0",part,text,searchWords(text).join(' '),seconds,id,claim),
+      db(env,"UPDATE memory_transcriptions SET next_chunk=next_chunk+1,claim_at=NULL,updated=? WHERE file_id=? AND claim_at=? AND EXISTS(SELECT 1 FROM memory_transcript_chunks WHERE file_id=? AND number=?)",now(),id,claim,id,part)
+    ]);
+    requireThat(await first(env,'SELECT 1 FROM memory_transcript_chunks WHERE file_id=? AND number=?',id,part),'not_found',404);
+    return json({ok:true});
+  }catch(error){
+    await run(env,"UPDATE memory_transcriptions SET claim_at=NULL WHERE file_id=? AND claim_at=?",id,claim);
+    if(error instanceof Problem)throw error;
+    const message=String(error?.message||'');
+    throw new Problem('transcription_deferred',/quota|limit|429|3036/i.test(message)?429:503);
+  }
 }
 async function scheduledVisualIndex(env){
   // Aggregate operational evidence only; never log file IDs, prompts or private content.
@@ -500,6 +586,8 @@ async function permanentlyDelete(req,env,url){
     db(env,'DELETE FROM memory_search_revisions WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_visual_index WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_photo_text WHERE file_id=?',f.id),
+    db(env,'DELETE FROM memory_transcript_chunks WHERE file_id=?',f.id),
+    db(env,'DELETE FROM memory_transcriptions WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_fingerprints WHERE file_id=?',f.id),
     db(env,'DELETE FROM photo_similarity WHERE file_id=?',f.id),
     db(env,'DELETE FROM memorial_photo_permission WHERE file_id=?',f.id),
@@ -1107,13 +1195,13 @@ async function media(req,env,url){
     if(url.searchParams.get('only')==='1')return response(null,404);
   }
   let o;
-  try{o=await env.MEDIA.get(f.object_key,{range:req.headers});}catch(e){if(String(e.message).includes('10039'))return response(null,416,{'Content-Range':'bytes */'+f.size});throw e;}
+  try{o=req.method==='HEAD'?await env.MEDIA.head(f.object_key):await env.MEDIA.get(f.object_key,{range:req.headers});}catch(e){if(String(e.message).includes('10039'))return response(null,416,{'Content-Range':'bytes */'+f.size});throw e;}
   requireThat(o,'not_found',404);
   const range=o.range;const partial=range&&(range.offset!==0||range.length!==o.size);
   const safe=encodeURIComponent(f.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
   const headers={'Content-Type':download?'application/octet-stream':f.mime,'Content-Disposition':(download?'attachment':'inline')+"; filename*=UTF-8''"+safe,'Accept-Ranges':'bytes','Content-Length':String(partial?range.length:o.size)};
   if(partial)headers['Content-Range']='bytes '+range.offset+'-'+(range.offset+range.length-1)+'/'+o.size;
-  return response(o.body,partial?206:200,headers);
+  return response(req.method==='HEAD'?null:o.body,partial?206:200,headers);
 }
 async function cleanup(env){
   await ready(env);
@@ -1144,7 +1232,7 @@ export default {
     const url=new URL(req.url),p=url.pathname;
     if(url.protocol==='http:'&&['marcoforever.com','www.marcoforever.com','album.marcoarango1986.workers.dev'].includes(url.hostname)){url.protocol='https:';return new Response(null,{status:308,headers:{Location:url.href,'Cache-Control':'no-store'}});}
     try{
-      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p.startsWith('/vendor/ocr/')||p==='/photo-preview-policy.js'||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
+      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/photo-preview-policy.js'||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p.startsWith('/memorial-photo/')&&req.method==='GET'){await ready(env);return await publicMemorialPhoto(env,p.split('/').pop());}
       if(p==='/'&&req.method==='GET'){let live=null;try{await ready(env);live=await liveMemorial(env);}catch{/* Keep the gathering page available if the publication database is unavailable. Never expose private records. */}if(live&&live.draft.mode!=='gathering'){const allowed=await allowedMemorialPhotos(env,live.draft);return response(renderMemorial(live.draft,allowed),200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy'].replace("frame-src 'none'","frame-src https://www.youtube-nocookie.com")});}}
@@ -1169,6 +1257,7 @@ export default {
         if(p==='/api/family/similarity')return await similarityReview(req,env,url);
         if(p==='/api/family/duplicates')return await duplicateReview(req,env,url);
         if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);
+        if(p==='/api/family/transcript')return await transcripts(req,env,url);
         if(p==='/api/family/photo-text')return await photoText(req,env,url);
         if(p==='/api/family/photo-preview')return await photoPreview(req,env,url);
         if(p==='/api/family/photo-versions'&&req.method==='GET')return await photoVersions(env,url);
@@ -1187,7 +1276,7 @@ export default {
         if(p==='/api/family/montage')return await montageAction(req,env,url);
         if(p==='/api/family/albums')return await albums(req,env,url);
         if(p==='/api/family/export'&&req.method==='GET')return await familyExport(env,url);
-        if(p.startsWith('/api/family/media/')&&req.method==='GET')return await media(req,env,url);
+        if(p.startsWith('/api/family/media/')&&['GET','HEAD'].includes(req.method))return await media(req,env,url);
         return json({error:'not_found'},404);
       }
       if(!['GET','HEAD'].includes(req.method))return response('Method not allowed',405);

@@ -27,3 +27,8 @@ The family browser tries native decoding first, with the bundled decoder as a HE
 ### Private photo text
 
 The visible family archive can run Tesseract.js 7 with English and Spanish training data. Deployment self-hosts the pinned browser, worker, Wasm and language files. The assets come from [Tesseract.js](https://github.com/naptha/tesseract.js/tree/v7.0.0), [Tesseract.js Core](https://github.com/naptha/tesseract.js-core) and [the language data packages](https://github.com/naptha/tesseract.js-data). Recognition runs in the browser and the output is stored as unverified searchable text. Handwriting, small text and accents can be misread. For a local browser run, use `node scripts/prepare-ocr-assets.mjs` after installing dependencies.
+
+
+### Private audio transcription
+
+The archive uses a pinned [Mediabunny browser bundle and source](https://github.com/Vanilagy/mediabunny), licensed under MPL-2.0, to extract short audio chunks from supported recordings and video files. Deployment self-hosts the unmodified bundle and license. When synthetic acceptance is confirmed, the existing [Workers AI Whisper model](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/) transcribes English and Spanish on the account's free allocation. The model is documented as zero data retention. Original files remain private and unchanged. Local development can prepare the browser dependency with `node scripts/prepare-transcription-assets.mjs`.
