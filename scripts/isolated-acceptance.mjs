@@ -33,6 +33,8 @@ try{
  execFileSync('ffmpeg',['-y','-f','lavfi','-i','sine=frequency=440:duration=1',audio],{stdio:'ignore'});
  browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
  const ctx=await browser.newContext({permissions:['microphone'],viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+ // Mock only the external widget in the isolated local browser, never on production.
+ await ctx.route('https://challenges.cloudflare.com/turnstile/v0/api.js?*',route=>route.fulfill({contentType:'application/javascript',body:'window.turnstile={ready:f=>f(),render:(e,o)=>{queueMicrotask(()=>o.callback("XXXX.DUMMY.TOKEN.XXXX"));return 1},reset:()=>{}};'}));
  const page=await ctx.newPage();
  page.on('pageerror',e=>console.log('Browser error:',e.message));
  await page.goto(origin);
