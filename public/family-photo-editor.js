@@ -49,7 +49,7 @@ async function boot(){
     retry.hidden=true;saving=true;status.textContent='Saving edited copy…';
     try{
       await uploadEditedPhoto(id,blob,editId,(part,total)=>{status.textContent='Saving edited copy… '+Math.round(part/total*100)+'%';});
-      location.href='/family';
+      location.replace('/family?return=photo');
     }catch{
       status.textContent='The edited copy could not be saved. Your original is still available.';
       retry.onclick=()=>send(blob,editId);retry.hidden=false;
@@ -67,7 +67,7 @@ async function boot(){
       try{const blob=await imageBlob(image);await send(blob,crypto.randomUUID());}
       catch{status.textContent='The editor could not prepare a copy. Your original is still available.';}
     }});
-    instance.render({onClose:()=>{if(!saving)location.href='/family';}});status.textContent='Changes are saved as a separate copy. Your original stays intact.';
+    instance.render({onClose:()=>{if(!saving)location.replace('/family?return=photo');}});status.textContent='Changes are saved as a separate copy. Your original stays intact.';
   }catch{status.textContent='This photograph could not be opened in the editor. The original is unchanged.';}
 }
 if(typeof document!=='undefined'&&document.getElementById('editorHost'))boot();

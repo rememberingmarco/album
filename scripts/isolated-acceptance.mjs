@@ -36,6 +36,9 @@ try{
  await details.locator('textarea').fill('Synthetic description');
  await page.locator('#es').click();assert.equal(await page.locator('.file-context input').first().inputValue(),'Summer 2015');
  await page.locator('#en').click();
+ await page.locator('.file-heading').first().getByRole('button',{name:'Remove'}).click();
+ await page.getByRole('button',{name:'Undo removal'}).click();
+ assert.equal(await page.locator('.file-context input').first().inputValue(),'Summer 2015');
  const expectedFiles=4;
  if(!safari){
    await page.locator('#record').click();
@@ -110,6 +113,17 @@ try{
  assert.equal((await savedPhoto()).date_source,'contributor');
  await editor.getByRole('button',{name:'Save details',exact:true}).click();
  await editor.waitFor({state:'detached'});
+ await gallery.locator('.memory-viewer[open]').locator('.archive-context').getByText(/2012-2014/).waitFor();
+ await gallery.locator('.memory-viewer[open] .memory-menu summary').click();
+ await gallery.getByRole('button',{name:'Edit details',exact:true}).click();
+ await editor.getByLabel('Where was this taken?').fill('Unsaved location');
+ gallery.once('dialog',dialog=>dialog.dismiss());
+ await editor.getByRole('button',{name:'Cancel',exact:true}).click();
+ assert.equal(await editor.getByLabel('Where was this taken?').inputValue(),'Unsaved location');
+ gallery.once('dialog',dialog=>dialog.accept());
+ await gallery.keyboard.press('Escape');
+ await editor.waitFor({state:'detached'});
+ await gallery.getByRole('button',{name:'Close',exact:true}).click();
  const edited=await savedPhoto();
  assert.equal(edited.date_source,'ai_estimate');
  assert.equal(edited.context.approximate_date,'2012-2014');
@@ -163,6 +177,9 @@ try{
 
  const organization=await family.newPage();
  await organization.goto(origin+'/family');
+ await organization.getByRole('button',{name:'Open qa.png',exact:true}).waitFor();
+ await organization.locator('#kind').selectOption('video');
+ await organization.getByRole('button',{name:'Clear filters',exact:true}).click();
  await organization.getByRole('button',{name:'Open qa.png',exact:true}).waitFor();
  await organization.getByRole('button',{name:'Stories',exact:true}).click();
  await organization.getByText('Synthetic memory',{exact:true}).waitFor();
@@ -222,7 +239,10 @@ try{
  await trash.goto(origin+'/family');
  await trash.getByRole('button',{name:'Open qa.mp4',exact:true}).click();
  await trash.locator('.memory-viewer[open] .memory-menu summary').click();
- trash.once('dialog',dialog=>dialog.accept());
+ await trash.getByRole('button',{name:'Move to Trash',exact:true}).click();
+ await trash.getByRole('button',{name:'Undo',exact:true}).click();
+ await trash.getByRole('button',{name:'Open qa.mp4',exact:true}).click();
+ await trash.locator('.memory-viewer[open] .memory-menu summary').click();
  await trash.getByRole('button',{name:'Move to Trash',exact:true}).click();
  await trash.locator('.memory-viewer[open]').waitFor({state:'detached'});
  assert.equal(await trash.getByRole('button',{name:'Open qa.mp4',exact:true}).count(),0);
@@ -276,6 +296,7 @@ try{
    const file=s.files.find(file=>file.name===(safari?'qa.heic':'qa.png'));
    const editorPage=await family.newPage();
    await editorPage.goto(origin+'/family');
+   await editorPage.getByRole('button',{name:'Timeline',exact:true}).click();
    await editorPage.getByRole('button',{name:'Open '+file.name,exact:true}).click();
    await editorPage.getByRole('button',{name:'Edit photo',exact:true}).click();
    await editorPage.waitForURL('**/family-photo-editor.html?file=*');
@@ -304,7 +325,8 @@ try{
    assert.equal(versions.length,2);
    const original=await fetch(origin+'/api/family/media/'+file.id+'?download=1',{headers:auth});
    assert.deepEqual(Buffer.from(await original.arrayBuffer()),readFileSync(source));
-   await editorPage.getByRole('button',{name:'Open '+file.name,exact:true}).click();
+   await editorPage.locator('.memory-viewer[open]').getByRole('heading',{name:file.name,exact:true}).waitFor();
+   assert.equal(await editorPage.getByRole('button',{name:'Timeline',exact:true}).getAttribute('aria-pressed'),'true');
    await editorPage.locator('.memory-viewer[open] .memory-menu summary').click();
    await editorPage.getByRole('button',{name:'Photo versions',exact:true}).click();
    const versionDialog=editorPage.getByRole('dialog').filter({has:editorPage.getByRole('heading',{name:'Photo versions',exact:true})});

@@ -11,6 +11,8 @@ es:{contextTitle:"Agrega un poco de contexto (opcional)",contextHint:"Todos los 
 for(const language of ['en','es'])Object.assign(copy[language],contextCopy[language]);
 Object.assign(copy.en,{rate_limited:"Too many submissions from this connection. Please try again later. Your memories are still here.",verifying:"Checking security…",verificationFailed:"Security verification did not load. Tap Retry security check below. Your memories are still here.",retrySecurity:"Retry security check",secureRequired:"Open the secure HTTPS website before submitting."});
 Object.assign(copy.es,{rate_limited:"Demasiados envíos desde esta conexión. Inténtalo más tarde. Tus recuerdos siguen aquí.",verifying:"Verificando la seguridad…",verificationFailed:"No se pudo cargar la verificación. Toca Reintentar verificación. Tus recuerdos siguen aquí.",retrySecurity:"Reintentar verificación",secureRequired:"Abre el sitio seguro HTTPS antes de enviar."});
+Object.assign(copy.en,{undoRemove:'Undo removal',fileRemoved:'File removed.',recordingEmpty:'No audio was captured. Try recording again.'});
+Object.assign(copy.es,{undoRemove:'Deshacer eliminación',fileRemoved:'Archivo quitado.',recordingEmpty:'No se grabó audio. Intenta grabar otra vez.'});
 let verificationState='loading',verifyTimer,setupGeneration=0;
 const verificationNotice=document.createElement('div');
 verificationNotice.id='verificationNotice';verificationNotice.setAttribute('role','status');
@@ -26,24 +28,60 @@ function verificationUI(){
 }
 function verifyState(value){verificationState=value;verificationUI();updateSubmit();}
 const contexts=new Map(),expanded=new Set(),mediaFiles=new Set();
+const fileNotice=document.createElement('div');
+fileNotice.className='archive-actions';
+fileNotice.hidden=true;
+const fileNoticeText=document.createElement('span');
+fileNoticeText.setAttribute('role','status');
+const undoRemoval=document.createElement('button');
+undoRemoval.type='button';
+undoRemoval.className='small-button';
+fileNotice.append(fileNoticeText,undoRemoval);
+$('files').after(fileNotice);
+let removedFile, requestingMic=false;
+function renderFileNotice(){
+  fileNotice.hidden=!removedFile||busy||Boolean(session)||batchOffset>0;
+  fileNoticeText.textContent=removedFile?translate('fileRemoved'):'';
+  undoRemoval.textContent=translate('undoRemove');
+  undoRemoval.disabled=Boolean(recording)||requestingMic;
+}
+undoRemoval.onclick=()=>{
+  if(!removedFile||busy||session||batchOffset||recording||requestingMic)return;
+  const {file,index,context,open,visual}=removedFile;
+  removedFile=null;
+  files.splice(index,0,file);
+  if(context)contexts.set(file,context);
+  if(open)expanded.add(file);
+  if(visual)mediaFiles.add(file);
+  drawFiles();
+  $('files').children[index]?.querySelector('button')?.focus();
+};
 let files=[],config=null,challenge='',widget=null,busy=false,session=null,recording=null,statusKey='',doneBytes=0,batchOffset=0;
 const translate=k=>copy[lang][k]||copy[lang].try_again;
 function setStatus(k){statusKey=k;$('status').textContent=k?translate(k):'';}
 function updateSubmit(){
-  $('submit').disabled=busy||!!recording||!config?.enabled||(!session&&!batchOffset&&!challenge);
+  $('submit').disabled=busy||!!recording||requestingMic||!config?.enabled||(!session&&!batchOffset&&!challenge);
   verificationUI();
+  renderFileNotice();
   $('submit').textContent=translate(session&&!busy&&statusKey==='try_again'?'retry':'submit');
 }
 const contextFields=[['approximate_date','dateLabel','datePlaceholder',120],['location','locationLabel','locationPlaceholder',200],['people','peopleLabel','peoplePlaceholder',500],['occasion','occasionLabel','occasionPlaceholder',200],['description','descriptionLabel','descriptionPlaceholder',1500]];
 const hasContext=f=>Object.values(contexts.get(f)||{}).some(v=>v.trim());
 function drawFiles(){
+  renderFileNotice();
+  const uploadLocked=busy||Boolean(session)||batchOffset>0;
   $('files').replaceChildren();
   files.forEach((f,i)=>{
     const li=document.createElement('li'),head=document.createElement('div'),label=document.createElement('span'),remove=document.createElement('button');
     li.className='file-entry';head.className='file-heading';
     label.textContent=f.name+' · '+(f.size/1_000_000).toFixed(1)+' MB';
-    remove.type='button';remove.textContent=translate('remove');remove.disabled=busy||!!session||!!recording;
-    remove.onclick=()=>{contexts.delete(f);expanded.delete(f);mediaFiles.delete(f);files.splice(i,1);drawFiles();};
+    remove.type='button';remove.textContent=translate('remove');remove.disabled=uploadLocked||!!recording;
+    remove.onclick=()=>{
+      removedFile={file:f,index:i,context:contexts.get(f),open:expanded.has(f),visual:mediaFiles.has(f)};
+      contexts.delete(f);expanded.delete(f);mediaFiles.delete(f);files.splice(i,1);
+      drawFiles();
+      if(!undoRemoval.disabled)undoRemoval.focus();
+    };
     head.append(label,remove);li.append(head);
     if(mediaFiles.has(f)){
       const details=document.createElement('details'),summary=document.createElement('summary'),hint=document.createElement('p'),fields=document.createElement('div');
@@ -54,14 +92,14 @@ function drawFiles(){
       let values=contexts.get(f);if(!values){values={};contexts.set(f,values);}
       for(const [key,labelKey,placeholder,max] of contextFields){
         const field=document.createElement('label'),caption=document.createElement('span'),input=document.createElement(key==='description'?'textarea':'input');
-        caption.textContent=translate(labelKey);input.value=values[key]||'';input.placeholder=translate(placeholder);input.maxLength=max;input.disabled=busy||!!session;
+        caption.textContent=translate(labelKey);input.value=values[key]||'';input.placeholder=translate(placeholder);input.maxLength=max;input.disabled=uploadLocked;
         if(key==='description')input.rows=3;else input.type='text';
         input.oninput=()=>{values[key]=input.value;summary.textContent=summaryText();};
         field.append(caption,input);fields.append(field);
       }
       details.append(summary,hint,fields);
       if(files.filter(file=>mediaFiles.has(file)).length>1){
-        const apply=document.createElement('button');apply.type='button';apply.className='context-apply';apply.textContent=translate('applyContext');apply.disabled=busy||!!session;
+        const apply=document.createElement('button');apply.type='button';apply.className='context-apply';apply.textContent=translate('applyContext');apply.disabled=uploadLocked;
         apply.onclick=()=>{
           for(const other of files){if(other===f||!mediaFiles.has(other))continue;const previous=contexts.get(other)||{};for(const [key] of contextFields){if(!String(previous[key]||'').trim()&&String(values[key]||'').trim())previous[key]=values[key];}contexts.set(other,previous);}
           drawFiles();
@@ -90,17 +128,21 @@ function addFiles(incoming,isVisual=false){
   if(config?.maxFile&&combined.some(f=>f.size>config.maxFile)){setStatus('too_large');return;}
   const newFiles=combined.filter(f=>!files.includes(f));for(const f of newFiles){if(isVisual&&!f.type.startsWith('audio/'))mediaFiles.add(f);}
   if(newFiles.some(f=>mediaFiles.has(f))&&!files.some(f=>mediaFiles.has(f)))expanded.add(newFiles.find(f=>mediaFiles.has(f)));
+  if(newFiles.some(f=>removedFile&&f.name===removedFile.file.name&&f.size===removedFile.file.size&&f.lastModified===removedFile.file.lastModified))removedFile=null;
   files=combined;drawFiles();setStatus('');
 }
 for(const id of ['photos','audio'])$(id).addEventListener('change',e=>{addFiles(e.target.files,id==='photos');e.target.value='';});
 $('record').onclick=async()=>{
   if(recording){if(recording.state==='recording')recording.stop();return;}
-  if(busy||session)return;
+  if(busy||session||batchOffset||requestingMic)return;
+  requestingMic=true;
+  $('record').disabled=true;
+  updateSubmit();
   let stream;
   try{
     if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined')throw Error();
     stream=await navigator.mediaDevices.getUserMedia({audio:true});
-    if(busy||session){stream.getTracks().forEach(t=>t.stop());return;}
+    if(busy||session||batchOffset){stream.getTracks().forEach(t=>t.stop());return;}
     const options=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus'];
     const mime=options.find(t=>MediaRecorder.isTypeSupported(t));
     const rec=new MediaRecorder(stream,mime?{mimeType:mime}:undefined),chunks=[];
@@ -111,12 +153,13 @@ $('record').onclick=async()=>{
       const type=(rec.mimeType||chunks[0]?.type||'audio/webm').split(';')[0];
       const ext=type.includes('mp4')?'m4a':type.includes('ogg')?'ogg':'webm';
       const file=new File(chunks,'voice-memory-'+Date.now()+'.'+ext,{type});
-      $('record').textContent=translate('record');setStatus('');if(file.size)addFiles([file]);updateSubmit();
+      $('record').textContent=translate('record');setStatus('');if(file.size)addFiles([file]);else setStatus('recordingEmpty');updateSubmit();
     };
     rec.onerror=()=>{stream.getTracks().forEach(t=>t.stop());recording=null;$('record').textContent=translate('record');setStatus('mic_error');updateSubmit();};
     rec.start(1000);
     $('record').textContent=translate('stop');setStatus('recording');updateSubmit();
-  }catch{stream?.getTracks().forEach(t=>t.stop());setStatus('mic_error');}
+  }catch{stream?.getTracks().forEach(t=>t.stop());recording=null;setStatus('mic_error');}
+  finally{requestingMic=false;$('record').disabled=busy||Boolean(session)||batchOffset>0;drawFiles();updateSubmit();}
 };
 function freeze(frozen){for(const id of ['photos','audio','record','story','name','consent'])$(id).disabled=frozen;drawFiles();}
 async function request(path,options={},retries=0){
@@ -144,7 +187,7 @@ async function setup(){
 }
 function showProgress(total){$('progress').hidden=false;$('progress').value=total?Math.round(100*doneBytes/total):0;}
 $('memoryForm').addEventListener('submit',async e=>{
-  e.preventDefault();if(busy||recording)return;
+  e.preventDefault();if(busy||recording||requestingMic)return;
   if(!files.length&&!$('story').value.trim()){setStatus('empty');return;}
   if(!session&&!batchOffset&&!challenge){setStatus('challenge');return;}
   busy=true;freeze(true);setStatus('sending');updateSubmit();
@@ -175,7 +218,7 @@ $('memoryForm').addEventListener('submit',async e=>{
       batchOffset+=batch.length;session=null;
     }while(batchOffset<files.length);
     batchOffset=0;doneBytes=0;
-    session=null;$('memoryForm').hidden=true;$('thankYou').hidden=false;$('thankYou').scrollIntoView({block:'center'});files=[];contexts.clear();expanded.clear();mediaFiles.clear();setStatus('');
+    session=null;removedFile=null;$('memoryForm').hidden=true;$('thankYou').hidden=false;$('thankYou').scrollIntoView({block:'center'});files=[];contexts.clear();expanded.clear();mediaFiles.clear();setStatus('');
   }catch(e){
     const key=Object.hasOwn(copy.en,e.message)?e.message:'try_again';
     setStatus(session&&!['expired','storage_full'].includes(key)?'try_again':key);
@@ -183,7 +226,7 @@ $('memoryForm').addEventListener('submit',async e=>{
   }finally{busy=false;freeze(!!session||batchOffset>0);updateSubmit();}
 });
 $('again').onclick=()=>{
-  session=null;batchOffset=0;files=[];contexts.clear();expanded.clear();mediaFiles.clear();doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('progress').hidden=true;freeze(false);setStatus('');resetChallenge();window.scrollTo(0,0);
+  session=null;batchOffset=0;removedFile=null;files=[];contexts.clear();expanded.clear();mediaFiles.clear();doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('progress').hidden=true;freeze(false);setStatus('');resetChallenge();window.scrollTo(0,0);
 };
-window.addEventListener('beforeunload',e=>{if(busy||session||batchOffset){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(busy||session||batchOffset||recording||files.length||$('story').value.trim()||$('name').value.trim()){e.preventDefault();e.returnValue='';}});
 setLanguage(lang);setup();
