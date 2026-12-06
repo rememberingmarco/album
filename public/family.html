@@ -1,3 +1,106 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Marco's family collection</title><link rel="stylesheet" href="/style.css"><script type="module" src="/family.js"></script></head>
-<body><main class="archive"><header><p class="eyebrow">PRIVATE FAMILY COLLECTION</p><h1>Marco's memories ♡</h1><p>Photos, voices and stories shared with love.</p><nav class="memory-nav" aria-label="Browse memories"><button type="button" data-view="recent" aria-pressed="true">All Memories</button><button type="button" data-view="timeline" aria-pressed="false">Timeline</button><button type="button" data-view="discover" aria-pressed="false">Discover</button><button type="button" data-view="favorites" aria-pressed="false">Favorites</button><button type="button" data-view="stories" aria-pressed="false">Stories</button><button type="button" data-view="albums" aria-pressed="false">Albums</button><button type="button" data-view="montage" aria-pressed="false">Montage</button></nav><div id="albumTools" hidden><button type="button" id="albumBack" class="small-button">Back to albums</button> <button type="button" id="newAlbum" class="small-button">New album</button><h2 id="albumTitle"></h2><button id="manageAlbum" type="button" class="small-button" hidden>Manage album</button> <a id="downloadAlbum" class="small-button" hidden>Download album</a><div id="albumFolders"></div><div id="montageTools" hidden><p class="meta">Arrange chapters and memories using the arrows. Export includes only tribute-permitted originals.</p><a class="small-button" href="/api/family/montage-export">Export montage materials</a><button id="sortMontage" type="button" class="small-button">Arrange memories by date</button><button id="montageSoundtrack" type="button" class="small-button">Soundtrack plan</button><div id="montageOrder"></div></div></div><div id="discoverTools" hidden><p class="meta">Explore memories by the details people shared. More categories will appear as the collection grows.</p><div id="discoverCategories" class="archive-actions"></div></div><div id="archiveTotals" class="archive-totals" aria-live="polite"></div><details class="archive-downloads"><summary>More options</summary><a class="small-button" href="/family-import.html">Bulk Import</a><a class="small-button" href="/family-memorial.html">Edit memorial website</a><button type="button" id="storageSettings" class="small-button">Storage & cleanup</button><button type="button" data-view="trash" aria-pressed="false" class="small-button">Trash</button><div class="archive-actions"><button type="button" class="small-button" id="refresh">Refresh collection</button><button type="button" class="small-button" id="export">Download memory index</button><a class="small-button" href="/api/family/export?scope=all">Download archive (ZIP)</a><a class="small-button" href="/api/family/export?scope=tribute">Download tribute-ready files (ZIP)</a></div><p class="meta">Archives contain original files, written memories and contextual details. The tribute export includes only memories with permission recorded. Keep all downloads private unless permission allows sharing.</p></details><div class="archive-filters"><label>Search<input id="search" type="search" placeholder="Name, year, location, story"></label><button id="semanticSearch" type="button" class="small-button" title="Search for related meaning in AI-indexed photo descriptions">Search by meaning</button><label>Media<select id="kind"><option value="all">All media</option><option value="image">Photos</option><option value="video">Videos</option><option value="audio">Audio</option><option value="story">Stories</option></select></label><label>Permission<select id="permission"><option value="all">All contributions</option><option value="yes">Tribute permitted</option><option value="no">Private only</option></select></label><button id="clearFilters" type="button" class="small-button" hidden>Clear filters</button></div></header><p id="archiveStatus" tabindex="-1" role="status">Loading memories…</p><div id="selectionTools" class="selection-tools"><button type="button" id="selectMode" class="small-button">Select</button><div id="selectionActions" hidden><span id="selectionCount" role="status"></span><button type="button" id="selectAll" class="small-button">Select visible</button><button type="button" id="bulkAlbum" class="small-button">Add to album</button><button type="button" id="bulkMontage" class="small-button">Add to montage</button></div></div><section id="memories"></section><button id="more" type="button" class="small-button" hidden>Load more</button></main></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Remembering Marco · For the family</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/family-style.css">
+  <script type="module" src="/family.js"></script>
+</head>
+<body class="family-room">
+<main class="archive">
+  <header class="family-welcome">
+    <div id="familyLanguage"></div>
+    <div class="family-welcome-inner">
+      <div class="portrait"><img src="/marco-preview.jpg" alt="Marco Arango"></div>
+      <div>
+        <p class="family-kicker" data-copy>Just for family</p>
+        <h1 data-copy>Remembering Marco</h1>
+        <p data-copy>His laugh, his stories, the little things we miss. A place to keep them close, together.</p>
+        <a class="small-button family-add" href="/family-import.html" data-copy>Add memories</a>
+      </div>
+    </div>
+  </header>
+  <nav class="memory-nav" aria-label="Browse memories">
+    <button type="button" data-view="recent" aria-pressed="true" data-copy>All Memories</button>
+    <button type="button" data-view="stories" aria-pressed="false" data-copy>Stories</button>
+    <button type="button" data-view="favorites" aria-pressed="false" data-copy>Favorites</button>
+    <button type="button" data-view="albums" aria-pressed="false" data-copy>Albums</button>
+    <button type="button" data-view="timeline" aria-pressed="false" data-copy>Timeline</button>
+    <button type="button" data-view="discover" aria-pressed="false" data-copy>Discover</button>
+    <button type="button" data-view="montage" aria-pressed="false" data-copy>Montage</button>
+  </nav>
+  <div class="family-finder">
+    <label class="family-search"><span data-copy>Find a memory</span><input id="search" type="search" placeholder="Try a name, a place, or a year"></label>
+    <details class="family-filters">
+      <summary data-copy>More ways to find memories</summary>
+      <div class="archive-filters">
+        <label><span data-copy>Show me</span><select id="kind"><option value="all" data-copy>Everything</option><option value="image" data-copy>Photos</option><option value="video" data-copy>Videos</option><option value="audio" data-copy>Recordings</option><option value="story" data-copy>Stories</option></select></label>
+        <label><span data-copy>Sharing</span><select id="permission"><option value="all" data-copy>All memories</option><option value="yes" data-copy>Okay to use in the tribute</option><option value="no" data-copy>Just for family</option></select></label>
+        <button id="semanticSearch" type="button" class="small-button" data-copy>Try related memories</button>
+      </div>
+    </details>
+    <button id="clearFilters" type="button" class="small-button" hidden data-copy>Clear filters</button>
+  </div>
+  <div id="albumTools" class="family-view-tools" hidden>
+    <div class="archive-actions">
+      <button type="button" id="albumBack" class="small-button" data-copy>Back to albums</button>
+      <button type="button" id="newAlbum" class="small-button" data-copy>New album</button>
+      <button id="manageAlbum" type="button" class="small-button" hidden data-copy>Manage album</button>
+      <a id="downloadAlbum" class="small-button" hidden data-copy>Download album</a>
+    </div>
+    <h2 id="albumTitle"></h2>
+    <div id="albumFolders"></div>
+    <div id="montageTools" hidden>
+      <p class="meta" data-copy>Put the photos, voices, and stories in the order you'd like them to appear. Only memories with permission can go in the tribute.</p>
+      <div class="archive-actions">
+        <a class="small-button" href="/api/family/montage-export" data-copy>Download for the montage</a>
+        <button id="sortMontage" type="button" class="small-button" data-copy>Arrange memories by date</button>
+        <button id="montageSoundtrack" type="button" class="small-button" data-copy>Soundtrack plan</button>
+      </div>
+      <div id="montageOrder"></div>
+    </div>
+  </div>
+  <div id="discoverTools" class="family-view-tools" hidden>
+    <p class="meta" data-copy>Pick something that makes you think of Marco.</p>
+    <div id="discoverCategories" class="archive-actions"></div>
+  </div>
+  <div class="family-results-toolbar">
+    <p id="archiveStatus" tabindex="-1" role="status" data-copy>Looking for memories…</p>
+    <div id="selectionTools" class="selection-tools">
+      <button type="button" id="selectMode" class="small-button" data-copy>Select</button>
+      <div id="selectionActions" hidden>
+        <span id="selectionCount" role="status"></span>
+        <button type="button" id="selectAll" class="small-button" data-copy>Select visible</button>
+        <button type="button" id="bulkAlbum" class="small-button" data-copy>Add to album</button>
+        <button type="button" id="bulkMontage" class="small-button" data-copy>Add to montage</button>
+      </div>
+    </div>
+  </div>
+  <section id="memories"></section>
+  <button id="more" type="button" class="small-button" hidden data-copy>Load more</button>
+  <details class="archive-downloads">
+    <summary data-copy>More options</summary>
+    <div class="archive-actions">
+      <a class="small-button" href="/family-memorial.html" data-copy>Work on Marco's tribute page</a>
+      <button type="button" id="storageSettings" class="small-button" data-copy>Storage &amp; cleanup</button>
+      <button type="button" data-view="trash" aria-pressed="false" class="small-button" data-copy>Trash</button>
+      <button type="button" class="small-button" id="refresh" data-copy>Refresh collection</button>
+    </div>
+    <details class="family-downloads">
+      <summary data-copy>Download a copy</summary>
+      <div class="archive-actions">
+        <a class="small-button" href="/api/family/export?scope=all" data-copy>Save a copy of everything</a>
+        <a class="small-button" href="/api/family/export?scope=tribute" data-copy>Save memories for the tribute</a>
+        <button type="button" class="small-button" id="export" data-copy>Download memory list</button>
+      </div>
+      <p class="meta" data-copy>Keep family copies private. The tribute copy only includes memories with permission to share.</p>
+    </details>
+    <div id="archiveTotals" class="archive-totals"></div>
+  </details>
+  <footer class="family-signoff"><span data-copy>Always with us</span><span aria-hidden="true">♡</span></footer>
+</main>
+</body>
+</html>

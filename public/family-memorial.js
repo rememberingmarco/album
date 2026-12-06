@@ -1,17 +1,19 @@
+import {t, localizeFamilyPage} from './family-language.js';
 import {applyPhotoFrame} from '/memorial-framing.js';
 import {encodePreview} from '/family-photo-previews.js';
 import {photoUrl} from '/photo-preview-policy.js';
+localizeFamilyPage();
 const $=id=>document.getElementById(id),node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 let liveVersion=null,revision=0,dirty=false,photos=[],gallery=[],frames={gallery:[]};
 const keys=['mode','title','subtitle','biography','portrait','cover','youtube','portraitPosition','coverPosition','shareImage','shareTitle','shareDescription'];
-const api=async(path,options={})=>{const res=await fetch('/api/family/'+path,{cache:'no-store',...options});if(!res.ok)throw Error(res.status===409?'Another family member saved a newer draft. Reload before editing it.':'Unable to complete request. Check your links and try again.');return res.json();};
-function musicRow(item={label:'',url:''}){const row=node('div');row.className='memorial-music';const name=node('input'),url=node('input'),remove=node('button','Remove');name.placeholder='Song or playlist name';name.setAttribute('aria-label','Song or playlist name');name.value=item.label;url.type='url';url.placeholder='https://...';url.setAttribute('aria-label','Music link');url.value=item.url;remove.type='button';remove.className='small-button';remove.onclick=()=>{row.remove();dirty=true;};row.append(name,url,remove);$('music').append(row);}
+const api=async(path,options={})=>{const res=await fetch('/api/family/'+path,{cache:'no-store',...options});if(!res.ok)throw Error(res.status===409?t("Another family member saved a newer draft. Reload before editing it."):t("Unable to complete request. Check your links and try again."));return res.json();};
+function musicRow(item={label:'',url:''}){const row=node('div');row.className='memorial-music';const name=node('input'),url=node('input'),remove=node('button',t("Remove"));name.placeholder=t("Song or playlist name");name.setAttribute('aria-label',t("Song or playlist name"));name.value=item.label;url.type='url';url.placeholder='https://...';url.setAttribute('aria-label',t("Music link"));url.value=item.url;remove.type='button';remove.className='small-button';remove.onclick=()=>{row.remove();dirty=true;};row.append(name,url,remove);$('music').append(row);}
 function read(){return {gallery:[...gallery],frames,...Object.fromEntries(keys.map(k=>[k,$(k).value])),music:[...$('music').children].map(row=>({label:row.children[0].value,url:row.children[1].value})).filter(x=>x.label||x.url)};}
 function safeLink(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null;}catch{return null;}}
 async function prepareDisplay(f){
   if(f.display_ready)return;
   const source=await fetch(photoUrl(f.id));
-  if(!source.ok)throw Error('Unable to load this photograph.');
+  if(!source.ok)throw Error(t("Unable to load this photograph."));
   const blob=await encodePreview(await source.blob());
   const response=await fetch('/api/family/memorial-display-asset?file='+encodeURIComponent(f.id),{
     method:'PUT',headers:{'Content-Type':'image/jpeg'},body:blob
@@ -22,11 +24,11 @@ async function prepareDisplay(f){
 
 function inspectDisplay(f){
   return new Promise(resolve=>{
-    const dialog=node('dialog'),image=node('img'),title=node('h2','Confirm this public display photo');
+    const dialog=node('dialog'),image=node('img'),title=node('h2',t("Confirm this public display photo"));
     dialog.className='album-dialog';
     image.src='/api/family/memorial-display-asset?file='+encodeURIComponent(f.id);
     image.alt=f.name;image.className='share-preview-image';
-    const yes=node('button','Confirm photo'),no=node('button','Cancel');
+    const yes=node('button',t("Confirm photo")),no=node('button',t("Cancel"));
     yes.className=no.className='small-button';yes.disabled=true;
     image.onload=()=>{yes.disabled=false;};
     let approved=false;
@@ -40,15 +42,15 @@ function renderPermissions(){
  sharePreview();
  const box=$('publicPermissions');box.replaceChildren();
  const ids=[...new Set([$('portrait').value,$('cover').value,$('shareImage').value,...gallery].filter(Boolean))];
- if(!ids.length){box.append(node('p','Select photographs to review their public sharing permissions.'));return;}
+ if(!ids.length){box.append(node('p',t("Select photographs to review their public sharing permissions.")));return;}
  for(const id of ids){
    const f=photos.find(x=>x.id===id);if(!f)continue;
    const row=node('div');row.className='storage-row';const info=node('div');
-   info.append(node('strong',f.name),node('p',f.display_authorized?'Public display copy authorized':f.public_permission?'Permission recorded. Confirm the display copy.':'Private only'));
-   const record=node('button',f.public_permission?'Confirm display copy':'Record public permission');
+   info.append(node('strong',f.name),node('p',f.display_authorized?'Public display copy authorized':f.public_permission?'Permission recorded. Confirm the display copy.':t("Just for family")));
+   const record=node('button',f.public_permission?t("Confirm display copy"):t("Record public permission"));
    record.type='button';record.className='small-button';record.hidden=Boolean(f.display_authorized);
    record.onclick=async()=>{
-     const evidence=prompt('Who gave permission to display this photograph on the public memorial website?',f.permission_evidence||'');
+     const evidence=prompt(t("Who gave permission to display this photograph on the public memorial website?"),f.permission_evidence||'');
      if(!evidence?.trim())return;
      record.disabled=true;
      try{
@@ -58,9 +60,9 @@ function renderPermissions(){
        f.public_permission=1;f.display_authorized=1;f.permission_evidence=evidence;renderPermissions();
      }catch(e){$('status').textContent=e.message;}finally{record.disabled=false;}
    };
-   const revoke=node('button','Revoke public permission');revoke.type='button';revoke.className='small-button';revoke.hidden=!f.public_permission;
+   const revoke=node('button',t("Revoke public permission"));revoke.type='button';revoke.className='small-button';revoke.hidden=!f.public_permission;
    revoke.onclick=async()=>{
-     if(!confirm('Revoke public display permission for this photograph?'))return;
+     if(!confirm(t("Revoke public display permission for this photograph?")))return;
      revoke.disabled=true;
      try{
        await api('memorial-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_id:id,granted:false})});
@@ -92,13 +94,13 @@ function editFrame(role,id){
   const frame={id,x:saved?.x??50,y:saved?.y??50,zoom:saved?.zoom??100};
   dialog.append(node('h2','Frame '+roleName),framedPreview(image,role,frame));
   const controls=[];
-  for(const [key,label,min,max,step] of [['x','Horizontal position',0,100,1],['y','Vertical position',0,100,1],['zoom','Zoom',100,250,1]]){
+  for(const [key,label,min,max,step] of [['x',t("Horizontal position"),0,100,1],['y',t("Vertical position"),0,100,1],['zoom',t("Zoom"),100,250,1]]){
     const wrap=node('label',label),range=node('input');
     wrap.className='memory-edit-label';range.type='range';range.min=min;range.max=max;range.step=step;range.value=frame[key];
     range.oninput=()=>{frame[key]=Number(range.value);applyPhotoFrame(image,frame);};
     controls.push(range);wrap.append(range);dialog.append(wrap);
   }
-  const use=node('button','Use framing'),reset=node('button','Reset framing'),cancel=node('button','Cancel');
+  const use=node('button',t("Use framing")),reset=node('button',t("Reset framing")),cancel=node('button',t("Cancel"));
   use.className=reset.className=cancel.className='small-button';
   use.onclick=()=>{
     if(role==='gallery')frames.gallery=[...(frames.gallery||[]).filter(item=>item.id!==id),frame];
@@ -115,16 +117,16 @@ function editFrame(role,id){
 function renderGallery(){
   const picker=$('galleryPicker'),order=$('galleryOrder');picker.replaceChildren();order.replaceChildren();
   for(const f of photos){const label=node('label'),check=node('input'),img=node('img');check.type='checkbox';check.checked=gallery.includes(f.id);img.src=photoUrl(f.id);img.loading='lazy';img.alt=f.name;check.onchange=()=>{gallery=check.checked?[...gallery,f.id]:gallery.filter(id=>id!==f.id);dirty=true;renderGallery();};label.append(img,check,node('span',f.name));picker.append(label);}
-  for(let i=0;i<gallery.length;i++){const id=gallery[i],f=photos.find(x=>x.id===id),row=node('div');row.className='storage-row';row.append(node('span',f?.name||'Unavailable photograph'));for(const [delta,label] of [[-1,'Move up'],[1,'Move down']]){const button=node('button',label);button.type='button';button.className='small-button';button.disabled=i+delta<0||i+delta>=gallery.length;button.onclick=()=>{[gallery[i],gallery[i+delta]]=[gallery[i+delta],gallery[i]];dirty=true;renderGallery();};row.append(button);}const remove=node('button','Remove');remove.type='button';remove.className='small-button';remove.onclick=()=>{gallery=gallery.filter(x=>x!==id);dirty=true;renderGallery();};const frame=node('button','Frame photo');frame.type='button';frame.className='small-button';frame.disabled=!f;frame.onclick=()=>editFrame('gallery',id);row.append(frame,remove);order.append(row);}
+  for(let i=0;i<gallery.length;i++){const id=gallery[i],f=photos.find(x=>x.id===id),row=node('div');row.className='storage-row';row.append(node('span',f?.name||t("Unavailable photograph")));for(const [delta,label] of [[-1,t("Move up")],[1,t("Move down")]]){const button=node('button',label);button.type='button';button.className='small-button';button.disabled=i+delta<0||i+delta>=gallery.length;button.onclick=()=>{[gallery[i],gallery[i+delta]]=[gallery[i+delta],gallery[i]];dirty=true;renderGallery();};row.append(button);}const remove=node('button',t("Remove"));remove.type='button';remove.className='small-button';remove.onclick=()=>{gallery=gallery.filter(x=>x!==id);dirty=true;renderGallery();};const frame=node('button',t("Frame photo"));frame.type='button';frame.className='small-button';frame.disabled=!f;frame.onclick=()=>editFrame('gallery',id);row.append(frame,remove);order.append(row);}
   renderPermissions();
 }
 function sharePreview(){
  const d=read(),box=$('sharePreview');box.replaceChildren();
- const image=node('img');image.src=d.shareImage?photoUrl(d.shareImage):'/marco-preview.jpg';image.alt='Sharing preview image';image.className='share-preview-image';
+ const image=node('img');image.src=d.shareImage?photoUrl(d.shareImage):'/marco-preview.jpg';image.alt=t("Sharing preview image");image.className='share-preview-image';
  box.append(image,node('strong',d.shareTitle||d.title||'Marco Arango'),node('p',d.shareDescription||d.subtitle),node('small','marcoforever.com'));
- if(d.shareImage&&!photos.find(f=>f.id===d.shareImage)?.display_authorized)box.append(node('p','This photograph requires public permission before publication.'));
+ if(d.shareImage&&!photos.find(f=>f.id===d.shareImage)?.display_authorized)box.append(node('p',t("This photograph requires public permission before publication.")));
 }
-function preview(){const d=read(),out=$('previewContent');out.replaceChildren();for(const [key,cls] of [['cover','memorial-cover'],['portrait','memorial-portrait']]){if(d[key]){const image=node('img');image.src=photoUrl(d[key]);image.alt=key==='cover'?'Selected family cover':'Selected portrait';image.className=cls+' crop-'+d[key+'Position'];out.append(framedPreview(image,key,frameFor(key,d[key])));}}out.append(node('h1',d.title||'Marco Arango'),node('p',d.subtitle));const bio=node('p',d.biography);bio.className='memorial-bio';out.append(bio);if(d.gallery.length){out.append(node('h2','Memories'));const grid=node('div');grid.className='memorial-gallery-preview';for(const id of d.gallery){const img=node('img');img.src=photoUrl(id);img.alt='Selected memory';img.loading='lazy';grid.append(framedPreview(img,'gallery',frameFor('gallery',id)));}out.append(grid);}if(d.music.length)out.append(node('h2','Music'));for(const item of d.music){const href=safeLink(item.url);if(!href)continue;const link=node('a',item.label);link.href=href;link.target='_blank';link.rel='noopener noreferrer';out.append(link);}if(d.youtube){const href=safeLink(d.youtube);if(href){const link=node('a','Watch memorial montage');link.href=href;link.target='_blank';link.rel='noopener noreferrer';out.append(node('h2','Memorial montage'),link);}}const back=node('button','Back to editing','small-button');
+function preview(){const d=read(),out=$('previewContent');out.replaceChildren();for(const [key,cls] of [['cover','memorial-cover'],['portrait','memorial-portrait']]){if(d[key]){const image=node('img');image.src=photoUrl(d[key]);image.alt=key==='cover'?t("Selected family cover"):t("Selected portrait");image.className=cls+' crop-'+d[key+'Position'];out.append(framedPreview(image,key,frameFor(key,d[key])));}}out.append(node('h1',d.title||'Marco Arango'),node('p',d.subtitle));const bio=node('p',d.biography);bio.className='memorial-bio';out.append(bio);if(d.gallery.length){out.append(node('h2',t("Memories")));const grid=node('div');grid.className='memorial-gallery-preview';for(const id of d.gallery){const img=node('img');img.src=photoUrl(id);img.alt=t("Selected memory");img.loading='lazy';grid.append(framedPreview(img,'gallery',frameFor('gallery',id)));}out.append(grid);}if(d.music.length)out.append(node('h2',t("Music")));for(const item of d.music){const href=safeLink(item.url);if(!href)continue;const link=node('a',item.label);link.href=href;link.target='_blank';link.rel='noopener noreferrer';out.append(link);}if(d.youtube){const href=safeLink(d.youtube);if(href){const link=node('a',t("Watch memorial montage"));link.href=href;link.target='_blank';link.rel='noopener noreferrer';out.append(node('h2',t("Memorial montage")),link);}}const back=node('button',t("Back to editing"),'small-button');
 back.type='button';
 back.onclick=()=>{$('preview').hidden=true;$('previewButton').focus();};
 out.prepend(back);
@@ -139,20 +141,20 @@ for(const role of ['portrait','cover']){
 }
 for(const key of ['portrait','cover','shareImage'])$(key).addEventListener('change',renderPermissions);
 $('addMusic').onclick=()=>{musicRow();dirty=true;};$('previewButton').onclick=preview;$('editor').addEventListener('input',()=>{dirty=true;sharePreview();});
-$('editor').onsubmit=async e=>{e.preventDefault();$('fields').disabled=true;try{const result=await api('memorial',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,draft:read()})});revision=result.revision;dirty=false;$('status').textContent='Private draft saved.';}catch(e){$('status').textContent=e.message;}finally{$('fields').disabled=false;}};
+$('editor').onsubmit=async e=>{e.preventDefault();$('fields').disabled=true;try{const result=await api('memorial',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,draft:read()})});revision=result.revision;dirty=false;$('status').textContent=t("Private draft saved.");}catch(e){$('status').textContent=e.message;}finally{$('fields').disabled=false;}};
 async function refreshVersions(){
  const state=await api('memorial-publish');liveVersion=state.live;
- $('liveStatus').textContent=state.live?'Published version: '+(state.versions.find(v=>v.id===state.live)?.mode||'unknown'):'Gathering page is live.';
+ $('liveStatus').textContent=state.live?'Published version: '+(state.versions.find(v=>v.id===state.live)?.mode||'unknown'):t("Gathering page is live.");
  const select=$('versionSelect');select.replaceChildren();
  for(const v of state.versions){const option=node('option',v.mode+' · '+new Date(v.created).toLocaleString());option.value=v.id;select.append(option);}
  $('restoreVersion').disabled=!state.versions.length;
 }
 async function publishAction(action){
- if(action==='publish'&&dirty){$('status').textContent='Save your draft before publishing.';return;}
- if(!confirm(action==='gathering'?'Return the public website to Gathering mode?':'Publish this version publicly? Only photographs with current public permission can be displayed.'))return;
- try{await api('memorial-publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,revision,version_id:$('versionSelect').value,expected_live:liveVersion,confirmed:true})});await refreshVersions();$('status').textContent='Public website updated.';}catch(e){$('status').textContent='Unable to publish. Check public photo permissions and reload if another family member changed the live version.';}
+ if(action==='publish'&&dirty){$('status').textContent=t("Save your draft before publishing.");return;}
+ if(!confirm(action==='gathering'?t("Return the public website to Gathering mode?"):t("Publish this version publicly? Only photographs with current public permission can be displayed.")))return;
+ try{await api('memorial-publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,revision,version_id:$('versionSelect').value,expected_live:liveVersion,confirmed:true})});await refreshVersions();$('status').textContent=t("Public website updated.");}catch(e){$('status').textContent='Unable to publish. Check public photo permissions and reload if another family member changed the live version.';}
 }
 $('publishDraft').onclick=()=>publishAction('publish');$('restoreVersion').onclick=()=>publishAction('restore');$('returnGathering').onclick=()=>publishAction('gathering');
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
-async function load(){try{const [data,media]=await Promise.all([api('memorial'),api('memorial-photos')]);revision=data.revision;photos=media.photos;gallery=data.draft.gallery||[];frames=data.draft.frames||{gallery:[]};renderGallery();for(const key of ['portrait','cover','shareImage']){const select=$(key),empty=node('option','Not selected');empty.value='';select.append(empty);for(const f of media.photos){const o=node('option',f.name+' · '+(f.contributor||'Anonymous'));o.value=f.id;select.append(o);}if(data.draft[key]&&!media.photos.some(f=>f.id===data.draft[key]))$('status').textContent='A previously selected photo is no longer available.';}for(const key of keys)$(key).value=data.draft[key];for(const item of data.draft.music)musicRow(item);renderPermissions();await refreshVersions();$('fields').disabled=false;$('publishDraft').disabled=false;$('returnGathering').disabled=false;$('status').textContent='Private draft ready.';}catch(e){$('status').textContent=e.message;}}
+async function load(){try{const [data,media]=await Promise.all([api('memorial'),api('memorial-photos')]);revision=data.revision;photos=media.photos;gallery=data.draft.gallery||[];frames=data.draft.frames||{gallery:[]};renderGallery();for(const key of ['portrait','cover','shareImage']){const select=$(key),empty=node('option',t("Not selected"));empty.value='';select.append(empty);for(const f of media.photos){const o=node('option',f.name+' · '+(f.contributor||t("Anonymous")));o.value=f.id;select.append(o);}if(data.draft[key]&&!media.photos.some(f=>f.id===data.draft[key]))$('status').textContent='A previously selected photo is no longer available.';}for(const key of keys)$(key).value=data.draft[key];for(const item of data.draft.music)musicRow(item);renderPermissions();await refreshVersions();$('fields').disabled=false;$('publishDraft').disabled=false;$('returnGathering').disabled=false;$('status').textContent=t("Private draft ready.");}catch(e){$('status').textContent=e.message;}}
 load();

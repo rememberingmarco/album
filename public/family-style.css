@@ -1,0 +1,67 @@
+.family-room {
+  --paper: #fffaf2;
+  --ink: #49312e;
+  --accent: #824c4d;
+  --border: #ddc9ba;
+  min-height: 100vh;
+  background: radial-gradient(ellipse at top, #f2ddd7, transparent 36rem), #f8f0e6;
+  color: var(--ink);
+}
+
+.family-room .archive { max-width: 880px; padding: 24px 20px 40px; }
+.family-room .family-welcome {
+  position: relative;
+  padding: 16px clamp(16px, 5vw, 44px) 30px;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  box-shadow: 0 8px 26px #59392a0c;
+}
+
+.family-welcome-inner { display: flex; gap: clamp(20px, 5vw, 40px); align-items: center; }
+.family-welcome-inner .portrait { flex: 0 0 auto; margin: 0; }
+.family-room .family-welcome h1 { font-size: clamp(41px, 7vw, 66px); margin-bottom: 8px; }
+.family-welcome-inner p { max-width: 34ch; margin: 0 0 16px; }
+.family-welcome-inner .family-kicker { font-weight: 600; font-size: 14px; color: var(--accent); margin-bottom: 6px; }
+.family-room .small-button { min-height: 42px; border-radius: 20px; text-decoration: none; }
+.family-room .family-add { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; padding: 10px 20px; }
+.family-room .languages { margin-bottom: 12px; }
+.family-room .languages button { min-height: 40px; }
+.family-room .languages button[aria-pressed="true"] { background: #f1e1db; box-shadow: none; color: var(--ink); }
+.family-room .memory-nav { margin: 12px 0; gap: 6px; }
+.family-room .memory-nav button { min-height: 42px; }
+.family-room .memory-nav button[aria-pressed="true"] { background: var(--accent); color: white; }
+.family-finder, .family-view-tools, .family-room .archive-downloads {
+  padding: 16px;
+  border: 1px solid var(--border);
+  background: var(--paper);
+  border-radius: 18px;
+  margin: 12px 0;
+}
+.family-finder input { width: 100%; min-width: 0; border: 1px solid var(--border); padding: 12px; border-radius: 12px; background: #fffdf9; color: var(--ink); }
+.family-search { display: grid; gap: 6px; font-weight: 600; }
+.family-room summary { cursor: pointer; color: var(--accent); }
+.family-filters, .family-downloads { margin-top: 10px; }
+.family-room .archive-filters { grid-template-columns: 1fr 1fr auto; align-items: end; }
+.family-room .archive-filters label { grid-column: auto; }
+.family-room #clearFilters { margin-top: 10px; }
+.family-room .archive-downloads > div, .family-downloads > div { margin-top: 10px; }
+.family-results-toolbar { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.family-room .compact-grid { gap: 14px; }
+.family-room .compact-memory { background: var(--paper); border: 1px solid var(--border); border-radius: 13px; padding: 6px !important; }
+.family-room .tile-name { font-size: 13px; }
+.family-room #memories h2, .family-room .memorial-editor h2 { font-family: Georgia, serif; font-weight: 400; }
+.family-room .family-signoff { color: var(--accent); }
+.family-room .memorial-editor > form, .family-room .memorial-editor > section { background: var(--paper); border: 1px solid var(--border); padding: clamp(14px, 4vw, 26px); border-radius: 20px; margin: 18px 0; }
+.family-room .memorial-editor > a, .family-room .photo-editor-page > a { color: var(--accent); }
+.family-room .memorial-editor input, .family-room .memorial-editor select { min-height: 42px; border: 1px solid var(--border); border-radius: 10px; background: #fffdf9; color: var(--ink); padding: 8px; }
+.family-room .memorial-editor input[type="checkbox"] { width: auto; min-height: 0; accent-color: var(--accent); }
+.family-room .memorial-editor input[type="file"] { padding: 6px; }
+@media (max-width: 560px) {
+  .family-room .archive { padding: 12px 14px 32px; }
+  .family-welcome-inner { flex-direction: column; gap: 14px; text-align: center; }
+  .family-welcome-inner .portrait { width: 96px; height: 96px; }
+  .family-room .archive-filters { grid-template-columns: 1fr 1fr; }
+  .family-room #semanticSearch { grid-column: 1 / -1; justify-self: start; }
+  .family-room .compact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}

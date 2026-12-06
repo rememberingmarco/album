@@ -66,7 +66,20 @@ try{
  }
  console.log('PASS: authenticated archive, original-byte downloads, metadata and anonymous denial');
  const family=await browser.newContext({...iphone,httpCredentials:{username:'family',password,origin}});
- const gallery=await family.newPage();await gallery.goto(origin+'/family');
+ const gallery=await family.newPage();await gallery.goto(origin+'/family?lang=en');
+ await gallery.getByRole('heading',{name:'Remembering Marco',exact:true}).waitFor();
+ await gallery.getByRole('button',{name:'Español',exact:true}).click();
+ await gallery.getByRole('heading',{name:'Recordando a Marco',exact:true}).waitFor();
+ await gallery.getByRole('button',{name:'Abrir qa.png',exact:true}).click();
+ await gallery.getByRole('button',{name:'Cerrar',exact:true}).click();
+ await gallery.getByRole('link',{name:'Agregar recuerdos',exact:true}).click();
+ await gallery.getByRole('heading',{name:'Agregar recuerdos',exact:true}).waitFor();
+ assert.equal(await gallery.locator('html').getAttribute('lang'),'es');
+ await gallery.getByRole('button',{name:'English',exact:true}).click();
+ await gallery.getByRole('heading',{name:'Add memories',exact:true}).waitFor();
+ await gallery.getByRole('link',{name:'Back to family memories',exact:true}).click();
+ await gallery.getByRole('heading',{name:'Remembering Marco',exact:true}).waitFor();
+ console.log('PASS: private English/Spanish preference, translated viewer, original filename and import navigation');
  await gallery.locator('.memory-tile').first().waitFor();assert.equal(await gallery.locator('.media-item').count(),expectedFiles);
  await gallery.getByRole('button',{name:'Open qa.png'}).click();
  assert.match(await gallery.locator('.archive-context').innerText(),/Summer 2015/);
@@ -178,6 +191,7 @@ try{
  const organization=await family.newPage();
  await organization.goto(origin+'/family');
  await organization.getByRole('button',{name:'Open qa.png',exact:true}).waitFor();
+ await organization.getByText('More ways to find memories',{exact:true}).click();
  await organization.locator('#kind').selectOption('video');
  await organization.getByRole('button',{name:'Clear filters',exact:true}).click();
  await organization.getByRole('button',{name:'Open qa.png',exact:true}).waitFor();
@@ -328,8 +342,8 @@ try{
    await editorPage.locator('.memory-viewer[open]').getByRole('heading',{name:file.name,exact:true}).waitFor();
    assert.equal(await editorPage.getByRole('button',{name:'Timeline',exact:true}).getAttribute('aria-pressed'),'true');
    await editorPage.locator('.memory-viewer[open] .memory-menu summary').click();
-   await editorPage.getByRole('button',{name:'Photo versions',exact:true}).click();
-   const versionDialog=editorPage.getByRole('dialog').filter({has:editorPage.getByRole('heading',{name:'Photo versions',exact:true})});
+   await editorPage.getByRole('button',{name:'See photo versions',exact:true}).click();
+   const versionDialog=editorPage.getByRole('dialog').filter({has:editorPage.getByRole('heading',{name:'See photo versions',exact:true})});
    await versionDialog.getByRole('link',{name:'View original',exact:true}).waitFor();
    await versionDialog.getByRole('link',{name:'View edited copy',exact:true}).waitFor();
    assert.equal(await versionDialog.getByRole('link',{name:'Download file',exact:true}).count(),2);
