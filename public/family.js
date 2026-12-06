@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-let offset=0,loading=false;
+let offset=0,loading=false,records=[];
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
 async function getPage(start){const r=await fetch('/api/family?offset='+start,{cache:'no-store'});if(!r.ok)throw Error();return r.json();}
 function fileCard(f){
@@ -36,12 +36,27 @@ function memoryCard(s){
 async function load(){
   if(loading)return;loading=true;$('more').disabled=true;
   try{
-    const data=await getPage(offset);for(const s of data.submissions)$('memories').append(memoryCard(s));
+    const data=await getPage(offset);for(const s of data.submissions)if(!records.some(r=>r.id===s.id))records.push(s);
     offset+=data.submissions.length;$('more').hidden=!data.more;
-    $('archiveStatus').textContent=offset?offset+' contributions / contribuciones':'No memories yet / Aún no hay recuerdos';
+    renderArchive();
   }catch{$('archiveStatus').textContent='Unable to load. Refresh to try again. / No se pudo cargar. Actualiza la página.';}
   finally{loading=false;$('more').disabled=false;}
 }
+function renderArchive(){
+  const q=$('search').value.trim().toLocaleLowerCase(),kind=$('kind').value,permission=$('permission').value;
+  const visible=records.filter(s=>{
+    if(permission!=='all'&&Boolean(s.consent)!==(permission==='yes'))return false;
+    if(kind==='story'&&!s.story)return false;
+    if(!['all','story'].includes(kind)&&!s.files.some(f=>f.mime.startsWith(kind+'/')))return false;
+    return !q||[s.name,s.story,...s.files.flatMap(f=>[f.name,...Object.values(f.context||{})])].filter(Boolean).join(' ').toLocaleLowerCase().includes(q);
+  });
+  $('memories').replaceChildren(...visible.map(s=>memoryCard({...s,files:['all','story'].includes(kind)?s.files:s.files.filter(f=>f.mime.startsWith(kind+'/'))})));
+  $('archiveStatus').textContent=visible.length+' matching contributions / contribuciones';
+  $('archiveTotals').textContent=records.length+' loaded contributions / contribuciones cargadas · '+records.reduce((n,s)=>n+s.files.length,0)+' files / archivos'+(!$('more').hidden?' · Load more to search additional memories / Carga más para buscar otros recuerdos':'');
+}
+$('search').addEventListener('input',renderArchive);
+$('kind').addEventListener('change',renderArchive);
+$('permission').addEventListener('change',renderArchive);
 $('more').onclick=load;
 $('export').onclick=async()=>{
   const button=$('export');button.disabled=true;
