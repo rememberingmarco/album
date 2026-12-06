@@ -204,3 +204,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Extract original JPEG camera dates with explicit provenance and family override precedence.
 
 // Release: attachment undo, clearer archive filters, and return from editing.
+
+// Release: private video byte ranges and recovery for inline playback.
