@@ -104,3 +104,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release: isolate testing restrictions from accepted production policy.
 
 // Release trigger: owner-approved storage allowance and explicit trash cleanup.
+
+// Recheck corrected storage settings syntax.
