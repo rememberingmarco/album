@@ -1,0 +1,33 @@
+name: Provision and deploy Marco portal
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/deploy.yml'
+      - 'scripts/deploy.mjs'
+permissions:
+  contents: read
+concurrency:
+  group: marco-production-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate source
+        run: npm run check && node --test && node --check scripts/deploy.mjs
+      - name: Install deployment tool
+        run: npm install --no-audit --no-fund
+      - name: Provision, deploy and check
+        env:
+          CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/deploy.mjs
