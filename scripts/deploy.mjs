@@ -136,3 +136,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Idempotent private import batch creation and lost response recovery.
 
 // Coordinate private imports across browser tabs using browser-native locks.
+
+// Recover expired private import reservations without repeating completed originals.

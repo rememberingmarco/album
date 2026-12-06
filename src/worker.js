@@ -144,12 +144,30 @@ async function start(req,env,privateImport=false){
     const saved=await first(env,'SELECT * FROM import_batches WHERE batch_key=?',batchKey);
     if(!saved)return null;
     requireThat(saved.manifest_hash===manifestHash,'import_manifest_conflict',409);
-    const s=await first(env,'SELECT status FROM submissions WHERE id=?',saved.submission_id);
-    requireThat(s&&['pending','submitted'].includes(s.status),'expired',409);
+    let s=await first(env,'SELECT status,updated FROM submissions WHERE id=?',saved.submission_id);
+    requireThat(s,'not_found',404);
+    // A keyed, authenticated import can revive its own unfinished reservation.
+    // Cleanup owns any batch already in the cleaning state; never race object deletion.
+    if(s.status==='cleaning')throw new Problem('cleanup_in_progress',503);
+    if(s.status==='pending'){
+      await run(env,"UPDATE submissions SET updated=? WHERE id=? AND status='pending'",now(),saved.submission_id);
+    }else if(s.status==='partial'){
+      const reservation=await run(env,"UPDATE submissions SET status='pending',updated=?,reserved=(SELECT COALESCE(SUM(size),0) FROM files WHERE submission_id=? AND state IN ('complete','abandoned')) WHERE id=? AND status='partial' AND (SELECT COALESCE(SUM(reserved),0) FROM submissions)+(SELECT COALESCE(SUM(size),0) FROM files WHERE submission_id=? AND state='abandoned')<=? AND NOT EXISTS(SELECT 1 FROM files WHERE submission_id=? AND state NOT IN ('complete','abandoned'))",now(),saved.submission_id,saved.submission_id,saved.submission_id,CAP,saved.submission_id);
+      if(reservation.meta.changes===1){
+        // Reset only abandoned uploads; completed originals, context and album references are retained.
+        await run(env,"UPDATE files SET state='pending',upload_id=NULL WHERE submission_id=? AND state='abandoned' AND EXISTS(SELECT 1 FROM submissions WHERE id=? AND status='pending')",saved.submission_id,saved.submission_id);
+      }else{
+        s=await first(env,'SELECT status FROM submissions WHERE id=?',saved.submission_id);
+        requireThat(s?.status==='pending'||s?.status==='submitted','storage_full',503);
+      }
+    }else requireThat(s.status==='submitted','expired',409);
+    // Recover an interruption between reservation revival and resetting abandoned rows.
+    await run(env,"UPDATE files SET state='pending',upload_id=NULL WHERE submission_id=? AND state='abandoned' AND EXISTS(SELECT 1 FROM submissions WHERE id=? AND status='pending')",saved.submission_id,saved.submission_id);
     const ids=JSON.parse(saved.file_ids);
     const files=await all(env,'SELECT id,size,state FROM files WHERE submission_id=?',saved.submission_id);
     requireThat(ids.length===manifest.length&&ids.every(id=>files.some(f=>f.id===id&&['complete','pending'].includes(f.state))),'expired',409);
-    return json({id:saved.submission_id,token:await sign(env,'private-import:'+batchKey+':'+saved.submission_id),files:ids.map(id=>{const f=files.find(x=>x.id===id);return {id,parts:Math.ceil(f.size/PART),completed:f.state==='complete'};}),partSize:PART});
+    const parts=await all(env,'SELECT p.file_id,p.number FROM parts p JOIN files f ON f.id=p.file_id WHERE f.submission_id=?',saved.submission_id);
+    return json({id:saved.submission_id,token:await sign(env,'private-import:'+batchKey+':'+saved.submission_id),files:ids.map(id=>{const f=files.find(x=>x.id===id),count=Math.ceil(f.size/PART),uploaded=new Set(parts.filter(p=>p.file_id===id).map(p=>p.number));let next=1;while(next<=count&&uploaded.has(next))next++;return {id,parts:count,completed:f.state==='complete',next};}),partSize:PART});
   }
   const existing=await replay();if(existing)return existing;
   if(!privateImport)await admit(req,env,data,bytes);
