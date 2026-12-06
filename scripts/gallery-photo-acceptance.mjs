@@ -65,7 +65,7 @@ try{
     return route.continue();
   });
   async function visibleImage(locator){
-    await locator.scrollIntoViewIfNeeded();
+    await locator.locator('..').scrollIntoViewIfNeeded();
     await locator.waitFor({state:'visible',timeout:30000});
     await page.waitForFunction(image=>image.complete&&image.naturalWidth>0,await locator.elementHandle());
     return locator.evaluate(image=>{
