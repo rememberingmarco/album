@@ -3,6 +3,28 @@ const $=id=>document.getElementById(id);
 let offset=0,loading=false,records=[],view='recent',activeAlbum=null,albumData={albums:[],memberships:[]};
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
 async function getPage(start){const r=await fetch('/api/family?offset='+start,{cache:'no-store'});if(!r.ok)throw Error();return r.json();}
+async function saveMemory(f,action,value){
+  const payload={file_id:f.id,action,...(action==='details'?{context:value}:{value})};
+  const res=await fetch('/api/family/details',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  if(!res.ok)throw Error('Unable to save');
+  if(action==='details')f.context=value;else f[action==='favorite'?'favorite':'trashed']=value?1:0;
+}
+function memoryMenu(f){
+  const menu=node('details',undefined,'memory-menu'),summary=node('summary','More');menu.append(summary);
+  const edit=node('button','Edit details','small-button');edit.type='button';edit.onclick=()=>editMemory(f);
+  const trash=node('button',f.trashed?'Restore memory':'Move to Trash','small-button');trash.type='button';trash.onclick=async()=>{
+    if(!f.trashed&&!confirm('Move this memory to Trash? You can restore it at any time.'))return;
+    trash.disabled=true;try{await saveMemory(f,'trash',!f.trashed);renderArchive();}catch{trash.disabled=false;$('archiveStatus').textContent='Unable to save. Please try again.';}
+  };menu.append(edit,trash);return menu;
+}
+function editMemory(f){
+  const dialog=node('dialog',undefined,'album-dialog');dialog.append(node('h2','About this memory'),node('p','Add or change details if you like. All fields are optional.','meta'));
+  const fields={};for(const [key,label] of [['approximate_date','Date or approximate year'],['location','Location'],['occasion','Occasion'],['description','Description']]){
+    const wrap=node('label',label,'memory-edit-label'),input=node(key==='description'?'textarea':'input');input.value=f.context?.[key]||'';fields[key]=input;wrap.append(input);dialog.append(wrap);
+  }
+  const error=node('p','','meta');const save=node('button','Save details','small-button'),cancel=node('button','Cancel','small-button');cancel.onclick=()=>dialog.close();save.onclick=async()=>{save.disabled=true;try{await saveMemory(f,'details',Object.fromEntries(Object.entries(fields).map(([k,input])=>[k,input.value])));dialog.close();renderArchive();}catch{error.textContent='Unable to save. Please try again.';save.disabled=false;}};
+  dialog.append(error,save,cancel);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
+}
 function fileCard(f){
   const card=node('div',undefined,'media-item'),url='/api/family/media/'+encodeURIComponent(f.id);
   const name=node('p',f.name+' · '+(f.size/1_000_000).toFixed(1)+' MB','meta');
@@ -24,7 +46,7 @@ function fileCard(f){
     const p=node('p');p.append(node('strong',label),document.createTextNode(value));context.append(p);
   }
   if(context.childElementCount)card.append(context);
-  const add=node('button','Add to album','small-button');add.type='button';add.onclick=()=>chooseAlbum(f);card.append(link,add);
+  const add=node('button','Add to album','small-button');add.type='button';add.onclick=()=>chooseAlbum(f);const favorite=node('button',f.favorite?'♥ Favorited':'♡ Favorite','small-button');favorite.type='button';favorite.setAttribute('aria-pressed',String(Boolean(f.favorite)));favorite.onclick=async()=>{favorite.disabled=true;try{await saveMemory(f,'favorite',!f.favorite);renderArchive();}catch{favorite.disabled=false;$('archiveStatus').textContent='Unable to save favorite.';}};card.append(link);if(!f.trashed)card.append(favorite,add);card.append(memoryMenu(f));
   if(view==='albums'&&activeAlbum){const remove=node('button','Remove from album','small-button');remove.onclick=async()=>{try{await albumAction({action:'remove',album_id:activeAlbum,file_id:f.id});renderArchive();}catch{ $('archiveStatus').textContent='Unable to remove. Please try again.';}};card.append(remove);}
   return card;
 }
@@ -65,23 +87,25 @@ function renderArchive(){renderAlbums();
   const q=$('search').value.trim().toLocaleLowerCase(),kind=$('kind').value,permission=$('permission').value;
   const visible=records.filter(s=>{
     if(permission!=='all'&&Boolean(s.consent)!==(permission==='yes'))return false;
-    if(kind==='story'&&!s.story)return false;
+    if(kind==='story'&&!s.story&&view!=='trash'&&view!=='favorites')return false;
     if(!['all','story'].includes(kind)&&!s.files.some(f=>f.mime.startsWith(kind+'/')))return false;
     return !q||[s.name,s.story,...s.files.flatMap(f=>[f.name,...Object.values(f.context||{})])].filter(Boolean).join(' ').toLocaleLowerCase().includes(q);
   });
   const out=$('memories');out.replaceChildren();
-  if(view==='stories'||kind==='story'){for(const s of visible.filter(s=>s.story))out.append(memoryCard({...s,files:[]}));}
+  if(view==='stories'||(kind==='story'&&view!=='trash'&&view!=='favorites')){for(const s of visible.filter(s=>s.story))out.append(memoryCard({...s,files:[]}));}
   else{
     const groups=new Map();
     for(const s of visible)for(const f of s.files){
-      if(kind!=='all'&&!f.mime.startsWith(kind+'/'))continue;
+      if(view==='trash'?!f.trashed:f.trashed)continue;
+      if(view==='favorites'&&!f.favorite)continue;
+      if(kind!=='all'&&kind!=='story'&&!f.mime.startsWith(kind+'/'))continue;
       if(view==='albums'&&(!activeAlbum||!albumData.memberships.some(m=>m.album_id===activeAlbum&&m.file_id===f.id)))continue;
       const key=view==='timeline'?memoryYear(f.context?.approximate_date):view==='albums'?'Memories':new Date(s.created).toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'});
       if(!groups.has(key))groups.set(key,[]);groups.get(key).push({s,f});
     }
     const keys=[...groups.keys()];if(view==='timeline')keys.sort((a,b)=>a==='Undated memories'?1:b==='Undated memories'?-1:a.localeCompare(b));
     for(const key of keys){out.append(node('h2',key));const gallery=node('div',undefined,'media-grid');for(const {s,f} of groups.get(key)){const card=fileCard(f);card.append(node('p','Shared by '+(s.name||'Anonymous')+' · '+(s.consent?'Tribute permission recorded':'Private only'),'meta'));gallery.append(card);}out.append(gallery);}
-    if(!keys.length)out.append(node('p',view==='albums'?'Add memories to this album when you like.':'No matching memories yet.','meta'));
+    if(!keys.length)out.append(node('p',view==='albums'?'Add memories to this album when you like.':view==='trash'?'Trash is empty.':view==='favorites'?'Tap the heart on any memory to save it here.':'No matching memories yet.','meta'));
   }
   $('archiveStatus').textContent=visible.length+' matching contributions';
   $('archiveTotals').textContent=records.length+' loaded contributions · '+records.reduce((n,s)=>n+s.files.length,0)+' files'+(!$('more').hidden?' · Load more to search additional memories':'');

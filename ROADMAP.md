@@ -23,3 +23,7 @@ Originals, restore, portable exports, storage monitoring, access management, bac
 
 ## Acceptance
 Verify authenticated workflows and public regression tests before declaring live. No AI provider calls or paid activation until privacy, availability and cost are validated.
+
+## Implementation checkpoint
+- Previous gallery, explicit-date timeline and nested-album release: automated checks and production deployment passed; authenticated interaction testing remains open.
+- Shared favorites, recoverable trash, optional family details layered over contributor metadata: implementation in progress. Complete private backup includes trashed originals; tribute export excludes trashed files. No permanent deletion in this release.
