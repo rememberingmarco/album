@@ -4,14 +4,26 @@ function library(){
   if(!loading)loading=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='/vendor/filerobot-image-editor.min.js';script.onload=()=>window.FilerobotImageEditor?resolve(window.FilerobotImageEditor):reject(Error('Editor unavailable'));script.onerror=()=>reject(Error('Editor unavailable'));document.head.append(script);}).catch(e=>{loading=null;throw e;});
   return loading;
 }
-export async function editPhoto(file,onSaved){
-  const dialog=document.createElement('dialog');dialog.className='photo-editor-dialog';const status=document.createElement('p');status.setAttribute('role','status');status.textContent='Loading photo editor…';const host=document.createElement('div');host.className='photo-editor-host';const close=document.createElement('button');close.textContent='Close editor';close.className='small-button';let instance,saving=false;close.onclick=()=>{if(!saving)dialog.close();};dialog.append(close,status,host);document.body.append(dialog);dialog.showModal();dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();});dialog.onclose=()=>{instance?.terminate();dialog.remove();};
-  try{
-    const Editor=await library();if(!dialog.open)return;
-    instance=new Editor(host,{source:'/api/family/media/'+encodeURIComponent(file.id),defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
-      saving=true;close.disabled=true;status.textContent='Saving edited copy…';
-      try{const blob=await (await fetch(image.imageBase64)).blob();const result=await fetch('/api/family/photo-edit?original='+encodeURIComponent(file.id),{method:'POST',headers:{'Content-Type':blob.type},body:blob});if(!result.ok)throw Error('Unable to save edited copy. The original is unchanged.');status.textContent='Edited copy saved.';saving=false;dialog.close();onSaved(await result.json());}catch(e){status.textContent=e.message;throw e;}finally{saving=false;close.disabled=false;}
-    }});
-    instance.render({onClose:()=>{if(!saving)dialog.close();}});status.textContent='Changes are saved as a separate copy. Your original stays intact.';
-  }catch(e){status.textContent='This photograph could not be opened in the editor. The original is unchanged.';}
+export function editPhoto(file){location.href='/family-photo-editor.html?file='+encodeURIComponent(file.id);}
+export function imageBlob(image){
+  if(image.imageCanvas?.toBlob)return new Promise((resolve,reject)=>image.imageCanvas.toBlob(blob=>blob?resolve(blob):reject(Error('Cannot encode image')),'image/jpeg',0.95));
+  const match=String(image.imageBase64||'').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/);
+  if(!match)throw Error('Invalid edited image');
+  const binary=atob(match[2]),bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+  return Promise.resolve(new Blob([bytes],{type:match[1]}));
 }
+async function boot(){
+  const host=document.getElementById('editorHost'),status=document.getElementById('editorStatus');
+  const id=new URLSearchParams(location.search).get('file');if(!id){status.textContent='Choose a photo in the family collection first.';return;}
+  let saving=false,instance;
+  window.addEventListener('beforeunload',e=>{if(saving){e.preventDefault();e.returnValue='';}});
+  try{
+    const Editor=await library();
+    instance=new Editor(host,{source:'/api/family/media/'+encodeURIComponent(id),defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
+      if(saving)return;saving=true;status.textContent='Saving edited copy…';
+      try{const blob=await imageBlob(image);const result=await fetch('/api/family/photo-edit?original='+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':blob.type},body:blob});if(!result.ok)throw Error('Unable to save edited copy. The original is unchanged.');await result.json();saving=false;location.href='/family';}catch(e){status.textContent=e.message;throw e;}finally{saving=false;}
+    }});
+    instance.render({onClose:()=>{if(!saving)location.href='/family';}});status.textContent='Changes are saved as a separate copy. Your original stays intact.';
+  }catch{status.textContent='This photograph could not be opened in the editor. The original is unchanged.';}
+}
+if(typeof document!=='undefined'&&document.getElementById('editorHost'))boot();

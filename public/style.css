@@ -23,3 +23,5 @@
 .memorial-gallery-picker,.memorial-gallery-preview{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:10px}.memorial-gallery-picker label{margin:0;min-width:0;overflow-wrap:anywhere}.memorial-gallery-picker img,.memorial-gallery-preview img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px}.memorial-gallery-picker input{width:auto}.crop-top{object-position:top}.crop-bottom{object-position:bottom}.crop-left{object-position:left}.crop-right{object-position:right}.crop-center{object-position:center}
 
 .photo-editor-dialog{width:96vw;height:92dvh;max-width:none;max-height:none;padding:10px;box-sizing:border-box}.photo-editor-host{height:calc(100% - 100px);min-height:260px}.photo-editor-dialog>p{font-size:.85rem}
+
+.photo-editor-page{margin:0;height:100dvh;display:flex;flex-direction:column}.photo-editor-page header{padding:8px 12px;flex:none}.photo-editor-page header p{margin:6px 0;font-size:.85rem}.photo-editor-page .photo-editor-host{flex:1;min-height:0;height:auto;width:100%;overflow:auto}

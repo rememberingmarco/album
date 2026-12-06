@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {imageBlob} from '../public/family-photo-editor.js';
+test('edited image data is decoded locally without fetch',async()=>{const b=await imageBlob({imageBase64:'data:image/png;base64,AQIDBA=='});assert.equal(b.type,'image/png');assert.deepEqual(new Uint8Array(await b.arrayBuffer()),new Uint8Array([1,2,3,4]));assert.throws(()=>imageBlob({imageBase64:'https://example.com/image'}));});
+test('canvas encoding preserves local blob path',async()=>{const expected=new Blob(['fixture'],{type:'image/jpeg'});assert.equal(await imageBlob({imageCanvas:{toBlob(cb){cb(expected);}}}),expected);});

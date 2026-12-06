@@ -159,6 +159,7 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await saveDraft({draft:{...galleryDraft,gallery:['oldfile','oldfile']},revision:2})).status,400);
   assert.equal((await saveDraft({draft:{...galleryDraft,coverPosition:'invalid'},revision:2})).status,400);
   assert.equal((await req('/family-photo-editor.js')).status,401);
+  assert.equal((await req('/family-photo-editor.html')).status,401);
   const png=new Uint8Array([137,80,78,71,13,10,26,10,1,2,3,4,5]);
   const editReq=(auth)=>worker.fetch(new Request(origin+'/api/family/photo-edit?original=oldfile',{method:'POST',headers:{Origin:origin,'Content-Type':'image/png',...(auth?{Authorization:auth}:{})},body:png}),env);
   assert.equal((await editReq()).status,401);
