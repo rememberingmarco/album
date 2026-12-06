@@ -15,6 +15,43 @@ async function api(path,method='GET',body){
 const dbs=await api('/d1/database?name=remembering-marco-archive');
 const db=dbs.find(x=>x.name==='remembering-marco-archive');assert.ok(db);
 async function sql(sql,params=[]){const r=await api('/d1/database/'+db.uuid+'/query','POST',{sql,params});return r[0].results||[];}
+async function cleanupFixture(fixture,resume=false){
+ assert.match(fixture,/^AUTOMATED QA \d+ \d+$/);
+ const story='Synthetic test only; not a memory of Marco.';
+ const rows=await sql(`SELECT s.id FROM submissions s WHERE s.name=? AND s.story=?${resume
+  ? " AND EXISTS(SELECT 1 FROM files WHERE submission_id=s.id) AND NOT EXISTS(SELECT 1 FROM files WHERE submission_id=s.id AND state<>'deleting')" : ''}`,[fixture,story]);
+ for(const row of rows){
+  // Isolate this workflow's synthetic reservations before touching their objects.
+  assert.match(row.id,/^[a-f0-9-]{36}$/);
+  await sql("UPDATE files SET state='deleting' WHERE submission_id=? AND EXISTS(SELECT 1 FROM submissions WHERE id=? AND name=?)",[row.id,row.id,fixture]);
+  const files=await sql('SELECT id,object_key FROM files WHERE submission_id=?',[row.id]);
+  const derivatives=await sql("SELECT d.object_key FROM photo_previews d JOIN files f ON f.id=d.file_id WHERE f.submission_id=? UNION ALL SELECT d.object_key FROM memorial_display_assets d JOIN files f ON f.id=d.file_id WHERE f.submission_id=?",[row.id,row.id]);
+  for(const copy of derivatives){
+   assert.match(copy.object_key,/^(?:private-previews|prepared-photos)\/[a-f0-9-]{36}$/);
+   const removal=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+copy.object_key,{method:'DELETE',headers:{Authorization:'Bearer '+token}});
+   assert.ok(removal.ok||removal.status===404,'Synthetic display cleanup failed');
+  }
+  for(const f of files){
+   assert.equal(f.object_key,'memories/'+row.id+'/'+f.id);
+   const r=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+f.object_key,{method:'DELETE',headers:{Authorization:'Bearer '+token}});
+   if(!r.ok&&r.status!==404)throw Error('Synthetic object cleanup failed '+r.status);
+  }
+  const present=new Set((await sql("SELECT name FROM sqlite_schema WHERE type='table'")).map(row=>row.name));
+  for(const table of [
+   'family_photo_names','family_album_covers','family_album_files','montage_notes','montage_permissions','memorial_display_permission',
+   'memorial_display_assets','memorial_photo_permission','photo_previews','memory_embeddings','memory_search_revisions',
+   'memory_visual_index','memory_fingerprints','photo_similarity','memory_camera_dates','family_date_provenance',
+   'memory_photo_text','memory_transcript_chunks','memory_transcriptions','memory_people','file_context','family_memory_details'
+  ])if(present.has(table))await sql('DELETE FROM '+table+' WHERE file_id IN (SELECT id FROM files WHERE submission_id=?)',[row.id]);
+  await sql('DELETE FROM parts WHERE file_id IN (SELECT id FROM files WHERE submission_id=?)',[row.id]);
+  await sql('DELETE FROM files WHERE submission_id=?',[row.id]);
+  await sql('DELETE FROM submissions WHERE id=? AND name=?',[row.id,fixture]);
+ }
+ if(rows.length||!resume)assert.equal((await sql('SELECT id FROM submissions WHERE name=? AND story=?',[fixture,story])).length,0);
+ if(resume&&rows.length)console.log('PASS: resumed cleanup of the interrupted synthetic submission.');
+ if(!resume)console.log('PASS: synthetic submission cleanup; no real memories modified');
+}
+await cleanupFixture('AUTOMATED QA 47715442525 1',true);
 execFileSync('ffmpeg',['-y','-f','lavfi','-i','color=c=blue:s=320x240:d=1','-frames:v','1','-threads','1','/tmp/qa.png'],{stdio:'ignore'});
 execFileSync('ffmpeg',['-y','-f','lavfi','-i','testsrc=size=320x240:rate=15','-t','2','-c:v','libx264','-pix_fmt','yuv420p','/tmp/qa.mp4'],{stdio:'ignore'});
 execFileSync('ffmpeg',['-y','-f','lavfi','-i','sine=frequency=440:duration=1','/tmp/qa.wav'],{stdio:'ignore'});
@@ -60,33 +97,5 @@ try{
  console.log('PASS: live submission, four original media objects, written story, context and anonymous download denial');
 }finally{
  await browser.close();
- const rows=await sql('SELECT id FROM submissions WHERE name=?',[marker]);
- for(const row of rows){
-  // Isolate this workflow's synthetic reservations before touching their objects.
-  assert.match(row.id,/^[a-f0-9-]{36}$/);
-  await sql("UPDATE files SET state='deleting' WHERE submission_id=? AND EXISTS(SELECT 1 FROM submissions WHERE id=? AND name=?)",[row.id,row.id,marker]);
-  const files=await sql('SELECT id,object_key FROM files WHERE submission_id=?',[row.id]);
-  const derivatives=await sql("SELECT d.object_key FROM photo_previews d JOIN files f ON f.id=d.file_id WHERE f.submission_id=? UNION ALL SELECT d.object_key FROM memorial_display_assets d JOIN files f ON f.id=d.file_id WHERE f.submission_id=?",[row.id,row.id]);
-  for(const copy of derivatives){
-   assert.match(copy.object_key,/^(?:private-previews|prepared-photos)\/[a-f0-9-]{36}$/);
-   const removal=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+copy.object_key,{method:'DELETE',headers:{Authorization:'Bearer '+token}});
-   assert.ok(removal.ok||removal.status===404,'Synthetic display cleanup failed');
-  }
-  for(const f of files){
-   assert.equal(f.object_key,'memories/'+row.id+'/'+f.id);
-   const r=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+f.object_key,{method:'DELETE',headers:{Authorization:'Bearer '+token}});
-   if(!r.ok&&r.status!==404)throw Error('Synthetic object cleanup failed '+r.status);
-  }
-  for(const table of [
-   'family_photo_names','family_album_covers','family_album_files','montage_notes','montage_permissions','memorial_display_permission',
-   'memorial_display_assets','memorial_photo_permission','photo_previews','memory_embeddings','memory_search_revisions',
-   'memory_visual_index','memory_fingerprints','photo_similarity','memory_camera_dates','family_date_provenance',
-   'memory_photo_text','memory_transcript_chunks','memory_transcriptions','memory_people','file_context','family_memory_details'
-  ])await sql('DELETE FROM '+table+' WHERE file_id IN (SELECT id FROM files WHERE submission_id=?)',[row.id]);
-  await sql('DELETE FROM parts WHERE file_id IN (SELECT id FROM files WHERE submission_id=?)',[row.id]);
-  await sql('DELETE FROM files WHERE submission_id=?',[row.id]);
-  await sql('DELETE FROM submissions WHERE id=? AND name=?',[row.id,marker]);
- }
- assert.equal((await sql('SELECT id FROM submissions WHERE name=?',[marker])).length,0);
- console.log('PASS: synthetic submission cleanup; no real memories modified');
+ await cleanupFixture(marker);
 }
