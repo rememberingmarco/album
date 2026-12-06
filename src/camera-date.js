@@ -1,3 +1,16 @@
+export function validCameraStamp(value){
+  if(typeof value!=='string')return '';
+  const s=value;
+  const m=s.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})\x00?$/);
+  if(!m)return '';
+  const [y,mo,day,h,mi,se]=m.slice(1).map(Number);
+  const dt=new Date(Date.UTC(y,mo-1,day));
+  if(y<1900||y>new Date().getUTCFullYear()||dt.getUTCFullYear()!==y||dt.getUTCMonth()!==mo-1||dt.getUTCDate()!==day||h>23||mi>59||se>59)return '';
+  const result=m[1]+'-'+m[2]+'-'+m[3];
+  if(result>new Date().toISOString().slice(0,10))return '';
+  return result;
+}
+
 // Read only the original-camera EXIF DateTimeOriginal tag (0x9003).
 // Do not use filesystem times, upload timestamps, DateTimeDigitized or modification dates.
 export function cameraDate(bytes){
@@ -31,14 +44,7 @@ export function cameraDate(bytes){
      if(date!==null&&u16(date+2)===2&&u32(date+4)===20){
       const at=base+u32(date+8);bound(at,20);
       const s=String.fromCharCode(...bytes.subarray(at,at+20));
-      const m=s.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})\x00$/);
-      if(!m)return '';
-      const [y,mo,day,h,mi,se]=m.slice(1).map(Number);
-      const dt=new Date(Date.UTC(y,mo-1,day));
-      if(y<1900||y>new Date().getUTCFullYear()||dt.getUTCFullYear()!==y||dt.getUTCMonth()!==mo-1||dt.getUTCDate()!==day||h>23||mi>59||se>59)return '';
-      const result=m[1]+'-'+m[2]+'-'+m[3];
-      if(result>new Date().toISOString().slice(0,10))return '';
-      return result;
+      return validCameraStamp(s);
      }
     }
    }

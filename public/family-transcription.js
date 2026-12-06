@@ -10,6 +10,15 @@ async function transcribeFile(item){
   const input=new Input({formats:ALL_FORMATS,source:new UrlSource(original)});
   const api=endpoint+'?file='+encodeURIComponent(item.id);
   try{
+    if(['video/mp4','video/quicktime'].includes(item.mime)){
+      try{
+        const metadata=await input.getMetadataTags();
+        const date=metadata.raw?.['com.apple.quicktime.creationdate'];
+        if(typeof date==='string')await fetch('/api/family/video-capture-evidence?file='+encodeURIComponent(item.id),{
+          method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({date})
+        });
+      }catch{/* Ignore absent or unreadable QuickTime capture metadata. */}
+    }
     const track=await input.getPrimaryAudioTrack();
     if(!track)return (await fetch(api+'&action=no-audio',{method:'POST'})).ok;
     if(!await track.canDecode())return false;

@@ -87,7 +87,7 @@ function addFiles(incoming,isVisual=false){
   const selected=Array.from(incoming).filter(f=>f.size>0);
   if(selected.some(f=>!(/^(image|video|audio)\//i.test(f.type)||/\.(jpg|jpeg|png|gif|webp|heic|heif|avif|bmp|mp4|mov|webm|m4v|mpg|avi|mp3|m4a|aac|wav|ogg|flac|caf|opus|3gp)$/i.test(f.name)))){setStatus('unsupported');return;}
   const combined=files.concat(selected.filter(f=>!files.some(old=>old.name===f.name&&old.size===f.size&&old.lastModified===f.lastModified)));
-  if(combined.some(f=>f.size>(config?.maxFile||80_000_000_000))){setStatus('too_large');return;}
+  if(config?.maxFile&&combined.some(f=>f.size>config.maxFile)){setStatus('too_large');return;}
   const newFiles=combined.filter(f=>!files.includes(f));for(const f of newFiles){if(isVisual&&!f.type.startsWith('audio/'))mediaFiles.add(f);}
   if(newFiles.some(f=>mediaFiles.has(f))&&!files.some(f=>mediaFiles.has(f)))expanded.add(newFiles.find(f=>mediaFiles.has(f)));
   files=combined;drawFiles();setStatus('');
@@ -161,10 +161,10 @@ $('memoryForm').addEventListener('submit',async e=>{
       showProgress(total);
       const headers={Authorization:'Bearer '+session.token};
       for(let i=0;i<batch.length;i++){
-        const f=batch[i],id=session.files[i].id;
+        const f=batch[i],id=session.files[i].id,partSize=session.files[i].partSize||session.partSize;
         if(session.completed[i])continue;
         for(let n=session.next[i];n<=session.files[i].parts;n++){
-          const part=f.slice((n-1)*session.partSize,Math.min(n*session.partSize,f.size));
+          const part=f.slice((n-1)*partSize,Math.min(n*partSize,f.size));
           await request('/api/part?file='+encodeURIComponent(id)+'&part='+n,{method:'PUT',headers,body:part},2);
           session.next[i]=n+1;doneBytes+=part.size;showProgress(total);
         }

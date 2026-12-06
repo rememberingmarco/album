@@ -140,7 +140,7 @@ function editMemory(f){
   const source=sourceLabels[f.date_source];
   const dateLabel=fields.approximate_date.parentElement;
   if(source)dateLabel.after(node('p',source,'meta'));
-  if(f.camera_date&&f.date_source!=='camera_exif')dateLabel.after(node('p','Unverified camera date tag: '+f.camera_date,'meta'));
+  if(f.camera_date&&f.date_source!=='camera_exif')dateLabel.after(node('p','Unverified capture date tag: '+f.camera_date,'meta'));
   let estimate;
   fields.approximate_date.oninput=()=>{estimate=undefined;};
   if(f.mime.startsWith('image/')&&!f.trashed)attachDateAssistant(f,fields,dialog,value=>{estimate=value;});

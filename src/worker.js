@@ -1,15 +1,15 @@
+import {DEFAULT_PART_SIZE,uploadSizing} from './upload-sizing.js';
 import {stripJpegMetadata} from './display-jpeg.js';
 import {AUDIO_RATE, MAX_AUDIO_CHUNK, validMonoWav} from '../public/audio-chunks.js';
 import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, ORIGINAL_AI_BYTES, needsCompatiblePreview} from '../public/photo-preview-policy.js';
-import {cameraDate} from './camera-date.js';
+import {originalPhotoEvidence,quickTimeCaptureEvidence} from './photo-metadata.js';
 import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors,serializeVector} from './semantic-search.js';
 import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial} from './memorial.js';
 import {eligibleImage,describeImage,suggestPhotoDate,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories,searchWords} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
-const PART = 8 * 1024 * 1024;
 const CAP = 250_000_000_000; // owner-approved storage allowance
-const MAX_FILE = 80_000_000_000; // 10,000 R2 multipart parts at 8 MiB each
+const MAX_FILE = CAP; // A single original shares the archive's available storage.
 const MAX_SESSION = CAP;
 const MAX_FILES = 20; // internal manifest batch, not a contributor selection limit
 const PREVIEW_TYPES_SQL = DIRECT_IMAGE_TYPES.map(type => "'"+type+"'").join(',');
@@ -210,7 +210,7 @@ async function start(req,env,privateImport=false){
     const files=await all(env,'SELECT id,size,state FROM files WHERE submission_id=?',saved.submission_id);
     requireThat(ids.length===manifest.length&&ids.every(id=>files.some(f=>f.id===id&&['complete','pending'].includes(f.state))),'expired',409);
     const parts=await all(env,'SELECT p.file_id,p.number FROM parts p JOIN files f ON f.id=p.file_id WHERE f.submission_id=?',saved.submission_id);
-    return json({id:saved.submission_id,token:await sign(env,'private-import:'+batchKey+':'+saved.submission_id),files:ids.map(id=>{const f=files.find(x=>x.id===id),count=Math.ceil(f.size/PART),uploaded=new Set(parts.filter(p=>p.file_id===id).map(p=>p.number));let next=1;while(next<=count&&uploaded.has(next))next++;return {id,parts:count,completed:f.state==='complete',next};}),partSize:PART});
+    return json({id:saved.submission_id,token:await sign(env,'private-import:'+batchKey+':'+saved.submission_id),files:ids.map(id=>{const f=files.find(x=>x.id===id),sizing=uploadSizing(f.size),uploaded=new Set(parts.filter(p=>p.file_id===id).map(p=>p.number));let next=1;while(next<=sizing.parts&&uploaded.has(next))next++;return {id,...sizing,completed:f.state==='complete',next};}),partSize:DEFAULT_PART_SIZE});
   }
   const existing=await replay();if(existing)return existing;
   if(!privateImport)await admit(req,env,data,bytes);
@@ -227,16 +227,17 @@ async function start(req,env,privateImport=false){
   let results;
   try{results=await env.DB.batch(stmts);}catch(e){const existing=await replay();if(existing)return existing;throw e;}
   if(!results[0].meta.changes){const existing=await replay();if(existing)return existing;throw new Problem('storage_full',503);}
-  return json({id,token,files:manifest.map(f=>({id:f.id,parts:Math.ceil(f.size/PART)})),partSize:PART});
+  return json({id,token,files:manifest.map(f=>({id:f.id,...uploadSizing(f.size)})),partSize:DEFAULT_PART_SIZE});
 }
 async function uploadPart(req,env,url){
   const id=url.searchParams.get('file'),n=Number(url.searchParams.get('part'));
   const {f,s}=await fileFor(req,env,id);
-  requireThat(Number.isInteger(n)&&n>=1&&n<=Math.ceil(f.size/PART),'invalid_request');
+  const {parts,partSize}=uploadSizing(f.size);
+  requireThat(Number.isInteger(n)&&n>=1&&n<=parts,'invalid_request');
   if(f.state==='complete')return json({ok:true});
   requireThat(f.state==='pending','expired',409);
   if(await first(env,'SELECT number FROM parts WHERE file_id=? AND number=?',id,n))return json({ok:true});
-  const expected=Math.min(PART,f.size-(n-1)*PART);
+  const expected=Math.min(partSize,f.size-(n-1)*partSize);
   const body=await bounded(req,expected);requireThat(body.byteLength===expected,'invalid_size');
   let uploadId=f.upload_id;
   if(!uploadId){
@@ -258,7 +259,7 @@ async function completeFile(req,env,url){
   if(f.state==='complete')return json({ok:true});
   requireThat(f.state==='pending'&&f.upload_id,'incomplete',409);
   const parts=await all(env,'SELECT number,etag FROM parts WHERE file_id=? ORDER BY number',f.id);
-  requireThat(parts.length===Math.ceil(f.size/PART)&&parts.every((p,i)=>p.number===i+1),'incomplete',409);
+  requireThat(parts.length===uploadSizing(f.size).parts&&parts.every((p,i)=>p.number===i+1),'incomplete',409);
   let object=await env.MEDIA.head(f.object_key);
   if(!object){try{object=await env.MEDIA.resumeMultipartUpload(f.object_key,f.upload_id).complete(parts.map(p=>({partNumber:p.number,etag:p.etag})));}catch(e){object=await env.MEDIA.head(f.object_key);if(!object)throw e;}}
   requireThat(object.size===f.size,'invalid_size',409);
@@ -316,14 +317,14 @@ async function semanticSearch(req,env,url){
 }
 async function indexCameraDates(env){
  await ready(env);
- const rows=await all(env,"SELECT f.id,f.object_key FROM files f LEFT JOIN memory_camera_dates x ON x.file_id=f.id LEFT JOIN photo_edits e ON e.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND f.mime='image/jpeg' AND x.file_id IS NULL AND e.file_id IS NULL AND COALESCE(m.trashed,0)=0 ORDER BY f.id LIMIT 20");
+ const rows=await all(env,"SELECT f.id,f.object_key,f.mime FROM files f LEFT JOIN memory_camera_dates x ON x.file_id=f.id LEFT JOIN photo_edits e ON e.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND f.mime IN ('image/jpeg','image/png','image/heic','image/heif','image/webp','image/avif') AND x.file_id IS NULL AND e.file_id IS NULL AND COALESCE(m.trashed,0)=0 ORDER BY f.id LIMIT 20");
  for(const f of rows){
   try{
-   // EXIF APP1 is a bounded JPEG header segment. Read at most the first 1 MiB, never the entire original.
+   // Read only the bounded original header. Unsupported layouts keep their dates unknown.
    const object=await env.MEDIA.get(f.object_key,{range:{offset:0,length:1048576}});
    if(!object)continue;
-   const value=cameraDate(new Uint8Array(await new Response(object.body).arrayBuffer()));
-   await run(env,"INSERT OR IGNORE INTO memory_camera_dates(file_id,capture_date,source) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=? AND state='complete')",f.id,value,value?'camera_exif':'unknown',f.id);
+   const value=await originalPhotoEvidence(new Uint8Array(await new Response(object.body).arrayBuffer()),f.mime);
+   await run(env,"INSERT OR IGNORE INTO memory_camera_dates(file_id,capture_date,source) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=? AND state='complete')",f.id,value,value?f.mime.slice(6)+'_exif':'unknown',f.id);
   }catch{/* A transient read failure remains eligible for retry. */}
  }
 }
@@ -424,6 +425,15 @@ async function photoText(req,env,url){
   if(!saved.meta.changes)requireThat(await first(env,"SELECT 1 FROM memory_photo_text WHERE file_id=?",id),'not_found',404);
   return json({ok:true});
 }
+async function recordVideoCaptureEvidence(req,env,url){
+  requireThat(req.method==='PUT'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const data=await readJson(req),id=url.searchParams.get('file');
+  const tag=quickTimeCaptureEvidence(data.date);
+  requireThat(tag,'invalid_request');
+  const saved=await run(env,"INSERT OR IGNORE INTO memory_camera_dates(file_id,capture_date,source) SELECT f.id,?,'quicktime_capture_tag' FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.mime IN ('video/quicktime','video/mp4') AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0",tag,id);
+  if(!saved.meta.changes)requireThat(await first(env,"SELECT 1 FROM memory_camera_dates WHERE file_id=?",id),'not_found',404);
+  return json({ok:true});
+}
 const SPEECH_MODEL='@cf/openai/whisper-large-v3-turbo';
 const SCAN_MEDIA="(f.mime LIKE 'audio/%' OR f.mime LIKE 'video/%')";
 function audioBase64(bytes){
@@ -450,7 +460,7 @@ async function transcripts(req,env,url){
   }
   requireThat(productionIndexingEnabled(env)&&env.MEMORY_TRANSCRIPTION_ENABLED==='true','transcription_unavailable',503);
   if(req.method==='GET'){
-    const files=await all(env,"SELECT f.id,COALESCE(t.next_chunk,0) AS next FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_transcriptions t ON t.file_id=f.id WHERE "+SCAN_MEDIA+" AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND f.id>? AND (t.file_id IS NULL OR t.state='pending') ORDER BY f.id LIMIT 10",url.searchParams.get('after')||'');
+    const files=await all(env,"SELECT f.id,f.mime,COALESCE(t.next_chunk,0) AS next FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_transcriptions t ON t.file_id=f.id WHERE "+SCAN_MEDIA+" AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND f.id>? AND (t.file_id IS NULL OR t.state='pending') ORDER BY f.id LIMIT 10",url.searchParams.get('after')||'');
     return json({files});
   }
   requireThat(['PUT','POST'].includes(req.method)&&req.headers.get('Origin')===url.origin,'unauthorized',403);
@@ -706,15 +716,15 @@ async function photoEditTransfer(req,env,url){
     requireThat(transfer,'storage_full',503);
     requireThat(transfer.original_id===parent.id&&transfer.size===data.size&&transfer.mime===data.mime&&transfer.state!=='cleaning','edit_conflict',409);
     const parts=await all(env,'SELECT number FROM photo_edit_transfer_parts WHERE edit_id=? ORDER BY number',id);
-    return json({id,partSize:PART,parts:Math.ceil(transfer.size/PART),received:parts.map(p=>p.number)});
+    return json({id,...uploadSizing(transfer.size),received:parts.map(p=>p.number)});
   }
   const transfer=await first(env,"SELECT * FROM photo_edit_transfers WHERE id=? AND state<>'cleaning'",id);
   requireThat(transfer,'not_found',404);
   if(req.method==='PUT'&&action==='part'){
-    const part=Number(url.searchParams.get('part')),total=Math.ceil(transfer.size/PART);
+    const part=Number(url.searchParams.get('part')),{parts:total,partSize}=uploadSizing(transfer.size);
     requireThat(Number.isInteger(part)&&part>=1&&part<=total&&transfer.state==='pending','invalid_part',409);
-    const bytes=await bounded(req,PART);
-    requireThat(bytes.length===Math.min(transfer.size-(part-1)*PART,PART),'invalid_size');
+    const bytes=await bounded(req,partSize);
+    requireThat(bytes.length===Math.min(transfer.size-(part-1)*partSize,partSize),'invalid_size');
     if(part===1)requireThat(validEditHeader(bytes,transfer.mime),'unsupported');
     const fresh=await run(env,"UPDATE photo_edit_transfers SET updated=? WHERE id=? AND state='pending'",now(),id);
     requireThat(fresh.meta.changes===1,'try_again',409);
@@ -732,7 +742,7 @@ async function photoEditTransfer(req,env,url){
   }
   requireThat(req.method==='POST'&&action==='finish','invalid_request');
   const parts=await all(env,"SELECT number AS partNumber,etag FROM photo_edit_transfer_parts WHERE edit_id=? ORDER BY number",id);
-  requireThat(transfer.upload_id&&parts.length===Math.ceil(transfer.size/PART)&&parts.every((p,i)=>p.partNumber===i+1),'incomplete',409);
+  requireThat(transfer.upload_id&&parts.length===uploadSizing(transfer.size).parts&&parts.every((p,i)=>p.partNumber===i+1),'incomplete',409);
   const parent=await editablePhoto(env,transfer.original_id);
   requireThat(parent,'not_found',404);
   const claimed=await run(env,"UPDATE photo_edit_transfers SET state='finalizing',updated=? WHERE id=? AND state IN ('pending','finalizing')",now(),id);
@@ -1228,9 +1238,9 @@ async function familyExport(env,url){
     }
     for(const s of rows){
       const dir=new Date(s.created).toISOString().slice(0,10)+'_'+safeSegment(s.name||'Anonymous')+'_'+s.id;
-      const files=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.object_key,"+TRIBUTE_SQL+" AS tribute_permission,CASE WHEN ?='all' THEN mp.evidence ELSE NULL END AS montage_permission_evidence,COALESCE(mp.granted,0) AS montage_permission_granted,"+EXPORT_DATE_SQL+",COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.trashed,0) AS trashed,COALESCE(m.favorite,0) AS favorite FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN montage_permissions mp ON mp.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.submission_id=? AND f.state='complete' AND (?='all' OR ("+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0)) ORDER BY f.id",scope,s.id,scope);
+      const files=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.object_key,"+TRIBUTE_SQL+" AS tribute_permission,CASE WHEN ?='all' THEN mp.evidence ELSE NULL END AS montage_permission_evidence,COALESCE(mp.granted,0) AS montage_permission_granted,"+EXPORT_DATE_SQL+",COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.trashed,0) AS trashed,COALESCE(m.favorite,0) AS favorite,CASE WHEN ?='all' THEN json_object('approximate_date',c.approximate_date,'location',c.location,'people',p.contributed,'occasion',c.occasion,'description',c.description) ELSE NULL END AS contribution_context,CASE WHEN ?='all' THEN json_object('approximate_date',m.approximate_date,'location',m.location,'people',p.family_override,'occasion',m.occasion,'description',m.description) ELSE NULL END AS family_context FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN montage_permissions mp ON mp.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.submission_id=? AND f.state='complete' AND (?='all' OR ("+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0)) ORDER BY f.id",scope,scope,scope,s.id,scope);
       const story=scope==='all'||s.consent?s.story:'';
-      const manifest={...s,story,files:files.map(({object_key,...f})=>({...f,archivePath:'originals/'+f.id+'_'+safeSegment(f.name)}))};
+      const manifest={...s,story,files:files.map(({object_key,contribution_context,family_context,...f})=>({...f,...(structure?{contribution_context:JSON.parse(contribution_context),family_context:JSON.parse(family_context)}:{}),archivePath:'originals/'+f.id+'_'+safeSegment(f.name)}))};
       yield textEntry(dir+'/memory.json',JSON.stringify(manifest,null,2),s.created);
       if(story)yield textEntry(dir+'/story.txt',story,s.created);
       if(structure){
@@ -1320,6 +1330,7 @@ export default {
         if(p==='/api/family/similarity')return await similarityReview(req,env,url);
         if(p==='/api/family/duplicates')return await duplicateReview(req,env,url);
         if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);
+        if(p==='/api/family/video-capture-evidence')return await recordVideoCaptureEvidence(req,env,url);
         if(p==='/api/family/transcript')return await transcripts(req,env,url);
         if(p==='/api/family/photo-text')return await photoText(req,env,url);
         if(p==='/api/family/photo-preview')return await photoPreview(req,env,url);

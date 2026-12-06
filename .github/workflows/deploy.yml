@@ -22,10 +22,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Validate source
-        run: npm run check && node --test && node --check scripts/deploy.mjs
       - name: Install deployment tool
         run: npm install --no-audit --no-fund
+      - name: Validate source
+        run: npm run check && node --test && node --check scripts/deploy.mjs
       - name: Provision, deploy and check
         env:
           CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8

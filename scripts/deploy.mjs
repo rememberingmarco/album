@@ -95,7 +95,12 @@ assert.equal(imageBytes.length,325022);
 const sharePage=await fetch(custom+'/contribute',{cache:'no-store'});
 assert.equal(sharePage.status,200);const shareHtml=await sharePage.text();assert.match(shareHtml, /<input\b[^>]*id="consent"[^>]*\bchecked\b/);assert.match(shareHtml,/property="og:image" content="https:\/\/marcoforever\.com\/marco-preview\.jpg"/);
 assert.match(shareHtml, /<div class="portrait"><img src="\/marco-preview\.jpg" alt="Marco Arango"/);
-const framing=await fetch(custom+'/memorial-framing.js',{cache:'no-store'});
+let framing;
+for(let attempt=0;attempt<8;attempt++){
+  framing=await fetch(custom+'/memorial-framing.js',{cache:'no-store'});
+  if(framing.status!==404&&framing.status!==503)break;
+  await new Promise(resolve=>setTimeout(resolve,1500));
+}
 assert.equal(framing.status,200);
 assert.match(await framing.text(),/applyPhotoFrame/);
 const heroStyles=await fetch(custom+'/style.css',{cache:'no-store'});
@@ -104,7 +109,7 @@ console.log('Approved full-resolution preview, original-image circular hero and 
 const home=await fetch(origin+'/contribute');
 assert.equal(home.status,200);
 assert.match(await home.text(),/Marco Arango/);
-for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/semantic-search','/api/family/photo-date','/api/family/storage','/api/family/delete','/api/family/duplicates','/api/family/similarity','/family-similarity.js','/api/family/photo-edit','/api/family/photo-edit-transfer','/api/family/photo-versions','/api/family/photo-preview','/api/family/photo-text','/api/family/transcript','/family-transcription.js','/audio-chunks.js','/vendor/transcription/mediabunny.mjs','/family-ocr.js','/vendor/ocr/worker.min.js','/family-photo-previews.js','/photo-preview-policy.js','/vendor/heic-to.js','/api/family/import','/api/family/import-organize','/family-import.html','/family-import.js','/family-photo-editor.js','/family-photo-editor.html','/vendor/filerobot-image-editor.min.js','/family-memorial.html','/family-memorial.js','/api/family/memorial','/api/family/memorial-photos','/api/family/memorial-permission','/api/family/memorial-display-asset','/api/family/memorial-publish','/api/family/album-export','/api/family/montage','/api/family/montage-permission','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
+for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/semantic-search','/api/family/photo-date','/api/family/storage','/api/family/delete','/api/family/duplicates','/api/family/similarity','/family-similarity.js','/api/family/photo-edit','/api/family/photo-edit-transfer','/api/family/photo-versions','/api/family/photo-preview','/api/family/photo-text','/api/family/transcript','/api/family/video-capture-evidence','/family-transcription.js','/audio-chunks.js','/vendor/transcription/mediabunny.mjs','/family-ocr.js','/vendor/ocr/worker.min.js','/family-photo-previews.js','/photo-preview-policy.js','/vendor/heic-to.js','/api/family/import','/api/family/import-organize','/family-import.html','/family-import.js','/family-photo-editor.js','/family-photo-editor.html','/vendor/filerobot-image-editor.min.js','/family-memorial.html','/family-memorial.js','/api/family/memorial','/api/family/memorial-photos','/api/family/memorial-permission','/api/family/memorial-display-asset','/api/family/memorial-publish','/api/family/album-export','/api/family/montage','/api/family/montage-permission','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
   let access;
   for(let attempt=0;attempt<8;attempt++){
     access=await fetch(origin+path,{redirect:'manual',cache:'no-store'});
