@@ -166,3 +166,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Private semantic embedding retrieval; activation follows synthetic provider acceptance.
 
 // Activate accepted multilingual semantic retrieval on owner-confirmed Workers Free plan.
+
+// Extract original JPEG camera dates with explicit provenance and family override precedence.

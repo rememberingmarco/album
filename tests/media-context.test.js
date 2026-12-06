@@ -116,6 +116,9 @@ test('optional per-file context survives upload, completion and authorized expor
   sqlite.prepare("INSERT INTO memory_visual_index(file_id,version,description,tags_json,state,updated) VALUES(?,3,?,'[]','complete',?)").run(file.id,'A lighthouse beside the ocean',Date.now());
   const visualSearch=await (await req('/api/family?q=lighthouse','GET',undefined,familyAuth)).json();
   assert.ok(visualSearch.submissions.some(s=>s.files.some(f=>f.id===file.id&&f.visual.description.includes('lighthouse'))));
+  sqlite.prepare("INSERT INTO memory_camera_dates(file_id,capture_date,source) VALUES('oldfile','2001-02-03','camera_exif')").run();
+  const cameraFound=await (await req('/api/family?q=2001','GET',undefined,familyAuth)).json();
+  assert.ok(cameraFound.submissions.some(s=>s.files.some(f=>f.id==='oldfile'&&f.date_source==='camera_exif')));
   const discovered=await (await req('/api/family?category=gatherings','GET',undefined,familyAuth)).json();
   assert.ok(discovered.submissions.some(s=>s.files.some(f=>f.id===file.id)));
   const download=await req('/api/family/media/'+file.id+'?download=1','GET',undefined,familyAuth);
