@@ -132,3 +132,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Recursive directory drag-and-drop with complete directory reader pagination.
 
 // Persist private bulk import checkpoints across browser reloads.
+
+// Idempotent private import batch creation and lost response recovery.

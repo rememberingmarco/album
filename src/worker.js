@@ -36,6 +36,7 @@ let schema;
 async function ready(env){
   if(!schema) schema=env.DB.batch([
     env.DB.prepare("CREATE TABLE IF NOT EXISTS submissions (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, name TEXT NOT NULL, story TEXT NOT NULL, consent INTEGER NOT NULL, lang TEXT NOT NULL, status TEXT NOT NULL, reserved INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS import_batches (batch_key TEXT PRIMARY KEY, manifest_hash TEXT NOT NULL, submission_id TEXT NOT NULL UNIQUE, file_ids TEXT NOT NULL, FOREIGN KEY(submission_id) REFERENCES submissions(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, submission_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, object_key TEXT NOT NULL, upload_id TEXT, state TEXT NOT NULL, FOREIGN KEY(submission_id) REFERENCES submissions(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS parts (file_id TEXT NOT NULL, number INTEGER NOT NULL, etag TEXT NOT NULL, PRIMARY KEY(file_id,number), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS file_context (file_id TEXT PRIMARY KEY, approximate_date TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', occasion TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', FOREIGN KEY(file_id) REFERENCES files(id))"),
@@ -135,8 +136,24 @@ async function start(req,env,privateImport=false){
     return {id:crypto.randomUUID(),name:cleanName(f.name),mime,size:f.size,context:cleanContext(f.context)};
   });
   const bytes=manifest.reduce((a,f)=>a+f.size,0);requireThat(bytes<=MAX_SESSION,'too_large',413);
+  const batchKey=privateImport&&data.batch_key!==undefined?data.batch_key:null;
+  if(batchKey!==null)requireThat(typeof batchKey==='string'&&/^[a-f0-9-]{36}:[0-9]+$/.test(batchKey),'invalid_request');
+  const manifestHash=batchKey?await hash(JSON.stringify({name,story,files:manifest.map(({id,...f})=>f)})):null;
+  async function replay(){
+    if(!batchKey)return null;
+    const saved=await first(env,'SELECT * FROM import_batches WHERE batch_key=?',batchKey);
+    if(!saved)return null;
+    requireThat(saved.manifest_hash===manifestHash,'import_manifest_conflict',409);
+    const s=await first(env,'SELECT status FROM submissions WHERE id=?',saved.submission_id);
+    requireThat(s&&['pending','submitted'].includes(s.status),'expired',409);
+    const ids=JSON.parse(saved.file_ids);
+    const files=await all(env,'SELECT id,size,state FROM files WHERE submission_id=?',saved.submission_id);
+    requireThat(ids.length===manifest.length&&ids.every(id=>files.some(f=>f.id===id&&['complete','pending'].includes(f.state))),'expired',409);
+    return json({id:saved.submission_id,token:await sign(env,'private-import:'+batchKey+':'+saved.submission_id),files:ids.map(id=>{const f=files.find(x=>x.id===id);return {id,parts:Math.ceil(f.size/PART),completed:f.state==='complete'};}),partSize:PART});
+  }
+  const existing=await replay();if(existing)return existing;
   if(!privateImport)await admit(req,env,data,bytes);
-  const id=crypto.randomUUID(),token=randomToken(),time=now();
+  const id=crypto.randomUUID(),token=batchKey?await sign(env,'private-import:'+batchKey+':'+id):randomToken(),time=now();
   const stmts=[db(env,"INSERT INTO submissions(id,token_hash,name,story,consent,lang,status,reserved,created,updated) SELECT ?,?,?,?,?,?,'pending',?,?,? WHERE (SELECT COALESCE(SUM(reserved),0) FROM submissions)+?<=?",id,await hash(token),name,story,!privateImport&&data.consent===true?1:0,data.lang==='es'?'es':'en',bytes,time,time,bytes,CAP)];
   for(const f of manifest){
     stmts.push(db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM submissions WHERE id=?)",f.id,id,f.name,f.mime,f.size,'memories/'+id+'/'+f.id,id));
@@ -144,8 +161,10 @@ async function start(req,env,privateImport=false){
     if(Object.values(c).some(Boolean))stmts.push(db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.approximate_date,c.location,c.occasion,c.description,f.id));
     if(c.people)stmts.push(db(env,"INSERT INTO memory_people(file_id,contributed) SELECT ?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.people,f.id));
   }
-  const results=await env.DB.batch(stmts);
-  requireThat(results[0].meta.changes===1,'storage_full',503);
+  if(batchKey)stmts.push(db(env,"INSERT INTO import_batches(batch_key,manifest_hash,submission_id,file_ids) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM submissions WHERE id=?)",batchKey,manifestHash,id,JSON.stringify(manifest.map(f=>f.id)),id));
+  let results;
+  try{results=await env.DB.batch(stmts);}catch(e){const existing=await replay();if(existing)return existing;throw e;}
+  if(!results[0].meta.changes){const existing=await replay();if(existing)return existing;throw new Problem('storage_full',503);}
   return json({id,token,files:manifest.map(f=>({id:f.id,parts:Math.ceil(f.size/PART)})),partSize:PART});
 }
 async function uploadPart(req,env,url){
