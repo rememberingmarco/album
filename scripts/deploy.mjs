@@ -150,3 +150,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Private local perceptual photo similarity review.
 
 // Bind accepted Workers AI model and persist actual neuron receipts; automatic inference remains disabled pending account-wide budget verification.
+
+// Activate owner-approved free-plan visual indexing; daily provider quota is authoritative.

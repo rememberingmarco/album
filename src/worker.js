@@ -278,6 +278,8 @@ async function runVisualIndex(env){
   // Serialize requests per UTC day. A lost usage receipt stops further inference
   // until reconciliation; never assume a failed response was free.
   await run(env,"INSERT OR IGNORE INTO memory_ai_usage(day) VALUES(?)",day);
+  const usage=await first(env,'SELECT neurons,uncertain,in_flight FROM memory_ai_usage WHERE day=?',day);
+  if(usage&&(usage.uncertain||usage.in_flight||usage.neurons>=maxDailyNeurons))return {processed:0,deferred:true};
   const files=await all(env,"SELECT f.id,f.mime,f.size,f.state,f.object_key,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id WHERE f.state='complete' AND f.mime IN ('image/jpeg','image/png','image/webp') AND f.size BETWEEN 1 AND 8388608 AND COALESCE(m.trashed,0)=0 AND v.file_id IS NULL ORDER BY f.id LIMIT 5");
   let processed=0;
   for(const f of files){
@@ -300,7 +302,7 @@ async function runVisualIndex(env){
       });
       await run(env,"UPDATE memory_visual_index SET description=?,tags_json=?,state='complete',updated=? WHERE file_id=? AND state='processing'",result.description,JSON.stringify(result.tags),now(),f.id);processed++;
     }catch{
-      if(locked&&!settled)await run(env,"UPDATE memory_ai_usage SET uncertain=uncertain+1,in_flight=0 WHERE day=?",day);
+      if(locked&&!settled){await run(env,"UPDATE memory_ai_usage SET uncertain=uncertain+1,in_flight=0 WHERE day=?",day);await run(env,"DELETE FROM memory_visual_index WHERE file_id=? AND state='processing'",f.id);break;}
       await run(env,"UPDATE memory_visual_index SET state='failed',updated=? WHERE file_id=? AND state='processing'",now(),f.id);
     }
   }
@@ -803,5 +805,5 @@ export default {
       return new Response(asset.body,{status:asset.status,headers});
     }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
   },
-  async scheduled(controller,env,ctx){ctx.waitUntil(cleanup(env));if(productionIndexingEnabled(env))ctx.waitUntil(runVisualIndex(env));}
+  async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));if(productionIndexingEnabled(env))ctx.waitUntil(runVisualIndex(env));}
 };

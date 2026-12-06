@@ -22,7 +22,8 @@
   ],
   "triggers": {
     "crons": [
-      "0 4 * * *"
+      "0 4 * * *",
+      "*/5 * * * *"
     ]
   },
   "keep_vars": true,
@@ -32,7 +33,10 @@
     "FAMILY_PASSWORD_HASH": "3ad84fd9a5e167bd0af3555e2e156e1e3fdb919022ef7ed9bdcda78b3989d50f",
     "MEMORY_AI_LICENSE_ACCEPTED": "true",
     "MEMORY_AI_ACCEPTANCE_PASSED": "true",
-    "MEMORY_AI_ENABLED": "false"
+    "MEMORY_AI_ENABLED": "true",
+    "MEMORY_AI_PRIVACY_VERIFIED": "true",
+    "MEMORY_AI_BUDGET_VERIFIED": "true",
+    "MEMORY_AI_DAILY_NEURONS": "10000"
   },
   "ai": {
     "binding": "AI"
