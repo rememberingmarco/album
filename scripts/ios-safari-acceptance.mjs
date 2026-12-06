@@ -56,16 +56,28 @@ try{
   console.log('Waiting for '+phone.name+' Simulator to finish booting.');
   execFileSync('xcrun',['simctl','bootstatus',phone.udid,'-b'],{timeout:150000,killSignal:'SIGKILL',stdio:'inherit'});
   console.log('Booted '+phone.name+' Simulator.');
-  for(let attempt=0;attempt<3;attempt++){
+  try{
+    execFileSync('open',['-a','Simulator','--args','-CurrentDeviceUDID',phone.udid],{timeout:30000,killSignal:'SIGKILL',stdio:'ignore'});
+    console.log('Opened the Simulator application.');
+  }catch(error){console.log('Simulator application launch returned: '+error.message);}
+  try{
+    execFileSync('xcrun',['simctl','launch',phone.udid,'com.apple.mobilesafari'],{timeout:60000,killSignal:'SIGKILL',stdio:'inherit'});
+    console.log('Launched Safari in the iPhone Simulator.');
+  }catch(error){console.log('Safari launch returned: '+error.message);}
+  let openUrlError;
+  for(let attempt=0;attempt<2;attempt++){
     try{
-      execFileSync('xcrun',['simctl','openurl',phone.udid,portal.origin],{timeout:35000,killSignal:'SIGKILL'});
+      execFileSync('xcrun',['simctl','openurl',phone.udid,portal.origin],{timeout:90000,killSignal:'SIGKILL'});
+      openUrlError=null;
       break;
     }catch(error){
-      if(attempt===2)throw error;
+      openUrlError=error;
+      if(attempt===1)console.log('Safari URL handoff did not return cleanly; checking whether the page still loaded.');
+      if(attempt===1)break;
       await delay(3000);
     }
   }
-  console.log('Simulator accepted the Safari URL.');
+  if(!openUrlError)console.log('Simulator accepted the Safari URL.');
   const deadline=Date.now()+105000;
   let result,timedOut=0;
   while(Date.now()<deadline&&!result){
@@ -81,7 +93,7 @@ try{
   if(!result){
     const marker=await fetch(portal.origin+'/__qa/stage',{signal:AbortSignal.timeout(5000)}).catch(()=>null);
     const stage=marker?.ok?await marker.text():'The test module was never requested';
-    throw Error('Safari did not return the test result. '+stage+'. Local poll timeouts: '+timedOut+'.');
+    throw Error('Safari did not return the test result. '+stage+'. Local poll timeouts: '+timedOut+'. URL handoff: '+(openUrlError?.message||'completed'));
   }
   assert.ok(result.ok,result.error);
   console.log('PASS: Safari on the '+phone.name+' Simulator submitted a photo, preserved bilingual context, enforced family sign-in and downloaded the unchanged original.');
