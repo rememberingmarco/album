@@ -1,5 +1,5 @@
 import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial} from './memorial.js';
-import {eligibleImage,describeImage,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
+import {eligibleImage,describeImage,suggestPhotoDate,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
 const PART = 8 * 1024 * 1024;
@@ -517,6 +517,32 @@ async function peopleSuggestions(env){
   }
   return json({names:[...names.values()].sort((a,b)=>a.localeCompare(b))});
 }
+async function photoDateSuggestion(req,env,url){
+ requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+ requireThat(productionIndexingEnabled(env),'ai_unavailable',503);
+ const data=await readJson(req);
+ requireThat(typeof data.file_id==='string'&&typeof data.context==='string'&&data.context.length<=3000,'invalid_request');
+ const f=await first(env,"SELECT f.id,f.state,f.mime,f.size,f.object_key,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",data.file_id);
+ requireThat(eligibleImage(f),'unsupported_photo',400);
+ const object=await env.MEDIA.get(f.object_key);requireThat(object&&object.size===f.size,'not_found',404);
+ const bytes=new Uint8Array(await new Response(object.body).arrayBuffer());
+ const active=await first(env,"SELECT f.state,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",f.id);
+ requireThat(active?.state==='complete'&&!active.trashed,'not_found',404);
+ const day=new Date().toISOString().slice(0,10);
+ await run(env,"INSERT OR IGNORE INTO memory_ai_usage(day) VALUES(?)",day);
+ const lock=await run(env,"UPDATE memory_ai_usage SET in_flight=1,attempts=attempts+1 WHERE day=? AND in_flight=0 AND uncertain=0 AND neurons<?",day,productionBudget(env));
+ requireThat(lock.meta.changes,'ai_busy_or_budget',429);
+ let settled=false;
+ try{
+  const result=await suggestPhotoDate(env,bytes,data.context,async neurons=>{
+   await run(env,"UPDATE memory_ai_usage SET neurons=neurons+?,uncertain=uncertain+?,in_flight=0 WHERE day=?",neurons??0,neurons===null?1:0,day);settled=true;
+  });
+  return json(result);
+ }catch{
+  if(!settled)await run(env,"UPDATE memory_ai_usage SET uncertain=uncertain+1,in_flight=0 WHERE day=?",day);
+  throw new Problem('ai_unavailable',503);
+ }
+}
 async function memoryDetails(req,env,url){
   requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
   const data=await readJson(req);
@@ -808,6 +834,7 @@ export default {
         if(p==='/api/family/memorial')return await memorialDraft(req,env,url);
         if(p==='/api/family/memorial-photos'&&req.method==='GET')return await memorialPhotos(env);
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
+        if(p==='/api/family/photo-date')return await photoDateSuggestion(req,env,url);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
         if(p==='/api/family/album-export'&&req.method==='GET')return await albumExport(env,url);
         if(p==='/api/family/montage-export'&&req.method==='GET')return await montageExport(env,url);

@@ -42,11 +42,30 @@ async function attachPeopleSuggestions(input,wrap){
     input.addEventListener('input',draw);draw();
   }catch{/* Optional suggestions must not interrupt editing. */}
 }
+function attachDateAssistant(f,fields,dialog){
+ const input=fields.approximate_date,button=node('button','Ask AI','small-button'),panel=node('section'),extra=node('textarea'),result=node('div');
+ button.type='button';extra.placeholder='Optional extra context, such as a known event or approximate period';extra.maxLength=1000;extra.setAttribute('aria-label','Additional dating context');extra.hidden=true;panel.append(button,extra,result);input.parentElement.after(panel);
+ async function ask(){
+  button.disabled=true;result.replaceChildren(node('p','Considering possible date clues…','meta'));
+  try{
+   const context=[['Existing date',input.value],['Location',fields.location.value],['Occasion',fields.occasion.value],['Description',fields.description.value],['Additional context',extra.value]].filter(x=>x[1]).map(x=>x.join(': ')).join('\n').slice(0,3000);
+   const res=await fetch('/api/family/photo-date',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_id:f.id,context})});
+   if(!res.ok)throw Error(res.status===429?'AI is busy or the daily free allocation is exhausted. Try again later.':res.status===400?'This image format or size is not yet supported for AI dating.':'AI dating is temporarily unavailable.');
+   const data=await res.json();if(!dialog.open)return;
+   result.replaceChildren(node('strong',data.estimate?'Suggested period: '+data.estimate:'No reliable estimate'),node('p',data.evidence,'meta'));
+   if(data.estimate){const accept=node('button','Accept estimate','small-button');accept.type='button';accept.onclick=()=>{if(input.value&&input.value!==data.estimate&&!confirm('Replace the current date with this approximate AI estimate?'))return;input.value=data.estimate;result.replaceChildren(node('p','Estimate placed in date field. Save details to apply it.','meta'));extra.hidden=true;};result.append(accept);}
+   const reconsider=node('button','Add context and reconsider','small-button');reconsider.type='button';reconsider.onclick=()=>{extra.hidden=false;extra.focus();button.textContent='Reconsider with context';};
+   const decline=node('button','Decline','small-button');decline.type='button';decline.onclick=()=>{result.replaceChildren();extra.hidden=true;extra.value='';button.textContent='Ask AI';};result.append(reconsider,decline);
+  }catch(e){result.replaceChildren(node('p',e.message,'meta'));}finally{button.disabled=false;}
+ }
+ button.onclick=ask;
+}
 function editMemory(f){
   const dialog=node('dialog',undefined,'album-dialog');dialog.append(node('h2','About this memory'),node('p','Add or change details if you like. All fields are optional.','meta'));
   const fields={};for(const [key,label] of [['approximate_date','When was this taken?'],['location','Where was this taken?'],['people','Who is in this photo?'],['occasion','What was the occasion?'],['description','Anything else you’d like to share?']]){
     const wrap=node('label',label,'memory-edit-label'),input=node(key==='description'?'textarea':'input');input.value=f.context?.[key]||'';input.maxLength={approximate_date:120,location:200,people:500,occasion:200,description:1500}[key];fields[key]=input;wrap.append(input);dialog.append(wrap);if(key==='people'){input.placeholder='Names separated by commas';attachPeopleSuggestions(input,wrap);}
   }
+  if(f.mime.startsWith('image/')&&!f.trashed)attachDateAssistant(f,fields,dialog);
   const error=node('p','','meta');const save=node('button','Save details','small-button'),cancel=node('button','Cancel','small-button');cancel.onclick=()=>dialog.close();save.onclick=async()=>{save.disabled=true;try{await saveMemory(f,'details',Object.fromEntries(Object.entries(fields).map(([k,input])=>[k,input.value])));dialog.close();document.querySelector('.memory-viewer[open]')?.close();renderArchive();}catch{error.textContent='Unable to save. Please try again.';save.disabled=false;}};
   dialog.append(error,save,cancel);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
 }

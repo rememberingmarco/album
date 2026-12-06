@@ -51,3 +51,9 @@ test('plain captions are usable without JSON and structured legacy responses rem
  assert.deepEqual(parseCaption({description:'Beach',tags:['water']}),{description:'Beach',tags:['water']});
  assert.throws(()=>parseCaption(''));
 });
+
+test('date suggestion accepts only supported approximate years and abstains otherwise',async()=>{
+ const {parseDateSuggestion}=await import('../src/memory-index.js');
+ assert.deepEqual(parseDateSuggestion('ESTIMATE: 2005-2010\nEVIDENCE: Visible dated event signage, approximate.'),{estimate:'2005-2010',evidence:'Visible dated event signage, approximate.'});
+ for(const raw of ['ESTIMATE: unknown','ESTIMATE: 9999\nEVIDENCE: guess','ESTIMATE: 2010-2005\nEVIDENCE: guess','ESTIMATE: 2005','ESTIMATE: 2005-01-01\nEVIDENCE: guess'])assert.equal(parseDateSuggestion(raw).estimate,'');
+});
