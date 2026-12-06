@@ -4,7 +4,7 @@ A small bilingual memory collection site for Marco Arango. Public contributions,
 
 ## Deployment
 
-Cloudflare Workers with static assets, private R2 media and D1. No paid Workers plan required for the initial target. R2 must be enabled in the dedicated account; billing enrollment may be required. Keep public R2 access disabled. Connect this GitHub repository through Workers & Pages > Create application > GitHub. The Worker name must be remembering-marco. The deploy command is npx wrangler deploy. Configure runtime secrets in the Cloudflare dashboard, never in GitHub.
+Cloudflare Workers with static assets, private R2 media and D1. No paid Workers plan required for the initial target. R2 must be enabled in the dedicated account; billing enrollment may be required. Keep public R2 access disabled. Connect this GitHub repository through Workers & Pages > Create application > GitHub. The Worker name is album, matching the existing Cloudflare project. Create the private R2 bucket remembering-marco-media before deploying. The deploy command is npx wrangler deploy. Configure runtime secrets in the Cloudflare dashboard, never in GitHub.
 
 Required runtime values: TURNSTILE_SITE_KEY (public variable), TURNSTILE_SECRET (secret), FAMILY_PASSWORD (secret, at least 20 random characters). Configure the Turnstile widget for the actual workers.dev hostname. The private collection uses username family and the configured password. Until configuration is complete, submission endpoints fail closed. The default storage reservation cap is 9,000,000,000 bytes. Monitor R2 usage and operations; free usage is not a guaranteed spending cap.
 
