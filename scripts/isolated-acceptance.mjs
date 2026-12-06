@@ -13,9 +13,6 @@ try{
  // Cloudflare's official dummy verification response uses example.com.
  // Only the isolated local copy permits that dummy hostname.
  const worker=join(temp,'src/worker.js');
- const code=readFileSync(worker,'utf8');
- assert.ok(code.includes('result.hostname===new URL(req.url).hostname'));
- writeFileSync(worker,code.replace('result.hostname===new URL(req.url).hostname','(result.hostname===new URL(req.url).hostname||result.hostname==="example.com")'));
  const cfg=JSON.parse(readFileSync(join(root,'wrangler.jsonc'),'utf8'));
  cfg.name='marco-isolated-qa';cfg.vars={FAMILY_PASSWORD:password,TURNSTILE_SITE_KEY:'1x00000000000000000000AA',TURNSTILE_SECRET:'1x0000000000000000000000000000000AA'};
  cfg.d1_databases=[{binding:'DB',database_name:'marco-qa',database_id:'00000000-0000-4000-8000-000000000001'}];
@@ -34,7 +31,6 @@ try{
  browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
  const ctx=await browser.newContext({permissions:['microphone'],viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  // Mock only the external widget in the isolated local browser, never on production.
- await ctx.route('https://challenges.cloudflare.com/turnstile/v0/api.js?*',route=>route.fulfill({contentType:'application/javascript',body:'window.turnstile={ready:f=>f(),render:(e,o)=>{queueMicrotask(()=>o.callback("XXXX.DUMMY.TOKEN.XXXX"));return 1},reset:()=>{}};'}));
  const page=await ctx.newPage();
  page.on('pageerror',e=>console.log('Browser error:',e.message));
  await page.goto(origin);
