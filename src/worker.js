@@ -2,10 +2,10 @@ import {eligibleImage,describeImage,INDEX_VERSION,productionBudget,productionInd
 import {matchesMemory,discoverCategories} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
 const PART = 8 * 1024 * 1024;
-const CAP = 9_000_000_000;
-const MAX_FILE = 1_000_000_000;
-const MAX_SESSION = 2_000_000_000;
-const MAX_FILES = 20;
+const CAP = 250_000_000_000; // owner-approved storage allowance
+const MAX_FILE = 80_000_000_000; // 10,000 R2 multipart parts at 8 MiB each
+const MAX_SESSION = CAP;
+const MAX_FILES = 20; // internal manifest batch, not a contributor selection limit
 const MAX_AGE = 48 * 3600 * 1000;
 const allowed = new Set([
   'image/jpeg','image/png','image/gif','image/webp','image/heic','image/heif','image/avif','image/bmp',
@@ -79,7 +79,7 @@ async function admit(req,env,data,bytes){
   const [id,time,sig]=data.challenge.split('.'),age=now()-Number(time),network=await networkKey(req,env);
   requireThat(age>=0&&age<3600000,'challenge',403);
   requireThat(same(sig,await sign(env,'ticket:'+id+'.'+time+':'+network+':'+new URL(req.url).origin)),'challenge',403);
-  const result=await run(env,"INSERT OR IGNORE INTO admission(id,network,created,bytes) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM admission WHERE network=? AND created>?)<30 AND (SELECT COALESCE(SUM(bytes),0) FROM admission WHERE network=? AND created>?) + ?<=4000000000 AND (SELECT COUNT(*) FROM admission WHERE created>?)<300",id,network,now(),bytes,network,now()-3600000,network,now()-3600000,bytes,now()-3600000);
+  const result=await run(env,"INSERT OR IGNORE INTO admission(id,network,created,bytes) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM admission WHERE network=? AND created>?)<30 AND (SELECT COUNT(*) FROM admission WHERE created>?)<300",id,network,now(),bytes,network,now()-3600000,now()-3600000);
   requireThat(result.meta.changes===1,'rate_limited',429);
 }
 function typeFor(f){const type=String(f.type||'').toLowerCase().split(';')[0].trim();return allowed.has(type)?type:extTypes[String(f.name).split('.').pop().toLowerCase()];}
@@ -247,6 +247,13 @@ async function runVisualIndex(env){
     }catch{await run(env,"UPDATE memory_visual_index SET state='failed',updated=? WHERE file_id=? AND state='processing'",now(),f.id);}
   }
   return {processed};
+}
+async function storageStatus(env){
+  const totals=await all(env,"SELECT CASE WHEN COALESCE(m.trashed,0)=1 THEN 'trash' WHEN f.mime LIKE 'image/%' THEN 'photos' WHEN f.mime LIKE 'video/%' THEN 'videos' ELSE 'recordings' END AS category,COUNT(*) AS count,COALESCE(SUM(f.size),0) AS bytes FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' GROUP BY 1");
+  const reserved=await first(env,'SELECT COALESCE(SUM(reserved),0) AS bytes FROM submissions');
+  const largest=await all(env,"SELECT f.id,f.name,f.mime,f.size,COALESCE(m.trashed,0) AS trashed,s.name AS contributor FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' ORDER BY f.size DESC,f.id LIMIT 50");
+  const used=totals.reduce((sum,row)=>sum+row.bytes,0);
+  return json({totals,used,reserved:reserved.bytes,budget:CAP,estimatedMonthlyStorage:Math.max(0,used/1e9-10)*0.015,largest});
 }
 async function peopleSuggestions(env){
   const rows=await all(env,"SELECT DISTINCT COALESCE(p.family_override,p.contributed,'') AS people FROM memory_people p JOIN files f ON f.id=p.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0");
@@ -495,7 +502,7 @@ export default {
     try{
       const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
-      if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,mediaContext:true,peopleContext:true});
+      if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,storageBudgetBytes:CAP,manifestBatchSize:MAX_FILES,mediaContext:true,peopleContext:true});
       if(p.startsWith('/api/')){
         if(!family){
           requireThat(configured(env),'not_ready',503);
@@ -509,6 +516,7 @@ export default {
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
         if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:productionIndexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:productionIndexingEnabled(env),productionDailyBudget:productionBudget(env),acceptancePassed:env.MEMORY_AI_ACCEPTANCE_PASSED==='true'});
+        if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
         if(p==='/api/family/album-export'&&req.method==='GET')return await albumExport(env,url);

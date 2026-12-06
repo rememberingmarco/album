@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
 const copy={
-en:{inMemory:"IN LOVING MEMORY",tagline:"A little piece of him, from all of us.",intro:"Every photo, every laugh, every story. We all carry a little piece of Marco with us. Help us bring those memories together and celebrate the life he shared with us.",photo:"Share photos & videos",photoSub:"The big moments and the little ones.",audio:"Share a voice recording",audioSub:"His voice, his laugh, or a memory in yours.",audioUpload:"Choose audio",record:"Record a memory",stop:"Stop recording",story:"Tell us a story",storySub:"Something about Marco you'll always remember.",storyPlaceholder:"A favorite memory, a funny moment, or a little context about your photos…",name:"Your name (optional)",namePlaceholder:"With love, from…",consent:"Marco's family may include my contribution in a memorial tribute.",privacy:"Your memories go privately to Marco's loved ones. Nothing you submit is displayed publicly. Please only share media you have permission to share.",submit:"Share a little piece of Marco ♡",thanks:"Thank you for remembering Marco.",thanksSub:"Your memories mean more than you know. They have been safely received for his loved ones.",again:"Share another memory",forever:"Forever in our hearts.",remove:"Remove",retry:"Try again",loading:"Getting things ready…",not_ready:"The collection is not open for submissions yet.",empty:"Please add a memory, photo, video or recording.",too_large:"Please choose up to 20 files, each under 1 GB, and no more than 2 GB total.",unsupported:"This file format isn't supported. Please try a photo, video or audio file.",challenge:"Please complete the security check and try again.",try_again:"We couldn't finish your upload. Keep this page open and tap Try again.",storage_full:"The collection is temporarily full. Please keep your originals and contact the organizers.",expired:"This upload session has expired. Reload the page to start again.",recording:"Recording your voice. Tap Stop recording when you're ready.",mic_error:"Microphone access is unavailable. You can upload an existing audio recording instead.",sending:"Sharing your memories… Please keep this page open.",offline:"We couldn't connect. Please check your internet connection and try again."},
-es:{inMemory:"EN MEMORIA DE",tagline:"Un pedacito de él, de parte de todos nosotros.",intro:"Cada foto, cada risa, cada historia. Todos llevamos un pedacito de Marco con nosotros. Ayúdanos a juntar esos recuerdos y celebrar la vida que compartió con nosotros.",photo:"Comparte fotos y videos",photoSub:"Los grandes y pequeños momentos.",audio:"Comparte una grabación de voz",audioSub:"Su voz, su risa o un recuerdo contado por ti.",audioUpload:"Elegir audio",record:"Grabar un recuerdo",stop:"Detener grabación",story:"Cuéntanos una historia",storySub:"Algo de Marco que siempre recordarás.",storyPlaceholder:"Un recuerdo especial, un momento divertido o un poco de contexto sobre tus fotos…",name:"Tu nombre (opcional)",namePlaceholder:"Con cariño, de parte de…",consent:"La familia de Marco puede incluir mi contribución en un homenaje en su memoria.",privacy:"Tus recuerdos se compartirán en privado con los seres queridos de Marco. Nada de lo que envíes se mostrará públicamente. Comparte únicamente contenido que tengas permiso de compartir.",submit:"Comparte un pedacito de Marco ♡",thanks:"Gracias por recordar a Marco.",thanksSub:"Tus recuerdos significan más de lo que imaginas. Los hemos recibido para sus seres queridos.",again:"Compartir otro recuerdo",forever:"Por siempre en nuestros corazones.",remove:"Quitar",retry:"Intentar de nuevo",loading:"Preparando todo…",not_ready:"La colección aún no está abierta para recibir recuerdos.",empty:"Agrega un recuerdo, una foto, un video o una grabación.",too_large:"Elige hasta 20 archivos de menos de 1 GB cada uno, con un total máximo de 2 GB.",unsupported:"Este formato no es compatible. Intenta con una foto, un video o un archivo de audio.",challenge:"Completa la verificación de seguridad e inténtalo de nuevo.",try_again:"No pudimos terminar la carga. Mantén esta página abierta y toca Intentar de nuevo.",storage_full:"La colección está temporalmente llena. Conserva tus archivos originales y comunícate con los organizadores.",expired:"Esta sesión ha caducado. Recarga la página para comenzar de nuevo.",recording:"Grabando tu voz. Toca Detener grabación cuando termines.",mic_error:"No se pudo acceder al micrófono. Puedes subir una grabación existente.",sending:"Compartiendo tus recuerdos… Mantén esta página abierta.",offline:"No pudimos conectarnos. Revisa tu conexión e inténtalo de nuevo."}};
+en:{inMemory:"IN LOVING MEMORY",tagline:"A little piece of him, from all of us.",intro:"Every photo, every laugh, every story. We all carry a little piece of Marco with us. Help us bring those memories together and celebrate the life he shared with us.",photo:"Share photos & videos",photoSub:"The big moments and the little ones.",audio:"Share a voice recording",audioSub:"His voice, his laugh, or a memory in yours.",audioUpload:"Choose audio",record:"Record a memory",stop:"Stop recording",story:"Tell us a story",storySub:"Something about Marco you'll always remember.",storyPlaceholder:"A favorite memory, a funny moment, or a little context about your photos…",name:"Your name (optional)",namePlaceholder:"With love, from…",consent:"Marco's family may include my contribution in a memorial tribute.",privacy:"Your memories go privately to Marco's loved ones. Nothing you submit is displayed publicly. Please only share media you have permission to share.",submit:"Share a little piece of Marco ♡",thanks:"Thank you for remembering Marco.",thanksSub:"Your memories mean more than you know. They have been safely received for his loved ones.",again:"Share another memory",forever:"Forever in our hearts.",remove:"Remove",retry:"Try again",loading:"Getting things ready…",not_ready:"The collection is not open for submissions yet.",empty:"Please add a memory, photo, video or recording.",too_large:"This file exceeds the upload service's supported size. Please keep the original and contact the organizers.",unsupported:"This file format isn't supported. Please try a photo, video or audio file.",challenge:"Please complete the security check and try again.",try_again:"We couldn't finish your upload. Keep this page open and tap Try again.",storage_full:"The collection is temporarily full. Please keep your originals and contact the organizers.",expired:"This upload session has expired. Reload the page to start again.",recording:"Recording your voice. Tap Stop recording when you're ready.",mic_error:"Microphone access is unavailable. You can upload an existing audio recording instead.",sending:"Sharing your memories… Please keep this page open.",offline:"We couldn't connect. Please check your internet connection and try again."},
+es:{inMemory:"EN MEMORIA DE",tagline:"Un pedacito de él, de parte de todos nosotros.",intro:"Cada foto, cada risa, cada historia. Todos llevamos un pedacito de Marco con nosotros. Ayúdanos a juntar esos recuerdos y celebrar la vida que compartió con nosotros.",photo:"Comparte fotos y videos",photoSub:"Los grandes y pequeños momentos.",audio:"Comparte una grabación de voz",audioSub:"Su voz, su risa o un recuerdo contado por ti.",audioUpload:"Elegir audio",record:"Grabar un recuerdo",stop:"Detener grabación",story:"Cuéntanos una historia",storySub:"Algo de Marco que siempre recordarás.",storyPlaceholder:"Un recuerdo especial, un momento divertido o un poco de contexto sobre tus fotos…",name:"Tu nombre (opcional)",namePlaceholder:"Con cariño, de parte de…",consent:"La familia de Marco puede incluir mi contribución en un homenaje en su memoria.",privacy:"Tus recuerdos se compartirán en privado con los seres queridos de Marco. Nada de lo que envíes se mostrará públicamente. Comparte únicamente contenido que tengas permiso de compartir.",submit:"Comparte un pedacito de Marco ♡",thanks:"Gracias por recordar a Marco.",thanksSub:"Tus recuerdos significan más de lo que imaginas. Los hemos recibido para sus seres queridos.",again:"Compartir otro recuerdo",forever:"Por siempre en nuestros corazones.",remove:"Quitar",retry:"Intentar de nuevo",loading:"Preparando todo…",not_ready:"La colección aún no está abierta para recibir recuerdos.",empty:"Agrega un recuerdo, una foto, un video o una grabación.",too_large:"Este archivo supera el tamaño admitido por el servicio. Conserva el original y comunícate con los organizadores.",unsupported:"Este formato no es compatible. Intenta con una foto, un video o un archivo de audio.",challenge:"Completa la verificación de seguridad e inténtalo de nuevo.",try_again:"No pudimos terminar la carga. Mantén esta página abierta y toca Intentar de nuevo.",storage_full:"La colección está temporalmente llena. Conserva tus archivos originales y comunícate con los organizadores.",expired:"Esta sesión ha caducado. Recarga la página para comenzar de nuevo.",recording:"Grabando tu voz. Toca Detener grabación cuando termines.",mic_error:"No se pudo acceder al micrófono. Puedes subir una grabación existente.",sending:"Compartiendo tus recuerdos… Mantén esta página abierta.",offline:"No pudimos conectarnos. Revisa tu conexión e inténtalo de nuevo."}};
 let lang=(navigator.language||'en').startsWith('es')?'es':'en';
 try{lang=localStorage.getItem('marco-lang')||lang;}catch{}
 if(!copy[lang])lang='en';
@@ -26,11 +26,11 @@ function verificationUI(){
 }
 function verifyState(value){verificationState=value;verificationUI();updateSubmit();}
 const contexts=new Map(),expanded=new Set(),mediaFiles=new Set();
-let files=[],config=null,challenge='',widget=null,busy=false,session=null,recording=null,statusKey='',doneBytes=0;
+let files=[],config=null,challenge='',widget=null,busy=false,session=null,recording=null,statusKey='',doneBytes=0,batchOffset=0;
 const translate=k=>copy[lang][k]||copy[lang].try_again;
 function setStatus(k){statusKey=k;$('status').textContent=k?translate(k):'';}
 function updateSubmit(){
-  $('submit').disabled=busy||!!recording||!config?.enabled||(!session&&!challenge);
+  $('submit').disabled=busy||!!recording||!config?.enabled||(!session&&!batchOffset&&!challenge);
   verificationUI();
   $('submit').textContent=translate(session&&!busy&&statusKey==='try_again'?'retry':'submit');
 }
@@ -83,11 +83,11 @@ function setLanguage(value){
 }
 $('en').onclick=()=>setLanguage('en');$('es').onclick=()=>setLanguage('es');
 function addFiles(incoming,isVisual=false){
-  if(busy||session)return;
+  if(busy||session||batchOffset)return;
   const selected=Array.from(incoming).filter(f=>f.size>0);
   if(selected.some(f=>!(/^(image|video|audio)\//i.test(f.type)||/\.(jpg|jpeg|png|gif|webp|heic|heif|avif|bmp|mp4|mov|webm|m4v|mpg|avi|mp3|m4a|aac|wav|ogg|flac|caf|opus|3gp)$/i.test(f.name)))){setStatus('unsupported');return;}
   const combined=files.concat(selected.filter(f=>!files.some(old=>old.name===f.name&&old.size===f.size&&old.lastModified===f.lastModified)));
-  if(combined.length>20||combined.some(f=>f.size>1_000_000_000)||combined.reduce((a,f)=>a+f.size,0)>2_000_000_000){setStatus('too_large');return;}
+  if(combined.some(f=>f.size>(config?.maxFile||80_000_000_000))){setStatus('too_large');return;}
   const newFiles=combined.filter(f=>!files.includes(f));for(const f of newFiles){if(isVisual&&!f.type.startsWith('audio/'))mediaFiles.add(f);}
   if(newFiles.some(f=>mediaFiles.has(f))&&!files.some(f=>mediaFiles.has(f)))expanded.add(newFiles.find(f=>mediaFiles.has(f)));
   files=combined;drawFiles();setStatus('');
@@ -104,17 +104,17 @@ $('record').onclick=async()=>{
     const options=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus'];
     const mime=options.find(t=>MediaRecorder.isTypeSupported(t));
     const rec=new MediaRecorder(stream,mime?{mimeType:mime}:undefined),chunks=[];
-    recording=rec;let timer;
+    recording=rec;
     rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
     rec.onstop=()=>{
-      clearTimeout(timer);stream.getTracks().forEach(t=>t.stop());recording=null;
+      stream.getTracks().forEach(t=>t.stop());recording=null;
       const type=(rec.mimeType||chunks[0]?.type||'audio/webm').split(';')[0];
       const ext=type.includes('mp4')?'m4a':type.includes('ogg')?'ogg':'webm';
       const file=new File(chunks,'voice-memory-'+Date.now()+'.'+ext,{type});
       $('record').textContent=translate('record');setStatus('');if(file.size)addFiles([file]);updateSubmit();
     };
-    rec.onerror=()=>{clearTimeout(timer);stream.getTracks().forEach(t=>t.stop());recording=null;$('record').textContent=translate('record');setStatus('mic_error');updateSubmit();};
-    rec.start(1000);timer=setTimeout(()=>{if(rec.state==='recording')rec.stop();},10*60*1000);
+    rec.onerror=()=>{stream.getTracks().forEach(t=>t.stop());recording=null;$('record').textContent=translate('record');setStatus('mic_error');updateSubmit();};
+    rec.start(1000);
     $('record').textContent=translate('stop');setStatus('recording');updateSubmit();
   }catch{stream?.getTracks().forEach(t=>t.stop());setStatus('mic_error');}
 };
@@ -146,39 +146,44 @@ function showProgress(total){$('progress').hidden=false;$('progress').value=tota
 $('memoryForm').addEventListener('submit',async e=>{
   e.preventDefault();if(busy||recording)return;
   if(!files.length&&!$('story').value.trim()){setStatus('empty');return;}
-  if(!session&&!challenge){setStatus('challenge');return;}
+  if(!session&&!batchOffset&&!challenge){setStatus('challenge');return;}
   busy=true;freeze(true);setStatus('sending');updateSubmit();
   const total=files.reduce((sum,f)=>sum+f.size,0);
   try{
-    if(!session){
-      const data={name:$('name').value,story:$('story').value,consent:$('consent').checked,lang,challenge,files:files.map(f=>({name:f.name,type:f.type,size:f.size,context:contexts.get(f)||{}}))};
-      const result=await request('/api/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-      session={...result,next:files.map(()=>1),completed:files.map(()=>false)};
-      doneBytes=0;
-    }
-    showProgress(total);
-    const headers={Authorization:'Bearer '+session.token};
-    for(let i=0;i<files.length;i++){
-      const f=files[i],id=session.files[i].id;
-      if(session.completed[i])continue;
-      for(let n=session.next[i];n<=session.files[i].parts;n++){
-        const part=f.slice((n-1)*session.partSize,Math.min(n*session.partSize,f.size));
-        await request('/api/part?file='+encodeURIComponent(id)+'&part='+n,{method:'PUT',headers,body:part},2);
-        session.next[i]=n+1;doneBytes+=part.size;showProgress(total);
+    do{
+      const batch=files.slice(batchOffset,batchOffset+(config.manifestBatchSize||20));
+      if(!session){
+        if(batchOffset>0||!challenge){const ticket=await request('/api/ticket',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});challenge=ticket.ticket;}
+        const data={name:$('name').value,story:batchOffset===0?$('story').value:'',consent:$('consent').checked,lang,challenge,files:batch.map(f=>({name:f.name,type:f.type,size:f.size,context:contexts.get(f)||{}}))};
+        const result=await request('/api/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+        session={...result,next:batch.map(()=>1),completed:batch.map(()=>false)};
       }
-      await request('/api/complete-file?file='+encodeURIComponent(id),{method:'POST',headers},2);
-      session.completed[i]=true;
-    }
-    await request('/api/finish',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({id:session.id})},2);
+      showProgress(total);
+      const headers={Authorization:'Bearer '+session.token};
+      for(let i=0;i<batch.length;i++){
+        const f=batch[i],id=session.files[i].id;
+        if(session.completed[i])continue;
+        for(let n=session.next[i];n<=session.files[i].parts;n++){
+          const part=f.slice((n-1)*session.partSize,Math.min(n*session.partSize,f.size));
+          await request('/api/part?file='+encodeURIComponent(id)+'&part='+n,{method:'PUT',headers,body:part},2);
+          session.next[i]=n+1;doneBytes+=part.size;showProgress(total);
+        }
+        await request('/api/complete-file?file='+encodeURIComponent(id),{method:'POST',headers},2);
+        session.completed[i]=true;
+      }
+      await request('/api/finish',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({id:session.id})},2);
+      batchOffset+=batch.length;session=null;
+    }while(batchOffset<files.length);
+    batchOffset=0;doneBytes=0;
     session=null;$('memoryForm').hidden=true;$('thankYou').hidden=false;$('thankYou').scrollIntoView({block:'center'});files=[];contexts.clear();expanded.clear();mediaFiles.clear();setStatus('');
   }catch(e){
     const key=Object.hasOwn(copy.en,e.message)?e.message:'try_again';
     setStatus(session&&!['expired','storage_full'].includes(key)?'try_again':key);
-    if(!session){freeze(false);resetChallenge();}
-  }finally{busy=false;freeze(!!session);updateSubmit();}
+    if(!session&&!batchOffset){freeze(false);resetChallenge();}else if(!session){challenge='';}
+  }finally{busy=false;freeze(!!session||batchOffset>0);updateSubmit();}
 });
 $('again').onclick=()=>{
-  session=null;files=[];contexts.clear();expanded.clear();mediaFiles.clear();doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('progress').hidden=true;freeze(false);setStatus('');resetChallenge();window.scrollTo(0,0);
+  session=null;batchOffset=0;files=[];contexts.clear();expanded.clear();mediaFiles.clear();doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('progress').hidden=true;freeze(false);setStatus('');resetChallenge();window.scrollTo(0,0);
 };
-window.addEventListener('beforeunload',e=>{if(busy||session){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(busy||session||batchOffset){e.preventDefault();e.returnValue='';}});
 setLanguage(lang);setup();

@@ -234,4 +234,21 @@ $('sortMontage').onclick=async()=>{
     await montageAction({action:'order',album_id:albumId,items:ids.map(id=>id.startsWith('f:')?sorted[i++]:id)});renderArchive();
   }catch{$('archiveStatus').textContent='Unable to arrange memories.';}finally{button.disabled=false;}
 };
+$('storageSettings').onclick=async()=>{
+  const dialog=node('dialog',undefined,'album-dialog storage-dialog'),body=node('div'),close=node('button','Done','small-button');close.onclick=()=>dialog.close();dialog.append(node('h2','Storage & cleanup'),body,close);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
+  const size=bytes=>bytes>=1e9?(bytes/1e9).toFixed(2)+' GB':(bytes/1e6).toFixed(1)+' MB';
+  async function refresh(){
+    body.replaceChildren(node('p','Checking storage…','meta'));
+    try{
+      const res=await fetch('/api/family/storage',{cache:'no-store'});if(!res.ok)throw Error();const data=await res.json();
+      body.replaceChildren(node('h3',size(data.used)+' of '+size(data.budget)),node('p','Estimated monthly storage at current usage: +data.estimatedMonthlyStorage.toFixed(2),'meta'),node('p','Reserved including unfinished uploads: '+size(data.reserved),'meta'));
+      const meter=node('progress');meter.max=data.budget;meter.value=data.used;body.append(meter);
+      for(const item of data.totals)body.append(node('p',item.category+' · '+item.count+' files · '+size(item.bytes),'meta'));
+      const backup=node('a','Download complete backup','small-button');backup.href='/api/family/export?scope=all';body.append(backup,node('h3','Largest files'));
+      for(const f of data.largest){const row=node('div',undefined,'storage-row'),info=node('div');info.append(node('strong',f.name),node('p',size(f.size)+' · '+(f.contributor||'Anonymous')+(f.trashed?' · In Trash':''),'meta'));const button=node('button',f.trashed?'Restore':'Move to Trash','small-button');button.onclick=async()=>{if(!f.trashed&&!confirm('Move this file to Trash? The original will be retained.'))return;button.disabled=true;try{await saveMemory(f,'trash',!f.trashed);reloadSearch();await refresh();}catch{button.disabled=false;body.append(node('p','Unable to save. Please try again.','meta'));}};const download=node('a','Download original');download.href='/api/family/media/'+encodeURIComponent(f.id)+'?download=1';info.append(download);row.append(info,button);body.append(row);}
+      body.append(node('p','Trash is recoverable and still counts toward storage. Permanent deletion and duplicate review are being added separately.','meta'));
+    }catch{body.replaceChildren(node('p','Unable to load storage details. Please try again.','meta'));}
+  }
+  refresh();
+};
 load();

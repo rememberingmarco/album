@@ -118,6 +118,8 @@ test('optional per-file context survives upload, completion and authorized expor
   const download=await req('/api/family/media/'+file.id+'?download=1','GET',undefined,familyAuth);
   assert.equal(download.status,200);
   assert.deepEqual(new Uint8Array(await download.arrayBuffer()),new Uint8Array([1,1,1]));
+  assert.equal((await req('/api/family/storage')).status,401);
+  const storage=await (await req('/api/family/storage','GET',undefined,familyAuth)).json();assert.equal(storage.budget,250_000_000_000);assert.ok(storage.used>=6);assert.ok(storage.largest.some(f=>f.id===file.id));
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });

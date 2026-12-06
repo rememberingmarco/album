@@ -58,7 +58,7 @@ for(let attempt=0;attempt<12;attempt++){
 }
 assert.equal(status?.enabled,true,'Live configuration did not become ready.');
 assert.equal(status.verification,'first-party','First-party admission missing.');
-assert.equal(status.mediaContext,true,'Live backend does not support memory context.');
+assert.equal(status.storageBudgetBytes,250_000_000_000);assert.ok(status.maxFile>1_000_000_000);assert.equal(status.mediaContext,true,'Live backend does not support memory context.');
 const client=await fetch(origin+'/app.js');
 assert.equal(client.status,200);
 const clientText=await client.text();assert.ok(clientText.includes('When was this taken?'));assert.ok(clientText.includes('Who is in this photo?'));assert.equal(status.peopleContext,true);
@@ -84,7 +84,7 @@ console.log('Approved full-resolution preview, original-image circular hero and 
 const home=await fetch(origin);
 assert.equal(home.status,200);
 assert.match(await home.text(),/Marco Arango/);
-for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/album-export','/api/family/montage','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
+for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/storage','/api/family/album-export','/api/family/montage','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
   const r=await fetch(origin+path,{redirect:'manual'});
   assert.equal(r.status,401,'Private route must reject anonymous access: '+path);
 }
