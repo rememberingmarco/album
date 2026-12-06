@@ -33,7 +33,7 @@ function makeMedia(){
       objects.set(key,bytes);uploads.delete(id);return {size};
     },async abort(){uploads.delete(id);}};
   }
-  return {async createMultipartUpload(key){const id=crypto.randomUUID();uploads.set(id,new Map());return resume(key,id);},resumeMultipartUpload:resume,async delete(key){objects.delete(key);},async head(key){return objects.has(key)?{size:objects.get(key).length}:null;},async get(key){const b=objects.get(key);return b?{size:b.length,body:b}:null;}};
+  return {async createMultipartUpload(key){const id=crypto.randomUUID();uploads.set(id,new Map());return resume(key,id);},resumeMultipartUpload:resume,async put(key,bytes){objects.set(key,new Uint8Array(bytes));},async delete(key){objects.delete(key);},async head(key){return objects.has(key)?{size:objects.get(key).length}:null;},async get(key){const b=objects.get(key);return b?{size:b.length,body:b}:null;}};
 }
 test('optional per-file context survives upload, completion and authorized export while older files remain intact',async t=>{
   const sqlite=new DatabaseSync(':memory:');
@@ -158,6 +158,15 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await saveDraft({draft:{...galleryDraft,gallery:[file.id]},revision:2})).status,400);
   assert.equal((await saveDraft({draft:{...galleryDraft,gallery:['oldfile','oldfile']},revision:2})).status,400);
   assert.equal((await saveDraft({draft:{...galleryDraft,coverPosition:'invalid'},revision:2})).status,400);
+  assert.equal((await req('/family-photo-editor.js')).status,401);
+  const png=new Uint8Array([137,80,78,71,13,10,26,10,1,2,3,4,5]);
+  const editReq=(auth)=>worker.fetch(new Request(origin+'/api/family/photo-edit?original=oldfile',{method:'POST',headers:{Origin:origin,'Content-Type':'image/png',...(auth?{Authorization:auth}:{})},body:png}),env);
+  assert.equal((await editReq()).status,401);
+  const editedPhoto=await editReq(familyAuth);assert.equal(editedPhoto.status,200,await editedPhoto.clone().text());
+  const editedId=(await editedPhoto.json()).id;
+  assert.equal(sqlite.prepare('SELECT original_id FROM photo_edits WHERE file_id=?').get(editedId).original_id,'oldfile');
+  assert.equal(sqlite.prepare('SELECT state FROM files WHERE id=?').get('oldfile').state,'complete');
+  assert.equal(sqlite.prepare('SELECT reserved FROM submissions WHERE id=?').get('old').reserved,14);
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });

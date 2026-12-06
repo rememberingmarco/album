@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "check": "node --check src/worker.js && node --check public/app.js && node --check public/family.js && node --check src/memorial.js && node --check public/family-memorial.js"
+    "check": "node --check src/worker.js && node --check public/app.js && node --check public/family.js && node --check src/memorial.js && node --check public/family-memorial.js && node --check public/family-photo-editor.js"
   },
   "devDependencies": {
     "wrangler": "^4.68.0"

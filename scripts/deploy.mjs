@@ -1,4 +1,4 @@
-import {readFileSync,writeFileSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 
@@ -41,6 +41,14 @@ if(widget){
 assert.ok(widget.sitekey&&widget.secret,'Turnstile credentials missing.');
 console.log('::add-mask::'+widget.secret);
 console.log('Turnstile configured for the intended hostname.');
+// Download the pinned upstream MIT browser bundle at build time, never on a family device.
+const editorBundle=await fetch('https://scaleflex.cloudimg.io/v7/plugins/filerobot-image-editor/4.8.1/filerobot-image-editor.min.js');
+assert.ok(editorBundle.ok,'Pinned photo editor bundle unavailable');
+const editorBytes=Buffer.from(await editorBundle.arrayBuffer());
+assert.ok(editorBytes.length>100000&&editorBytes.toString('utf8',0,1000).includes('<html')===false,'Invalid editor bundle');
+mkdirSync('public/vendor',{recursive:true});writeFileSync('public/vendor/filerobot-image-editor.min.js',editorBytes);
+const license=await fetch('https://raw.githubusercontent.com/scaleflex/filerobot-image-editor/v4.8.1/LICENSE');
+assert.ok(license.ok,'Editor license unavailable');writeFileSync('public/vendor/FILEROBOT-LICENSE.txt',await license.text());
 execFileSync('npx',['--no-install','wrangler','deploy'],{stdio:'inherit',env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
 try{await api('/workers/scripts/'+worker+'/secrets-bulk','PATCH',{secrets:{
   TURNSTILE_SITE_KEY:{name:'TURNSTILE_SITE_KEY',type:'secret_text',text:widget.sitekey},
@@ -84,7 +92,7 @@ console.log('Approved full-resolution preview, original-image circular hero and 
 const home=await fetch(origin);
 assert.equal(home.status,200);
 assert.match(await home.text(),/Marco Arango/);
-for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/storage','/api/family/delete','/api/family/duplicates','/family-memorial.html','/family-memorial.js','/api/family/memorial','/api/family/memorial-photos','/api/family/album-export','/api/family/montage','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
+for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/storage','/api/family/delete','/api/family/duplicates','/api/family/photo-edit','/family-photo-editor.js','/vendor/filerobot-image-editor.min.js','/family-memorial.html','/family-memorial.js','/api/family/memorial','/api/family/memorial-photos','/api/family/album-export','/api/family/montage','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
   const r=await fetch(origin+path,{redirect:'manual'});
   assert.equal(r.status,401,'Private route must reject anonymous access: '+path);
 }
@@ -112,3 +120,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Private memorial draft editor; public gathering page unchanged.
 
 // Memorial draft gallery selection, ordering and framing.
+
+// Open-source photo editor integration.
