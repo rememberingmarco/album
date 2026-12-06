@@ -7,9 +7,9 @@ const MAX_AGE = 48 * 3600 * 1000;
 const allowed = new Set([
   'image/jpeg','image/png','image/gif','image/webp','image/heic','image/heif','image/avif','image/bmp',
   'video/mp4','video/quicktime','video/webm','video/3gpp','video/mpeg','video/x-msvideo',
-  'audio/mpeg','audio/mp4','audio/aac','audio/wav','audio/x-wav','audio/ogg','audio/webm','audio/flac','audio/x-m4a','audio/3gpp'
+  'audio/mpeg','audio/mp4','audio/aac','audio/wav','audio/x-wav','audio/ogg','audio/webm','audio/flac','audio/x-m4a','audio/x-caf','audio/3gpp'
 ]);
-const extTypes = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',heic:'image/heic',heif:'image/heif',avif:'image/avif',bmp:'image/bmp',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',m4v:'video/mp4',mpg:'video/mpeg',avi:'video/x-msvideo',mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',caf:'audio/x-m4a','3gp':'video/3gpp'};
+const extTypes = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',heic:'image/heic',heif:'image/heif',avif:'image/avif',bmp:'image/bmp',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm',m4v:'video/mp4',mpg:'video/mpeg',avi:'video/x-msvideo',mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',wav:'audio/wav',ogg:'audio/ogg',flac:'audio/flac',caf:'audio/x-caf',opus:'audio/ogg','3gp':'video/3gpp'};
 const security = {
   'Cache-Control':'no-store',
   'X-Content-Type-Options':'nosniff',
@@ -103,6 +103,7 @@ async function uploadPart(req,env,url){
   requireThat(Number.isInteger(n)&&n>=1&&n<=Math.ceil(f.size/PART),'invalid_request');
   if(f.state==='complete')return json({ok:true});
   requireThat(f.state==='pending','expired',409);
+  if(await first(env,'SELECT number FROM parts WHERE file_id=? AND number=?',id,n))return json({ok:true});
   const expected=Math.min(PART,f.size-(n-1)*PART);
   const body=await bounded(req,expected);requireThat(body.byteLength===expected,'invalid_size');
   let uploadId=f.upload_id;
@@ -146,7 +147,9 @@ async function familyList(env,url){
   const offset=Math.max(0,Math.min(1000000,Number(url.searchParams.get('offset'))||0));
   const rows=await all(env,"SELECT id,name,story,consent,lang,status,created FROM submissions WHERE status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete') ORDER BY created DESC,id DESC LIMIT 51 OFFSET ?",Math.floor(offset));
   const more=rows.length>50;const submissions=rows.slice(0,50);
-  for(const s of submissions)s.files=await all(env,"SELECT id,name,mime,size FROM files WHERE submission_id=? AND state='complete' ORDER BY id",s.id);
+  const ids=submissions.map(s=>s.id);
+  const media=ids.length?await all(env,"SELECT id,submission_id,name,mime,size FROM files WHERE state='complete' AND submission_id IN ("+ids.map(()=>'?').join(',')+") ORDER BY id",...ids):[];
+  for(const s of submissions)s.files=media.filter(f=>f.submission_id===s.id).map(({submission_id,...f})=>f);
   return json({submissions,more});
 }
 async function media(req,env,url){
@@ -207,7 +210,7 @@ export default {
         return json({error:'not_found'},404);
       }
       if(!['GET','HEAD'].includes(req.method))return response('Method not allowed',405);
-      const path=p==='/family'||p==='/family/'?'/family.html':p;
+      const path=p==='/'?'/index.html':p==='/family'||p==='/family/'?'/family.html':p;
       const asset=await env.ASSETS.fetch(new Request(new URL(path,url.origin),{method:req.method}));
       const headers=new Headers(asset.headers);for(const [k,v] of Object.entries(security))headers.set(k,v);
       return new Response(asset.body,{status:asset.status,headers});
