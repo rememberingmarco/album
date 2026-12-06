@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/isolated-acceptance.yml']
+    paths: ['.github/workflows/isolated-acceptance.yml', 'scripts/isolated-acceptance.mjs']
 permissions:
   contents: read
 jobs:
