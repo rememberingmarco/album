@@ -1,0 +1,65 @@
+name: MarcoForever end-to-end audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/site-audit.yml'
+      - 'scripts/production-audit.mjs'
+      - 'scripts/isolated-acceptance.mjs'
+      - 'scripts/isolated-portal.mjs'
+      - 'scripts/prepare-photo-editor.mjs'
+      - 'scripts/verify-family-backup.py'
+      - 'scripts/verify-isolated-restore.mjs'
+      - 'test/**'
+      - 'tests/**'
+      - 'src/**'
+      - 'public/**'
+      - 'package.json'
+      - 'wrangler.jsonc'
+permissions:
+  contents: read
+jobs:
+  source-and-production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm run check && node --test
+      - run: node scripts/production-audit.mjs
+
+  desktop-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+      - run: npm install --no-save --no-audit --no-fund playwright@1.65.2 && npx playwright install --with-deps chromium
+      - run: node scripts/prepare-photo-editor.mjs
+      - run: node scripts/isolated-acceptance.mjs --photo-editor --backup
+
+  iphone-profile:
+    name: iPhone profile on Safari WebKit
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: command -v ffmpeg || brew install ffmpeg
+      - run: npm install --no-save --no-audit --no-fund playwright@1.65.2 && npx playwright install webkit
+      - run: node scripts/prepare-photo-decoder.mjs
+      - run: node scripts/prepare-photo-editor.mjs
+      - run: node scripts/isolated-acceptance.mjs --webkit
