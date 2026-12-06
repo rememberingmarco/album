@@ -253,6 +253,10 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await req('/memorial-photo/oldfile')).status,404);
   assert.doesNotMatch(await (await req('/')).text(),/memorial-photo\/oldfile/);
   assert.equal((await publish({action:'gathering',expected_live:version,confirmed:true})).status,200);
+  assert.equal((await req('/api/family/similarity')).status,401);
+  const sim=await req('/api/family/similarity','POST',JSON.stringify({file_id:'oldfile',visual_hash:'123456789abcdef0'}),familyAuth);assert.equal(sim.status,200,await sim.clone().text());
+  const similar=await (await req('/api/family/similarity','GET',undefined,familyAuth)).json();assert.equal(similar.photos.find(f=>f.id==='oldfile').visual_hash,'123456789abcdef0');
+  assert.equal((await req('/api/family/similarity','POST',JSON.stringify({file_id:'oldfile',visual_hash:'bad'}),familyAuth)).status,400);
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });

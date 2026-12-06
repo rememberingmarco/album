@@ -48,6 +48,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_draft (id INTEGER PRIMARY KEY CHECK(id=1),content TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS import_album_paths (job_id TEXT NOT NULL, path TEXT NOT NULL, album_id TEXT NOT NULL, PRIMARY KEY(job_id,path), FOREIGN KEY(album_id) REFERENCES family_albums(id) ON DELETE CASCADE)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_edits (file_id TEXT PRIMARY KEY, original_id TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id), FOREIGN KEY(original_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_similarity (file_id TEXT PRIMARY KEY,visual_hash TEXT NOT NULL,FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_fingerprints (file_id TEXT PRIMARY KEY, digest TEXT NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_daily (day TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_visual_index (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'pending', updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
@@ -314,6 +315,7 @@ async function permanentlyDelete(req,env,url){
     db(env,'DELETE FROM montage_order WHERE item_id=?','f:'+f.id),
     db(env,'DELETE FROM memory_visual_index WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_fingerprints WHERE file_id=?',f.id),
+    db(env,'DELETE FROM photo_similarity WHERE file_id=?',f.id),
     db(env,'DELETE FROM memorial_photo_permission WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_people WHERE file_id=?',f.id),
     db(env,'DELETE FROM file_context WHERE file_id=?',f.id),
@@ -346,6 +348,17 @@ async function duplicateReview(req,env,url){
   const digest=Array.from(new Uint8Array(await stream.digest),n=>n.toString(16).padStart(2,'0')).join('');
   await run(env,"INSERT OR IGNORE INTO memory_fingerprints(file_id,digest) SELECT ?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=? AND state='complete')",f.id,digest,f.id);
   return json({ok:true});
+}
+async function similarityReview(req,env,url){
+ if(req.method==='GET'){
+  const photos=await all(env,"SELECT f.id,f.name,f.size,s.name AS contributor,p.visual_hash FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN photo_similarity p ON p.file_id=f.id WHERE f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 ORDER BY f.id");
+  return json({photos});
+ }
+ requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+ const data=await readJson(req);
+ requireThat(typeof data.file_id==='string'&&typeof data.visual_hash==='string'&&/^[0-9a-f]{16}$/.test(data.visual_hash),'invalid_request');
+ const result=await run(env,"INSERT INTO photo_similarity(file_id,visual_hash) SELECT f.id,? FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 ON CONFLICT(file_id) DO UPDATE SET visual_hash=excluded.visual_hash",data.visual_hash,data.file_id);
+ requireThat(result.meta.changes===1,'not_found',404);return json({ok:true});
 }
 async function storageStatus(env){
   const totals=await all(env,"SELECT CASE WHEN COALESCE(m.trashed,0)=1 THEN 'trash' WHEN f.mime LIKE 'image/%' THEN 'photos' WHEN f.mime LIKE 'video/%' THEN 'videos' ELSE 'recordings' END AS category,COUNT(*) AS count,COALESCE(SUM(f.size),0) AS bytes FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state IN ('complete','deleting') GROUP BY 1");
@@ -731,7 +744,7 @@ export default {
     const url=new URL(req.url),p=url.pathname;
     if(url.protocol==='http:'&&['marcoforever.com','www.marcoforever.com','album.marcoarango1986.workers.dev'].includes(url.hostname)){url.protocol='https:';return new Response(null,{status:308,headers:{Location:url.href,'Cache-Control':'no-store'}});}
     try{
-      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-editor.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
+      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p.startsWith('/memorial-photo/')&&req.method==='GET'){await ready(env);return await publicMemorialPhoto(env,p.split('/').pop());}
       if(p==='/'&&req.method==='GET'){let live=null;try{await ready(env);live=await liveMemorial(env);}catch{/* Keep the gathering page available if the publication database is unavailable. Never expose private records. */}if(live&&live.draft.mode!=='gathering'){const allowed=await allowedMemorialPhotos(env,live.draft);return response(renderMemorial(live.draft,allowed),200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy'].replace("frame-src 'none'","frame-src https://www.youtube-nocookie.com")});}}
@@ -752,6 +765,7 @@ export default {
         if(p==='/api/family/import-organize')return await importOrganize(req,env,url);
         if(p==='/api/family/import'&&req.method==='POST'){requireThat(req.headers.get('Origin')===url.origin,'unauthorized',403);return await start(req,env,true);}
         if(p==='/api/family/delete')return await permanentlyDelete(req,env,url);
+        if(p==='/api/family/similarity')return await similarityReview(req,env,url);
         if(p==='/api/family/duplicates')return await duplicateReview(req,env,url);
         if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);
         if(p==='/api/family/photo-edit')return await photoEdit(req,env,url);
