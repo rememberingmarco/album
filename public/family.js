@@ -247,7 +247,7 @@ $('storageSettings').onclick=async()=>{
     body.replaceChildren(node('p','Checking storage…','meta'));
     try{
       const res=await fetch('/api/family/storage',{cache:'no-store'});if(!res.ok)throw Error();const data=await res.json();
-      body.replaceChildren(node('h3',size(data.used)+' of '+size(data.budget)),node('p','Estimated monthly storage at current usage: +data.estimatedMonthlyStorage.toFixed(2),'meta'),node('p','Reserved including unfinished uploads: '+size(data.reserved),'meta'));
+      body.replaceChildren(node('h3',size(data.used)+' of '+size(data.budget)),node('p','Estimated monthly storage at current usage: '+new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(data.estimatedMonthlyStorage),'meta'),node('p','Reserved including unfinished uploads: '+size(data.reserved),'meta'));
       const meter=node('progress');meter.max=data.budget;meter.value=data.used;body.append(meter);
       for(const item of data.totals)body.append(node('p',item.category+' · '+item.count+' files · '+size(item.bytes),'meta'));
       const backup=node('a','Download complete backup','small-button');backup.href='/api/family/export?scope=all';body.append(backup,node('h3','Largest files'));
