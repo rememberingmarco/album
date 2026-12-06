@@ -1,8 +1,9 @@
 import {chromium,devices,webkit} from 'playwright';
 import {execFileSync} from 'node:child_process';
-import {readFileSync,cpSync,mkdirSync} from 'node:fs';
+import {readFileSync,cpSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
+import {captureDateImages} from '../test/fixtures/capture-date-images.mjs';
 import {startIsolatedPortal} from './isolated-portal.mjs';
 
 const safari=process.argv.includes('--webkit');
@@ -10,7 +11,8 @@ const iphone=devices['iPhone 15'];
 const {origin,password,temp,stop,auth}=await startIsolatedPortal();
 let browser;
 try{
- const photo=join(temp,'qa.png'),video=join(temp,'qa.mp4'),audio=join(temp,'qa.wav');
+ const photo=join(temp,'qa.png'),video=join(temp,'qa.mp4'),audio=join(temp,'qa.wav'),heic=join(temp,'qa.heic');
+ if(safari)writeFileSync(heic,Buffer.from(captureDateImages.heic,'base64'));
  execFileSync('ffmpeg',['-y','-f','lavfi','-i','color=c=blue:s=320x240:d=1','-frames:v','1','-threads','1',photo],{stdio:'ignore'});
  execFileSync('ffmpeg',['-y','-f','lavfi','-i','testsrc=size=320x240:rate=15','-t','2','-c:v','libx264','-pix_fmt','yuv420p',video],{stdio:'ignore'});
  execFileSync('ffmpeg',['-y','-f','lavfi','-i','sine=frequency=440:duration=1',audio],{stdio:'ignore'});
@@ -24,7 +26,7 @@ try{
  await page.goto(origin);
  await page.locator('#name').fill('Isolated QA');
  await page.locator('#story').fill('Synthetic memory');
- await page.locator('#photos').setInputFiles([photo,video]);
+ await page.locator('#photos').setInputFiles(safari?[photo,video,heic]:[photo,video]);
  await page.locator('#audio').setInputFiles(audio);
  const details=page.locator('.file-context').first();
  await details.locator('input').nth(0).fill('Summer 2015');
@@ -34,7 +36,7 @@ try{
  await details.locator('textarea').fill('Synthetic description');
  await page.locator('#es').click();assert.equal(await page.locator('.file-context input').first().inputValue(),'Summer 2015');
  await page.locator('#en').click();
- const expectedFiles=safari?3:4;
+ const expectedFiles=4;
  if(!safari){
    await page.locator('#record').click();
    await page.waitForTimeout(1200);
@@ -45,7 +47,7 @@ try{
  await page.locator('#submit').click();
  await page.locator('#thankYou').waitFor({state:'visible',timeout:60000});
  console.log(safari
-   ? 'PASS: iPhone-profile WebKit submitted photo, video, audio and bilingual context'
+   ? 'PASS: iPhone-profile WebKit submitted PNG and HEIC photos, video, audio and bilingual context'
    : 'PASS: complete browser submission with photo, video, uploaded audio, recorded audio and context');
  assert.equal((await fetch(origin+'/api/family')).status,401);
  const response=await fetch(origin+'/api/family',{headers:auth});assert.equal(response.status,200);
@@ -57,7 +59,7 @@ try{
    assert.equal((await fetch(url)).status,401);
    const r=await fetch(url+'?download=1',{headers:auth});assert.equal(r.status,200);
    const bytes=Buffer.from(await r.arrayBuffer());assert.equal(bytes.length,f.size);
-   const original={'qa.png':photo,'qa.mp4':video,'qa.wav':audio}[f.name];if(original)assert.deepEqual(bytes,readFileSync(original));
+   const original={'qa.png':photo,'qa.mp4':video,'qa.wav':audio,'qa.heic':heic}[f.name];if(original)assert.deepEqual(bytes,readFileSync(original));
  }
  console.log('PASS: authenticated archive, original-byte downloads, metadata and anonymous denial');
  const family=await browser.newContext({...iphone,httpCredentials:{username:'family',password,origin}});
@@ -65,6 +67,12 @@ try{
  await gallery.locator('.memory-tile').first().waitFor();assert.equal(await gallery.locator('.media-item').count(),expectedFiles);
  await gallery.getByRole('button',{name:'Open qa.png'}).click();
  assert.match(await gallery.locator('.archive-context').innerText(),/Summer 2015/);
+ if(safari){
+   await gallery.getByRole('button',{name:'Close',exact:true}).click();
+   await gallery.getByRole('button',{name:'Open qa.heic'}).click();
+   await gallery.waitForFunction(()=>document.querySelector('.memory-viewer[open] img.viewer-media')?.naturalWidth>0);
+   console.log('PASS: iPhone-profile WebKit displays the HEIC in the private viewer');
+ }
  console.log('PASS: private family gallery renders all submitted media and viewer context');
 
  const directory=join(temp,'Recovered family photos'),child=join(directory,'Childhood');

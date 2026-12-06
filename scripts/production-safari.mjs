@@ -15,7 +15,9 @@ assert.equal(authenticated.status,200,'Production rejected the supplied family c
 const archive=await authenticated.json();
 assert.ok(Array.isArray(archive.submissions),'The authenticated archive must return submissions.');
 
+console.log('PASS: production credential accepted by the archive API and anonymous access denied.');
 const browser=await webkit.launch();
+let stage='browser setup';
 try{
   const context=await browser.newContext({
     ...devices['iPhone 15'],
@@ -32,26 +34,37 @@ try{
     return route.continue();
   });
   const page=await context.newPage();
-  assert.equal((await page.goto(origin+'/family'))?.status(),200,'The signed-in Safari page did not load.');
+  stage='family page';
+  const familyStatus=(await page.goto(origin+'/family'))?.status();
+  if(familyStatus!==200){
+    console.error('Family page HTTP status: '+(familyStatus||'unavailable'));
+    throw Error('The signed-in Safari page did not load.');
+  }
   await page.getByRole('button',{name:'All Memories'}).waitFor();
+  stage='archive results';
   await page.waitForFunction(()=>/^(\d+ memories|\d+ stories)$/.test(document.querySelector('#archiveStatus')?.textContent||''));
   const tiles=page.locator('.memory-tile');
   if(await tiles.count()){
+    stage='archive viewer';
     await tiles.first().click();
     await page.locator('.memory-viewer[open]').waitFor();
     await page.getByRole('button',{name:'Close',exact:true}).click();
   }
   for(const view of ['Timeline','Favorites','Albums','Montage','All Memories']){
+    stage=view+' view';
     const button=page.getByRole('button',{name:view,exact:true});
     await button.click();
-    assert.equal(await button.getAttribute('aria-pressed'),'true');
+    await page.waitForFunction(view=>[...document.querySelectorAll('nav button')].some(button=>button.textContent===view&&button.getAttribute('aria-pressed')==='true'),view);
   }
+  stage='private import';
   assert.equal((await page.goto(origin+'/family-import.html'))?.status(),200,'The private importer did not open.');
   await page.locator('#importForm').waitFor();
+  stage='private memorial draft';
   assert.equal((await page.goto(origin+'/family-memorial.html'))?.status(),200,'The private memorial editor did not open.');
   await page.getByText('Private draft ready.',{exact:true}).waitFor();
   const firstFile=archive.submissions.flatMap(submission=>submission.files||[]).find(file=>file.size>0&&!file.trashed);
   if(firstFile){
+    stage='original range';
     const end=Math.min(31,firstFile.size-1);
     const response=await fetch(origin+'/api/family/media/'+encodeURIComponent(firstFile.id)+'?download=1',{
       headers:{Authorization:authorization,Range:'bytes=0-'+end},redirect:'error'
@@ -61,6 +74,6 @@ try{
   }
   console.log('PASS: signed-in production iPhone-profile WebKit, archive viewer and navigation, private importer, memorial draft and original access.');
 }catch{
-  console.error('Signed-in Safari acceptance failed. Browser details are suppressed to keep the family archive private.');
+  console.error('Signed-in Safari acceptance failed at '+stage+'. Browser details are suppressed to keep the family archive private.');
   process.exitCode=1;
 }finally{await browser.close();}

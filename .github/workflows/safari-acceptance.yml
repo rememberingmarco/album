@@ -7,6 +7,7 @@ on:
       - '.github/workflows/safari-acceptance.yml'
       - 'scripts/*safari*.mjs'
       - 'scripts/isolated-*.mjs'
+      - 'test/fixtures/capture-date-images.mjs'
       - 'public/**'
       - 'src/**'
       - 'package.json'
@@ -27,6 +28,7 @@ jobs:
           node-version: '22'
       - run: command -v ffmpeg || brew install ffmpeg
       - run: npm install --no-save --no-audit --no-fund playwright@1.65.2 && npx playwright install webkit
+      - run: node scripts/prepare-photo-decoder.mjs
       - run: node scripts/isolated-acceptance.mjs --webkit
   ios-simulator:
     name: Safari on the Apple iPhone Simulator
