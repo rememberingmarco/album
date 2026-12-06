@@ -19,9 +19,9 @@ const secretName='FAMILY_PASSWORD_HASH';
 const provider='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/album';
 const legacyName='FAMILY_PASSWORD';
 const authValue=password=>Buffer.from('family:'+password,'utf8').toString('base64');
-async function status(password){
+async function status(password,path='/family'){
   const headers=password?{Authorization:'Basic '+authValue(password)}:{};
-  const response=await fetch(origin+'/family',{headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000)});
+  const response=await fetch(origin+path,{headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000)});
   await response.body?.cancel();
   return response.status;
 }
@@ -66,7 +66,17 @@ async function verify(accepted,rejected){
   return false;
 }
 
+async function verifyArchive(){
+  if(await status(nextPassword,'/api/family')!==200||await status(previousPassword,'/api/family')!==401||await status(undefined,'/api/family')!==401){
+    throw Error('The private archive API did not confirm the credential switch.');
+  }
+  const config=await fetch(origin+'/api/config',{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000)});
+  if(!config.ok||(await config.json()).enabled!==true)throw Error('The public contribution flow did not report ready.');
+  console.log('PASS: private archive authorization and public contribution readiness verified.');
+}
+
 if(await accessMatches(nextPassword,previousPassword)){
+  await verifyArchive();
   console.log('PASS: production already accepts the replacement password and denies the previous password and anonymous access.');
   process.exit(0);
 }
@@ -97,4 +107,5 @@ try{
   if(!await verify(previousPassword,nextPassword))throw Error('Password rotation failed and restoring the previous password could not be verified.');
   throw Error('Password rotation failed. The previous password was restored and verified.');
 }
+await verifyArchive();
 console.log('PASS: production accepts the replacement password and denies both the previous password and anonymous access.');
