@@ -97,6 +97,14 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal(sqlite.prepare('SELECT parent_id FROM family_albums WHERE id=?').get(child).parent_id,null);
   assert.ok(sqlite.prepare('SELECT id FROM files WHERE id=?').get(file.id));
   assert.ok(sqlite.prepare('SELECT file_id FROM family_album_files WHERE album_id=? AND file_id=?').get(child,file.id));
+  const montage=await req('/api/family/montage','GET',undefined,familyAuth);
+  assert.equal(montage.status,200);
+  const montageId=(await montage.json()).id;
+  assert.equal((await albumPost({action:'remove_album',album_id:montageId})).status,409);
+  const chapter=(await (await albumPost({action:'create',name:'Opening',parent_id:montageId})).json()).id;
+  assert.equal((await req('/api/family/montage','POST',JSON.stringify({action:'add',album_id:chapter,file_id:file.id}),familyAuth)).status,200);
+  assert.equal((await req('/api/family/montage','POST',JSON.stringify({action:'order',album_id:montageId,items:['a:'+chapter]}),familyAuth)).status,200);
+  assert.equal((await req('/api/family/montage-export')).status,401);
   const download=await req('/api/family/media/'+file.id+'?download=1','GET',undefined,familyAuth);
   assert.equal(download.status,200);
   assert.deepEqual(new Uint8Array(await download.arrayBuffer()),new Uint8Array([1,1,1]));

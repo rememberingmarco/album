@@ -40,6 +40,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_people (file_id TEXT PRIMARY KEY, contributed TEXT NOT NULL DEFAULT '', family_override TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_albums (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES family_albums(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS montage_order (album_id TEXT NOT NULL, item_id TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(album_id,item_id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_covers (album_id TEXT PRIMARY KEY, file_id TEXT NOT NULL, FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_files (album_id TEXT NOT NULL, file_id TEXT NOT NULL, PRIMARY KEY(album_id,file_id), FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS admission_network_time ON admission(network,created)"),
@@ -216,11 +217,42 @@ async function memoryDetails(req,env,url){
   }else throw new Problem('invalid_request');
   return json({ok:true});
 }
+const MONTAGE='marco-montage';
+async function ensureMontage(env){
+  await run(env,"INSERT OR IGNORE INTO family_albums(id,parent_id,name,created) VALUES(?,NULL,'Memorial Montage',?)",MONTAGE,now());
+}
+async function montageMembers(env,id){
+  return all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT id FROM tree",id);
+}
+async function montageAction(req,env,url){
+  await ensureMontage(env);
+  if(req.method==='GET')return json({id:MONTAGE});
+  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const data=await readJson(req);
+  const tree=await montageMembers(env,MONTAGE),ids=new Set(tree.map(x=>x.id));
+  requireThat(ids.has(data.album_id),'not_found',404);
+  if(data.action==='add'){
+    requireThat(await first(env,"SELECT f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND s.consent=1 AND COALESCE(m.trashed,0)=0",data.file_id),'not_permitted',403);
+    await run(env,'INSERT OR IGNORE INTO family_album_files(album_id,file_id) VALUES(?,?)',data.album_id,data.file_id);
+    return json({ok:true});
+  }
+  if(data.action==='order'){
+    requireThat(Array.isArray(data.items)&&data.items.length<=1000&&new Set(data.items).size===data.items.length&&data.items.every(x=>typeof x==='string'),'invalid_request');
+    const children=await all(env,'SELECT id FROM family_albums WHERE parent_id=?',data.album_id);
+    const files=await all(env,'SELECT file_id AS id FROM family_album_files WHERE album_id=?',data.album_id);
+    const valid=new Set([...children.map(x=>'a:'+x.id),...files.map(x=>'f:'+x.id)]);
+    requireThat(data.items.every(x=>valid.has(x)),'invalid_request');
+    await env.DB.batch([db(env,'DELETE FROM montage_order WHERE album_id=?',data.album_id),...data.items.map((id,i)=>db(env,'INSERT INTO montage_order(album_id,item_id,position) VALUES(?,?,?)',data.album_id,id,i))]);
+    return json({ok:true});
+  }
+  throw new Problem('invalid_request');
+}
 async function albums(req,env,url){
+  await ensureMontage(env);
   if(req.method==='GET'){
     const albums=await all(env,"SELECT a.id,a.parent_id,a.name,a.created,COALESCE((SELECT c.file_id FROM family_album_covers c JOIN family_album_files af ON af.album_id=c.album_id AND af.file_id=c.file_id JOIN files f ON f.id=c.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE c.album_id=a.id AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0),(SELECT af.file_id FROM family_album_files af JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE af.album_id=a.id AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id LIMIT 1)) AS cover_id FROM family_albums a ORDER BY a.created,a.id");
     const memberships=await all(env,'SELECT album_id,file_id FROM family_album_files');
-    return json({albums,memberships});
+    const order=await all(env,'SELECT album_id,item_id,position FROM montage_order ORDER BY position');return json({albums,memberships,order,montage_id:MONTAGE});
   }
   requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
   const data=await readJson(req);
@@ -242,6 +274,7 @@ async function albums(req,env,url){
     return json({ok:true});
   }
   if(data.action==='remove_album'){
+    requireThat(data.album_id!==MONTAGE,'protected_album',409);
     const current=await first(env,'SELECT id,parent_id FROM family_albums WHERE id=?',data.album_id);
     requireThat(current,'not_found',404);
     // Preserve child albums by promoting them; only the chosen album's links disappear.
@@ -254,6 +287,7 @@ async function albums(req,env,url){
     return json({ok:true,parent_id:current.parent_id});
   }
   if(data.action==='rename'||data.action==='move'){
+    requireThat(data.album_id!==MONTAGE,'protected_album',409);
     const current=await first(env,'SELECT id,parent_id,name FROM family_albums WHERE id=?',data.album_id);
     requireThat(current,'not_found',404);
     if(data.action==='rename'){
@@ -262,6 +296,7 @@ async function albums(req,env,url){
       await run(env,'UPDATE family_albums SET name=? WHERE id=?',name,current.id);
     }else{
       const parent=data.parent_id||null;
+      const montageTree=new Set((await montageMembers(env,MONTAGE)).map(a=>a.id));requireThat(montageTree.has(current.id)===montageTree.has(parent),'invalid_parent',409);
       if(parent)requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',parent),'not_found',404);
       // Check and update in a single SQL statement to prevent cycles even under concurrent moves.
       const result=await run(env,"WITH RECURSIVE descendants(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN descendants d ON a.parent_id=d.id) UPDATE family_albums SET parent_id=? WHERE id=? AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM descendants WHERE id=?))",current.id,parent,current.id,parent,parent);
@@ -270,6 +305,7 @@ async function albums(req,env,url){
     return json({ok:true});
   }
   if(data.action==='bulk_add'){
+    requireThat(!(await montageMembers(env,MONTAGE)).some(a=>a.id===data.album_id),'use_montage',409);
     requireThat(Array.isArray(data.file_ids)&&data.file_ids.length>0&&data.file_ids.length<=50&&data.file_ids.every(id=>typeof id==='string'),'invalid_request');
     requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',data.album_id),'not_found',404);
     const ids=[...new Set(data.file_ids)];
@@ -279,6 +315,7 @@ async function albums(req,env,url){
     return json({ok:true});
   }
   if(data.action==='add'||data.action==='remove'){
+    if(data.action==='add')requireThat(!(await montageMembers(env,MONTAGE)).some(a=>a.id===data.album_id),'use_montage',409);
     requireThat(await first(env,'SELECT id FROM family_albums WHERE id=?',data.album_id),'not_found',404);
     requireThat(await first(env,"SELECT id FROM files WHERE id=? AND state='complete'",data.file_id),'not_found',404);
     await run(env,data.action==='add'?'INSERT OR IGNORE INTO family_album_files(album_id,file_id) VALUES(?,?)':'DELETE FROM family_album_files WHERE album_id=? AND file_id=?',data.album_id,data.file_id);
@@ -286,8 +323,26 @@ async function albums(req,env,url){
   }
   throw new Problem('invalid_request');
 }
+async function montageExport(env,url){
+  await ensureMontage(env);
+  const folders=await all(env,"WITH RECURSIVE tree(id,parent_id,name) AS (SELECT id,parent_id,name FROM family_albums WHERE id=? UNION ALL SELECT a.id,a.parent_id,a.name FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT * FROM tree",MONTAGE);
+  const files=await all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT af.album_id,f.id,f.name,f.mime,f.size,f.object_key,s.created,s.name AS contributor,COALESCE(m.approximate_date,c.approximate_date,'') AS approximate_date,COALESCE(m.description,c.description,'') AS description FROM tree JOIN family_album_files af ON af.album_id=tree.id JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id WHERE f.state='complete' AND s.consent=1 AND COALESCE(m.trashed,0)=0 ORDER BY s.created,f.id",MONTAGE);
+  const order=await all(env,'SELECT album_id,item_id,position FROM montage_order');
+  function* walk(id,chapter=[]){
+    const items=[...folders.filter(a=>a.parent_id===id).map(a=>({key:'a:'+a.id,folder:a})),...files.filter(f=>f.album_id===id).map(f=>({key:'f:'+f.id,file:f}))];
+    const positions=new Map(order.filter(o=>o.album_id===id).map(o=>[o.item_id,o.position]));
+    items.sort((a,b)=>(positions.get(a.key)??1e9)-(positions.get(b.key)??1e9));
+    for(const item of items)if(item.folder)yield* walk(item.folder.id,[...chapter,item.folder.name]);else yield {...item.file,chapter};
+  }
+  const sequence=[...walk(MONTAGE)].map((f,i)=>({...f,path:String(i+1).padStart(4,'0')+'_'+safeSegment(f.name)}));
+  async function* entries(){
+    yield textEntry('sequence.json',JSON.stringify(sequence.map(({object_key,...f})=>f),null,2));
+    for(const f of sequence)yield {name:'originals/'+f.path,size:f.size,time:f.created,open:async()=>{const object=await env.MEDIA.get(f.object_key);if(!object||object.size!==f.size)throw Error('Original unavailable');return object.body;}};
+  }
+  return response(zipStream(entries()),200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="marco-montage.zip"'});
+}
 async function albumExport(env,url){
-  const id=url.searchParams.get('id'),scope=url.searchParams.get('scope')||'all';
+  const id=url.searchParams.get('id'),scope=(await montageMembers(env,MONTAGE)).some(a=>a.id===id)?'tribute':url.searchParams.get('scope')||'all';
   requireThat(['all','tribute'].includes(scope),'invalid_request');
   const folders=await all(env,"WITH RECURSIVE tree(id,parent_id,name,depth) AS (SELECT id,parent_id,name,0 FROM family_albums WHERE id=? UNION ALL SELECT a.id,a.parent_id,a.name,t.depth+1 FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT * FROM tree ORDER BY depth,name,id",id);
   requireThat(folders.length,'not_found',404);
@@ -382,6 +437,8 @@ export default {
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
         if(p==='/api/family/album-export'&&req.method==='GET')return await albumExport(env,url);
+        if(p==='/api/family/montage-export'&&req.method==='GET')return await montageExport(env,url);
+        if(p==='/api/family/montage')return await montageAction(req,env,url);
         if(p==='/api/family/albums')return await albums(req,env,url);
         if(p==='/api/family/export'&&req.method==='GET')return await familyExport(env,url);
         if(p.startsWith('/api/family/media/')&&req.method==='GET')return await media(req,env,url);

@@ -36,3 +36,5 @@ Verify authenticated workflows and public regression tests before declaring live
 - Private people autocomplete from explicitly entered names, no public suggestions or face recognition. Expanded upload regression to cover existing records, names, family overrides and clearing. Pending acceptance.
 
 - Five memory fields and private people suggestions: deployment and automated regression passed. Album covers, recursive ZIP downloads and non-destructive removal with child promotion implemented next, pending acceptance. No public or AI changes.
+
+- Album covers and safe removal release deployed; recursive ZIP interaction remains unverified. Dedicated montage root, optional chapters, individual additions with tribute permission, manual order and numbered original ZIP implemented; pending acceptance. Captions, music planning, bulk montage selection and chronological arrangement remain open.
