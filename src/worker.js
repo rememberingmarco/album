@@ -34,6 +34,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS submissions (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, name TEXT NOT NULL, story TEXT NOT NULL, consent INTEGER NOT NULL, lang TEXT NOT NULL, status TEXT NOT NULL, reserved INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, submission_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, object_key TEXT NOT NULL, upload_id TEXT, state TEXT NOT NULL, FOREIGN KEY(submission_id) REFERENCES submissions(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS parts (file_id TEXT NOT NULL, number INTEGER NOT NULL, etag TEXT NOT NULL, PRIMARY KEY(file_id,number), FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS file_context (file_id TEXT PRIMARY KEY, approximate_date TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', occasion TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS files_submission ON files(submission_id)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_updated ON submissions(status,updated)")
   ]).catch(e=>{schema=undefined;throw e;});
@@ -54,7 +55,7 @@ async function bounded(request,limit){
   try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel();throw new Problem('too_large',413);}chunks.push(value);}}finally{reader.releaseLock();}
   const result=new Uint8Array(size);let pos=0;for(const c of chunks){result.set(c,pos);pos+=c.byteLength;}return result;
 }
-async function readJson(req){try{return JSON.parse(new TextDecoder().decode(await bounded(req,64*1024)));}catch(e){if(e instanceof Problem)throw e;throw new Problem('invalid_request');}}
+async function readJson(req,limit=64*1024){try{return JSON.parse(new TextDecoder().decode(await bounded(req,limit)));}catch(e){if(e instanceof Problem)throw e;throw new Problem('invalid_request');}}
 async function authorizeFamily(req,env){
   if(!familyConfigured(env))return false;
   const auth=req.headers.get('Authorization')||'';
@@ -76,15 +77,20 @@ async function fileFor(req,env,id){
   const f=await first(env,'SELECT * FROM files WHERE id=?',id);requireThat(f,'not_found',404);
   const s=await writable(req,env,f.submission_id);return {f,s};
 }
+function cleanContext(raw){
+  const c=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+  const field=(k,max)=>typeof c[k]==='string'?c[k].trim().slice(0,max):'';
+  return {approximate_date:field('approximate_date',120),location:field('location',200),occasion:field('occasion',200),description:field('description',1500)};
+}
 async function start(req,env){
-  const data=await readJson(req);
+  const data=await readJson(req,512*1024);
   requireThat(data&&typeof data==='object'&&Array.isArray(data.files)&&data.files.length<=MAX_FILES,'invalid_request');
   const name=String(data.name||'').trim().slice(0,150),story=String(data.story||'').trim().slice(0,12000);
   requireThat(story||data.files.length,'empty');
   const manifest=data.files.map(f=>{
     requireThat(f&&Number.isSafeInteger(f.size)&&f.size>0&&f.size<=MAX_FILE,'too_large',413);
     const mime=typeFor(f);requireThat(mime,'unsupported');
-    return {id:crypto.randomUUID(),name:cleanName(f.name),mime,size:f.size};
+    return {id:crypto.randomUUID(),name:cleanName(f.name),mime,size:f.size,context:cleanContext(f.context)};
   });
   const bytes=manifest.reduce((a,f)=>a+f.size,0);requireThat(bytes<=MAX_SESSION,'too_large',413);
   requireThat(typeof data.challenge==='string'&&data.challenge.length>0&&data.challenge.length<=2048,'challenge');
@@ -93,7 +99,11 @@ async function start(req,env){
   requireThat(result.success&&result.hostname===new URL(req.url).hostname,'challenge',403);
   const id=crypto.randomUUID(),token=randomToken(),time=now();
   const stmts=[db(env,"INSERT INTO submissions(id,token_hash,name,story,consent,lang,status,reserved,created,updated) SELECT ?,?,?,?,?,?,'pending',?,?,? WHERE (SELECT COALESCE(SUM(reserved),0) FROM submissions)+?<=?",id,await hash(token),name,story,data.consent===true?1:0,data.lang==='es'?'es':'en',bytes,time,time,bytes,CAP)];
-  for(const f of manifest)stmts.push(db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM submissions WHERE id=?)",f.id,id,f.name,f.mime,f.size,'memories/'+id+'/'+f.id,id));
+  for(const f of manifest){
+    stmts.push(db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM submissions WHERE id=?)",f.id,id,f.name,f.mime,f.size,'memories/'+id+'/'+f.id,id));
+    const c=f.context;
+    if(Object.values(c).some(Boolean))stmts.push(db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.approximate_date,c.location,c.occasion,c.description,f.id));
+  }
   const results=await env.DB.batch(stmts);
   requireThat(results[0].meta.changes===1,'storage_full',503);
   return json({id,token,files:manifest.map(f=>({id:f.id,parts:Math.ceil(f.size/PART)})),partSize:PART});
@@ -149,8 +159,8 @@ async function familyList(env,url){
   const rows=await all(env,"SELECT id,name,story,consent,lang,status,created FROM submissions WHERE status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete') ORDER BY created DESC,id DESC LIMIT 51 OFFSET ?",Math.floor(offset));
   const more=rows.length>50;const submissions=rows.slice(0,50);
   const ids=submissions.map(s=>s.id);
-  const media=ids.length?await all(env,"SELECT id,submission_id,name,mime,size FROM files WHERE state='complete' AND submission_id IN ("+ids.map(()=>'?').join(',')+") ORDER BY id",...ids):[];
-  for(const s of submissions)s.files=media.filter(f=>f.submission_id===s.id).map(({submission_id,...f})=>f);
+  const media=ids.length?await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,COALESCE(c.approximate_date,'') AS approximate_date,COALESCE(c.location,'') AS location,COALESCE(c.occasion,'') AS occasion,COALESCE(c.description,'') AS description FROM files f LEFT JOIN file_context c ON c.file_id=f.id WHERE f.state='complete' AND f.submission_id IN ("+ids.map(()=>'?').join(',')+") ORDER BY f.id",...ids):[];
+  for(const s of submissions)s.files=media.filter(f=>f.submission_id===s.id).map(({submission_id,approximate_date,location,occasion,description,...f})=>({...f,context:{approximate_date,location,occasion,description}}));
   return json({submissions,more});
 }
 async function media(req,env,url){
@@ -195,7 +205,7 @@ export default {
     try{
       const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
-      if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),siteKey:configured(env)?env.TURNSTILE_SITE_KEY:null,maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES});
+      if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),siteKey:configured(env)?env.TURNSTILE_SITE_KEY:null,maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,mediaContext:true});
       if(p.startsWith('/api/')){
         if(!family){
           requireThat(configured(env),'not_ready',503);
