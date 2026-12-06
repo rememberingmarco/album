@@ -10,9 +10,15 @@ export async function startIsolatedPortal(port=8787,prepare){
   let server;
   const stop=async()=>{
     if(server&&server.exitCode===null&&server.signalCode===null){
-      const closed=new Promise(resolve=>server.once('close',resolve));
-      server.kill('SIGTERM');
-      await closed;
+      await new Promise(resolve=>{
+        let settled=false;
+        const done=()=>{if(settled)return;settled=true;clearTimeout(forceKill);clearTimeout(deadline);resolve();};
+        const forceKill=setTimeout(()=>{if(server.exitCode===null&&server.signalCode===null)server.kill('SIGKILL');},5000);
+        const deadline=setTimeout(done,10000);
+        forceKill.unref();deadline.unref();
+        server.once('close',done);
+        server.kill('SIGTERM');
+      });
     }
     rmSync(temp,{recursive:true,force:true});
   };

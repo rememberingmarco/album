@@ -22,9 +22,15 @@ const portal=await startIsolatedPortal(8787,({temp,password})=>{
   writeFileSync(join(temp,'public/synthetic-ios-qa.js'),`
     const authorization=${JSON.stringify(authorization)};
     async function run(){${iosSubmission}}
+    const timed=(url,options,milliseconds)=>Promise.race([fetch(url,options),new Promise((_,reject)=>setTimeout(()=>reject(new Error('request timeout')),milliseconds))]);
+    const report=async value=>timed('/__qa/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)},8000);
+    const stage=async value=>timed('/__qa/stage',{method:'POST',body:String(value)},3000).catch(()=>{});
+    window.addEventListener('error',event=>{stage('JavaScript error: '+(event.message||'unknown')+' at '+(event.filename||'')+':'+(event.lineno||''));});
+    window.addEventListener('unhandledrejection',event=>{stage('Unhandled rejection: '+String(event.reason?.message||event.reason||'unknown'));});
+    await stage('Synthetic Safari module executed');
     let result;
     try{await run();result={ok:true};}catch(error){result={error:String(error?.message||error)};}
-    await fetch('/__qa/result',{method:'POST',body:JSON.stringify(result)});
+    try{await report(result);}catch(error){await stage('Result post failed: '+String(error?.message||error));}
   `);
   writeFileSync(join(temp,'src/ios-fixture.js'),`
     import original from './worker.js';
@@ -35,6 +41,10 @@ const portal=await startIsolatedPortal(8787,({temp,password})=>{
           await env.MEDIA.put('synthetic-ios-qa-stage','Safari requested the test module');
         }
         if(path==='/__qa/stage'){
+          if(request.method==='POST'){
+            await env.MEDIA.put('synthetic-ios-qa-stage',await request.text());
+            return new Response(null,{status:204});
+          }
           const marker=await env.MEDIA.get('synthetic-ios-qa-stage');
           return marker?new Response(marker.body):new Response(null,{status:404});
         }
