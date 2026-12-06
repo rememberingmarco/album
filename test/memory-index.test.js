@@ -11,3 +11,16 @@ test('vision adapter calls only approved model and ignores extra model fields',a
  assert.deepEqual(await describeImage(env,new Uint8Array([1,2,3])),{description:'Beach',tags:['outdoors']});
  await assert.rejects(describeImage({...env,MEMORY_AI_ENABLED:'false'},new Uint8Array([1,2,3])),/disabled/);assert.equal(calls,1);
 });
+
+test('production never inherits the temporary test cap',async()=>{
+ const {productionBudget,productionIndexingEnabled,SYNTHETIC_TEST_CALL_LIMIT}=await import('../src/memory-index.js');
+ const env={AI:{run(){}},MEMORY_AI_ENABLED:'true',MEMORY_AI_LICENSE_ACCEPTED:'true',MEMORY_AI_PRIVACY_VERIFIED:'true',MEMORY_AI_BUDGET_VERIFIED:'true',MEMORY_AI_ACCEPTANCE_PASSED:'true'};
+ assert.equal(SYNTHETIC_TEST_CALL_LIMIT,20);
+ assert.equal(productionBudget(env),null);
+ assert.equal(productionIndexingEnabled(env),false);
+ const accepted={...env,MEMORY_AI_PRODUCTION_DAILY_CALLS:'125'};
+ assert.equal(productionBudget(accepted),125);assert.equal(productionIndexingEnabled(accepted),true);
+ for(const value of ['0','-1','NaN','20.5','Infinity',''])assert.equal(productionBudget({...accepted,MEMORY_AI_PRODUCTION_DAILY_CALLS:value}),null);
+ assert.equal(productionIndexingEnabled({...accepted,MEMORY_AI_ACCEPTANCE_PASSED:'false'}),false);
+ assert.equal(productionIndexingEnabled({...accepted,MEMORY_AI_BUDGET_VERIFIED:'false'}),false);
+});

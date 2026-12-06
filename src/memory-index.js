@@ -11,7 +11,19 @@ export function indexingEnabled(env){return env.MEMORY_AI_ENABLED==='true'&&env.
 export function eligibleImage(file){return file?.state==='complete'&&!file.trashed&&['image/jpeg','image/png','image/webp'].includes(file.mime)&&Number.isSafeInteger(file.size)&&file.size>0&&file.size<=8*1024*1024;}
 
 export const VISION_MODEL='@cf/meta/llama-3.2-11b-vision-instruct';
-export const MAX_DAILY_CALLS=20;
+// Testing throughput restrictions are scoped to synthetic acceptance only.
+export const SYNTHETIC_TEST_CALL_LIMIT=20;
+// Live processing must use a separately validated operating budget, never a test fallback.
+// An unset, invalid or unverified budget disables processing rather than silently imposing a test cap.
+export function productionBudget(env){
+  const raw=env.MEMORY_AI_PRODUCTION_DAILY_CALLS;
+  if(env.MEMORY_AI_BUDGET_VERIFIED!=='true'||typeof raw!=='string'||!/^\d+$/.test(raw))return null;
+  const calls=Number(raw);
+  return Number.isSafeInteger(calls)&&calls>0?calls:null;
+}
+export function productionIndexingEnabled(env){
+  return indexingEnabled(env)&&env.MEMORY_AI_ACCEPTANCE_PASSED==='true'&&productionBudget(env)!==null;
+}
 export async function describeImage(env,bytes){
   if(!indexingEnabled(env))throw Error('AI disabled');
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>8*1024*1024)throw Error('Invalid image');

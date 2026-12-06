@@ -100,3 +100,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release: montage organizer only, bulk additions and chapter exports.
 
 // Guarded visual inference release; provider remains disabled.
+
+// Release: isolate testing restrictions from accepted production policy.

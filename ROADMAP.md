@@ -22,6 +22,7 @@ Simple website editor: portrait, full-bleed family cover, biography, playlists, 
 Originals, restore, portable exports, storage monitoring, access management, backup verification and family stewardship.
 
 ## Acceptance
+- Permanent release policy: every temporary test limit, fixture, feature restriction and test-mode dependency must be isolated from production or retired as part of acceptance. Promotion automatically selects the approved production policy; no fallback to testing limits. Regression tests must prove removal and normal production throughput before a feature is accepted. Genuine privacy, security, provider quota and approved spending safeguards remain in effect. Record outstanding acceptance blockers explicitly.
 Verify authenticated workflows and public regression tests before declaring live. No AI provider calls or paid activation until privacy, availability and cost are validated.
 
 ## Implementation checkpoint
@@ -46,3 +47,5 @@ Verify authenticated workflows and public regression tests before declaring live
 - Search/Discover release passed production deployment. Private visual-index storage, bounded result normalization, search/Discover integration, eligibility checks and fail-closed activation gates implemented. No provider binding, calls, license acceptance, scheduling or spending enabled. Actual inference adapter, cost accounting, automatic backfill, semantic embeddings and Ask AI remain open.
 
 - Visual-index foundation deployed. Guarded vision adapter and scheduled batch indexing implemented with atomic claims, daily attempt ceiling (20), batches of five, no automatic retries for failed jobs, and no date or identity inference. All activation gates remain unset; no AI binding or provider authorization changed. Actual account quota, supported image encoding and live synthetic inference must be verified before activation. Failed/stale job recovery and larger/HEIC image preparation remain open.
+
+- Guarded inference release passed deployment and automated checks. The fixed 20-attempt testing ceiling was removed from the live execution path. Production indexing requires verified acceptance and an explicit validated production budget; it cannot silently inherit the synthetic test limit. Production activation remains disabled until those prerequisites are established. Batch size is a per-invocation resource control, not a daily allowance; scheduling throughput must be validated before activation.

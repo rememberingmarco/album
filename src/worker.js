@@ -1,4 +1,4 @@
-import {indexingEnabled,eligibleImage,describeImage,INDEX_VERSION,MAX_DAILY_CALLS} from './memory-index.js';
+import {eligibleImage,describeImage,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
 const PART = 8 * 1024 * 1024;
@@ -224,7 +224,8 @@ async function familyList(env,url){
   return json({submissions:searching?submissions.slice(offset,offset+50):submissions,more:searching?submissions.length>offset+50:rows.length>50});
 }
 async function runVisualIndex(env){
-  if(!indexingEnabled(env))return {processed:0,disabled:true};
+  if(!productionIndexingEnabled(env))return {processed:0,disabled:true};
+  const maxDailyCalls=productionBudget(env);
   await ready(env);
   const day=new Date().toISOString().slice(0,10);
   const files=await all(env,"SELECT f.id,f.mime,f.size,f.state,f.object_key,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id WHERE f.state='complete' AND f.mime IN ('image/jpeg','image/png','image/webp') AND f.size BETWEEN 1 AND 8388608 AND COALESCE(m.trashed,0)=0 AND v.file_id IS NULL ORDER BY f.id LIMIT 5");
@@ -233,7 +234,7 @@ async function runVisualIndex(env){
     if(!eligibleImage(f))continue;
     const claim=await run(env,"INSERT OR IGNORE INTO memory_visual_index(file_id,version,state,updated) VALUES(?,?,'processing',?)",f.id,INDEX_VERSION,now());
     if(!claim.meta.changes)continue;
-    const budget=await run(env,"INSERT INTO memory_ai_daily(day,attempts) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET attempts=attempts+1 WHERE attempts<?",day,MAX_DAILY_CALLS);
+    const budget=await run(env,"INSERT INTO memory_ai_daily(day,attempts) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET attempts=attempts+1 WHERE attempts<?",day,maxDailyCalls);
     if(!budget.meta.changes){await run(env,"DELETE FROM memory_visual_index WHERE file_id=? AND state='processing'",f.id);break;}
     try{
       const object=await env.MEDIA.get(f.object_key);
@@ -507,7 +508,7 @@ export default {
         if(p==='/api/complete-file'&&req.method==='POST')return await completeFile(req,env,url);
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
-        if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:indexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:indexingEnabled(env)});
+        if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:productionIndexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:productionIndexingEnabled(env),productionDailyBudget:productionBudget(env),acceptancePassed:env.MEMORY_AI_ACCEPTANCE_PASSED==='true'});
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
         if(p==='/api/family/album-export'&&req.method==='GET')return await albumExport(env,url);
@@ -525,5 +526,5 @@ export default {
       return new Response(asset.body,{status:asset.status,headers});
     }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
   },
-  async scheduled(controller,env,ctx){ctx.waitUntil(cleanup(env));if(indexingEnabled(env))ctx.waitUntil(runVisualIndex(env));}
+  async scheduled(controller,env,ctx){ctx.waitUntil(cleanup(env));if(productionIndexingEnabled(env))ctx.waitUntil(runVisualIndex(env));}
 };
