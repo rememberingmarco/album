@@ -152,3 +152,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Bind accepted Workers AI model and persist actual neuron receipts; automatic inference remains disabled pending account-wide budget verification.
 
 // Activate owner-approved free-plan visual indexing; daily provider quota is authoritative.
+
+// Add aggregate scheduler heartbeat to distinguish disabled, deferred and failed indexing.

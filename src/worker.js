@@ -50,6 +50,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_edits (file_id TEXT PRIMARY KEY, original_id TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id), FOREIGN KEY(original_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_similarity (file_id TEXT PRIMARY KEY,visual_hash TEXT NOT NULL,FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_fingerprints (file_id TEXT PRIMARY KEY, digest TEXT NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_heartbeat (id INTEGER PRIMARY KEY CHECK(id=1), started INTEGER NOT NULL, finished INTEGER, status TEXT NOT NULL, enabled INTEGER NOT NULL, processed INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_usage (day TEXT PRIMARY KEY, neurons REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, uncertain INTEGER NOT NULL DEFAULT 0, in_flight INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_daily (day TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_visual_index (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'pending', updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
@@ -269,6 +270,19 @@ async function familyList(env,url){
     submissions.push({...s,files});
   }
   return json({submissions:searching?submissions.slice(offset,offset+50):submissions,more:searching?submissions.length>offset+50:rows.length>50});
+}
+async function scheduledVisualIndex(env){
+  // Aggregate operational evidence only; never log file IDs, prompts or private content.
+  await ready(env);
+  const enabled=productionIndexingEnabled(env),started=now();
+  await run(env,"INSERT INTO memory_ai_heartbeat(id,started,finished,status,enabled,processed) VALUES(1,?,NULL,'running',?,0) ON CONFLICT(id) DO UPDATE SET started=excluded.started,finished=NULL,status='running',enabled=excluded.enabled,processed=0",started,enabled?1:0);
+  try{
+    const result=await runVisualIndex(env);
+    await run(env,"UPDATE memory_ai_heartbeat SET finished=?,status=?,processed=? WHERE id=1 AND started=?",now(),result.disabled?'disabled':result.deferred?'deferred':'complete',result.processed,started);
+  }catch{
+    await run(env,"UPDATE memory_ai_heartbeat SET finished=?,status='error' WHERE id=1 AND started=?",now(),started);
+    throw Error('Scheduled visual indexing failed');
+  }
 }
 async function runVisualIndex(env){
   if(!productionIndexingEnabled(env))return {processed:0,disabled:true};
@@ -805,5 +819,5 @@ export default {
       return new Response(asset.body,{status:asset.status,headers});
     }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
   },
-  async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));if(productionIndexingEnabled(env))ctx.waitUntil(runVisualIndex(env));}
+  async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));ctx.waitUntil(scheduledVisualIndex(env));}
 };
