@@ -1,7 +1,7 @@
 import {t, localizeFamilyPage} from './family-language.js';
 import {scanArchiveTranscripts} from '/family-transcription.js';
 import {scanArchivePhotoText} from '/family-ocr.js';
-import {prepareArchivePreviews, previewImage} from '/family-photo-previews.js';
+import {foregroundPhotoRequestsPending, prepareArchivePreviews, previewImage} from '/family-photo-previews.js';
 import {photoUrl} from '/photo-preview-policy.js';
 import {localPhotoHash,similarPairs} from '/family-similarity.js';
 import {editPhoto} from '/family-photo-editor.js';
@@ -426,7 +426,7 @@ async function load(){
     const data=await getPage(offset,true);if(generation!==loadGeneration)return;
     for(const s of data.submissions)if(!records.some(r=>r.id===s.id))records.push(s);
     offset+=data.submissions.length;$('more').hidden=!data.more;renderArchive();
-    if(offset===data.submissions.length){void prepareArchivePreviews().then(scanArchivePhotoText);void scanArchiveTranscripts();}
+    if(offset===data.submissions.length)scheduleBackgroundMedia();
   }catch{if(generation===loadGeneration)$('archiveStatus').textContent=t("Unable to load. Refresh to try again.");}
   finally{if(generation===loadGeneration){loading=false;$('more').disabled=false;}}
 }
@@ -676,7 +676,40 @@ $('storageSettings').onclick=async()=>{
   }
   refresh();
 };
-document.addEventListener('visibilitychange',()=>{void prepareArchivePreviews().then(scanArchivePhotoText);void scanArchiveTranscripts();});
+const MEDIA_IDLE_DELAY=8000;
+let mediaIdleTimer, mediaInteraction=Date.now(), mediaRunning=false, mediaStarted=false, mediaFinished=false;
+
+function scheduleBackgroundMedia(){
+  mediaStarted=true;
+  clearTimeout(mediaIdleTimer);
+  if(mediaRunning||mediaFinished||document.visibilityState!=='visible')return;
+  mediaIdleTimer=setTimeout(runBackgroundMedia,MEDIA_IDLE_DELAY);
+}
+
+async function runBackgroundMedia(){
+  const canRun=()=>document.visibilityState==='visible'&&!document.querySelector('dialog[open]')&&
+    Date.now()-mediaInteraction>=MEDIA_IDLE_DELAY&&!foregroundPhotoRequestsPending();
+  if(!canRun()){scheduleBackgroundMedia();return;}
+  mediaRunning=true;
+  const startedAfter=mediaInteraction;
+  try{
+    await prepareArchivePreviews(canRun);
+    if(canRun())await scanArchivePhotoText(canRun);
+    if(canRun())await scanArchiveTranscripts(canRun);
+    mediaFinished=canRun()&&mediaInteraction===startedAfter;
+  }finally{
+    mediaRunning=false;
+    if(!mediaFinished)scheduleBackgroundMedia();
+  }
+}
+
+function postponeBackgroundMedia(){
+  mediaInteraction=Date.now();
+  if(mediaStarted)scheduleBackgroundMedia();
+}
+for(const event of ['pointerdown','keydown','scroll','visibilitychange']){
+  document.addEventListener(event,postponeBackgroundMedia,{passive:true});
+}
 async function openCollection(){
   const url=new URL(location.href);
   if(url.searchParams.get('return')!=='photo'){await load();return;}

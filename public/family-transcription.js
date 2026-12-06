@@ -4,7 +4,7 @@ const endpoint='/api/family/transcript';
 let running=false;
 const attempted=new Set();
 
-async function transcribeFile(item){
+async function transcribeFile(item,canRun){
   const {Input,UrlSource,ALL_FORMATS,AudioBufferSink}=await import('/vendor/transcription/mediabunny.mjs');
   const original=new URL('/api/family/media/'+encodeURIComponent(item.id),location.origin);
   const input=new Input({formats:ALL_FORMATS,source:new UrlSource(original)});
@@ -28,7 +28,7 @@ async function transcribeFile(item){
     const total=Math.ceil((end-start)/AUDIO_SECONDS);
     const sink=new AudioBufferSink(track);
     for(let part=item.next;part<total;part++){
-      if(document.visibilityState!=='visible')return false;
+      if(!canRun())return 'paused';
       const from=start+part*AUDIO_SECONDS,to=Math.min(end,from+AUDIO_SECONDS);
       const samples=new Float32Array(Math.min(AUDIO_RATE*AUDIO_SECONDS,Math.max(1,Math.ceil((to-from)*AUDIO_RATE))));
       for await(const {buffer,timestamp} of sink.buffers(Math.max(start,from-1),to)){
@@ -42,32 +42,32 @@ async function transcribeFile(item){
   }finally{input.dispose();}
 }
 
-async function scan(){
+async function scan(canRun){
   let cursor='';
-  while(document.visibilityState==='visible'){
+  while(canRun()){
     const response=await fetch(endpoint+'?after='+encodeURIComponent(cursor));
     if(!response.ok)return;
     const {files}=await response.json();
     if(!files.length)return;
     for(const item of files){
       cursor=item.id;
-      if(document.visibilityState!=='visible')return;
+      if(!canRun())return;
       if(attempted.has(item.id))continue;
       try{
-        const result=await transcribeFile(item);
-        if(result==='deferred')return;
+        const result=await transcribeFile(item,canRun);
+        if(result==='deferred'||result==='paused')return;
         if(!result)attempted.add(item.id);
       }catch{attempted.add(item.id);}
     }
   }
 }
 
-export async function scanArchiveTranscripts(){
-  if(running||document.visibilityState!=='visible')return;
+export async function scanArchiveTranscripts(canRun = () => document.visibilityState === 'visible'){
+  if(running||!canRun())return;
   running=true;
   try{
-    if(navigator.locks)await navigator.locks.request('marco-private-transcription',{ifAvailable:true},lock=>lock?scan():undefined);
-    else await scan();
+    if(navigator.locks)await navigator.locks.request('marco-private-transcription',{ifAvailable:true},lock=>lock?scan(canRun):undefined);
+    else await scan(canRun);
   }catch{/* Playback and originals remain available when transcription is deferred. */}
   finally{running=false;}
 }

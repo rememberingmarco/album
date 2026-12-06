@@ -61,7 +61,7 @@ try{
   }
   stage='visible full-size photograph';
   await page.locator('[data-memory-id="'+sampledPhotos[0].id+'"]').click();
-  const displayed=page.locator('.memory-viewer[open] img.viewer-media');
+  const displayed=page.locator('.memory-viewer[open] img.viewer-media[data-photo-resolution="full"]');
   await displayed.waitFor({state:'visible',timeout:30000});
   assert.ok(await displayed.evaluate(image=>image.complete&&image.naturalWidth>0));
   await page.getByRole('button',{name:'Close',exact:true}).click();

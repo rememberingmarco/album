@@ -76,11 +76,21 @@ try{
       return {width:image.naturalWidth,pixel:[...ctx.getImageData(0,0,1,1).data]};
     });
   }
+  const backgroundRequests=[];
+  const observeBackground=request=>{
+    if(/\/api\/family\/(photo-preview|photo-text|transcript)\?/.test(request.url())&&
+      request.method()==='GET')backgroundRequests.push(request.url());
+  };
+  page.on('request',observeBackground);
   await page.goto(origin+'/family?lang=en');
   for(const fixture of images){
     const tile=page.getByRole('button',{name:'Open '+fixture.name,exact:true});
     await tile.scrollIntoViewIfNeeded();
     const actual=await visibleImage(tile.locator('img'));
+    if(fixture===images[0]){
+      assert.equal(backgroundRequests.length,0,'Background storage and AI work must wait for visible photos');
+      page.off('request',observeBackground);
+    }
     if(!['image/heic','image/heif'].includes(fixture.mimeType)){
       assert.ok(actual.pixel[2]>150&&actual.pixel[3]===255,fixture.name+' should visibly render blue');
     }
@@ -93,12 +103,31 @@ try{
   assert.ok(blockedPut>0);
   const tile=page.getByRole('button',{name:'Open '+jpeg.name,exact:true});
   await tile.click();
-  const full=await visibleImage(page.locator('.memory-viewer[open] img.viewer-media'));
+  const full=await visibleImage(page.locator('.memory-viewer[open] img.viewer-media[data-photo-resolution="full"]'));
   assert.equal(full.width,800);
   assert.ok(full.pixel[2]>150);
   await page.getByRole('button',{name:'♡ Favorite',exact:true}).click();
   await page.getByRole('button',{name:'♥ Favorited',exact:true}).waitFor();
   await page.getByRole('button',{name:'Close',exact:true}).click();
+
+  // A stored thumbnail remains visible in the opened viewer when the original cannot be delivered.
+  const storedThumbnail=origin+'/api/family/media/'+jpeg.id+'?preview=1&only=1&thumbnail=1';
+  await page.reload();
+  await tile.scrollIntoViewIfNeeded();
+  await visibleImage(tile.locator('img'));
+  await page.waitForFunction(async url=>(await fetch(url)).ok,storedThumbnail);
+  const originalRoute='**/api/family/media/'+jpeg.id+'*';
+  const rejectFull=route=>new URL(route.request().url()).searchParams.get('only')==='1'
+    ? route.fallback() : route.fulfill({status:503});
+  await context.route(originalRoute,rejectFull);
+  await page.reload();
+  await tile.scrollIntoViewIfNeeded();
+  await visibleImage(tile.locator('img'));
+  await tile.click();
+  const provisional=page.locator('.memory-viewer[open] img.viewer-media[data-photo-resolution="thumbnail"]');
+  assert.equal((await visibleImage(provisional)).width,480);
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await context.unroute(originalRoute,rejectFull);
 
   for(const label of ['Timeline','Favorites','All Memories']){
     await page.getByRole('button',{name:label,exact:true}).click();
@@ -149,9 +178,7 @@ try{
   await page.getByRole('button',{name:'Preview draft',exact:true}).click();
   const draftImages=page.locator('#previewContent .memorial-gallery-preview img');
   for(let index=0;index<2;index++)assert.equal((await visibleImage(draftImages.nth(index))).width,480);
-  const thumbnail=origin+'/api/family/media/'+jpeg.id+'?preview=1&only=1&thumbnail=1';
-  await page.waitForFunction(async url=>(await fetch(url)).ok,thumbnail);
-  assert.equal((await fetch(thumbnail)).status,401);
+  assert.equal((await fetch(storedThumbnail)).status,401);
   console.log('PASS: JPEG, PNG, WebP, HEIC, HEIF, GIF, BMP and AVIF visibly decoded. Full-size viewer, original bytes, persisted private thumbnail and transient error recovery verified.');
 }finally{
   await browser?.close();

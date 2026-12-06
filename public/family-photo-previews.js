@@ -185,6 +185,11 @@ const cachedImages = new Map();
 const CACHE_BYTES = 8 * 1024 * 1024;
 let cacheSize = 0;
 let inFlight = 0;
+let fullInFlight = 0;
+
+export function foregroundPhotoRequestsPending() {
+  return Boolean(inFlight || fullInFlight);
+}
 
 const nearViewport = typeof IntersectionObserver === 'function'
   ? new IntersectionObserver(entries => {
@@ -266,29 +271,59 @@ function readPreview(job) {
   return task;
 }
 
+const thumbnailUrl = id => photoUrl(id) + '&only=1&thumbnail=1';
+
+async function displayImage(image, blob, current, resolution) {
+  if (!current()) return false;
+  const local = URL.createObjectURL(blob);
+  const previous = displayedImages.get(image);
+  try {
+    image.loading = 'eager';
+    image.src = local;
+    await image.decode();
+    if (!current()) return false;
+    if (previous) URL.revokeObjectURL(previous);
+    displayedImages.set(image, local);
+    image.dataset.photoResolution = resolution;
+    image.dispatchEvent(new Event('preview-loaded'));
+    return true;
+  } catch (error) {
+    if (previous && current()) image.src = previous;
+    throw error;
+  } finally {
+    if (displayedImages.get(image) !== local) URL.revokeObjectURL(local);
+  }
+}
+
 async function deliverPreview(job) {
   const {image, url} = job;
   const current = () => image.isConnected && previewJobs.get(image) === job;
   let decodeFailed = false;
+  let upgrading = false;
+  let thumbnailPaint;
+  let thumbnailShown = false;
+  const fallback = job.full && current() ? (async () => {
+    try {
+      const key = thumbnailUrl(job.id);
+      const blob = cachedImages.get(key) || await readImage(key);
+      if (upgrading || !current()) return;
+      thumbnailPaint = displayImage(image, blob, current, 'thumbnail');
+      thumbnailShown = await thumbnailPaint;
+      if (thumbnailShown) storeImage(key, blob);
+    } catch { /* Full-size delivery is independent of the compact preview. */ }
+  })() : null;
+
   for (let attempt = 0; attempt < 3 && current(); attempt++) {
     try {
       const blob = await (job.thumbnail && decodeFailed ? prepare(job.id, true) : readPreview(job));
-      if (!current()) return;
-      const local = URL.createObjectURL(blob);
+      upgrading = true;
+      await thumbnailPaint?.catch(() => {});
       try {
-        image.loading = 'eager';
-        image.src = local;
-        try { await image.decode(); } catch (error) { decodeFailed = true; throw error; }
-        if (current()) {
-          const previous = displayedImages.get(image);
-          if (previous) URL.revokeObjectURL(previous);
-          displayedImages.set(image, local);
-          storeImage(url, blob);
-          image.dispatchEvent(new Event('preview-loaded'));
-        }
+        if (await displayImage(image, blob, current, job.full ? 'full' : 'thumbnail')) storeImage(url, blob);
         return;
-      } finally {
-        if (displayedImages.get(image) !== local) URL.revokeObjectURL(local);
+      } catch (error) {
+        decodeFailed = true;
+        throw error;
       }
     } catch (error) {
       const invalid = cachedImages.get(url);
@@ -300,7 +335,8 @@ async function deliverPreview(job) {
       await pause(300 * (attempt + 1));
     }
   }
-  if (current()) image.dispatchEvent(new Event('preview-unavailable'));
+  await fallback;
+  if (current() && !thumbnailShown) image.dispatchEvent(new Event('preview-unavailable'));
 }
 
 export function previewImage(image, id, {onlyPrepared = false, ready = false, thumbnail = false} = {}) {
@@ -309,13 +345,17 @@ export function previewImage(image, id, {onlyPrepared = false, ready = false, th
   image.dataset.thumbnail = thumbnail ? '1' : '';
   const job = {
     id, image, thumbnail, full: !onlyPrepared && !thumbnail,
-    url: photoUrl(id) + (onlyPrepared || thumbnail ? '&only=1' : '') +
-      (thumbnail ? '&thumbnail=1' : '') + (ready ? '&ready=1' : '')
+    url: (thumbnail ? thumbnailUrl(id) : photoUrl(id) + (onlyPrepared ? '&only=1' : '')) +
+      (ready ? '&ready=1' : '')
   };
   previewJobs.set(image, job);
   const target = image.hidden ? image.parentElement : image;
   if (job.full && image.loading !== 'lazy') {
-    queueMicrotask(() => void deliverPreview(job));
+    queueMicrotask(() => {
+      if (!image.isConnected || previewJobs.get(image) !== job) return;
+      fullInFlight++;
+      void deliverPreview(job).finally(() => { fullInFlight--; });
+    });
   } else if (image.loading === 'lazy' && target && nearViewport) {
     waiting.set(target, job);
     nearViewport.observe(target);
@@ -334,19 +374,19 @@ if (typeof document !== 'undefined') document.addEventListener('photo-preview-re
 
 // Run once per visible archive visit. One image at a time avoids competing with
 // uploads or exhausting device memory. Paging advances even if a file cannot decode.
-export async function prepareArchivePreviews() {
-  if (backfillRunning || document.visibilityState !== 'visible') return;
+export async function prepareArchivePreviews(canRun = () => document.visibilityState === 'visible') {
+  if (backfillRunning || !canRun()) return;
   backfillRunning = true;
   try {
     for (const [kind, create] of [['photo', file => prepare(file.id)], ['video', prepareVideo]]) {
       let cursor = '';
-      while (document.visibilityState === 'visible') {
+      while (canRun()) {
         const response = await fetch(service + '?kind=' + kind + '&after=' + encodeURIComponent(cursor));
         if (!response.ok) break;
         const {files} = await response.json();
         if (!files.length) break;
         for (const file of files) {
-          if (document.visibilityState !== 'visible') return;
+          if (!canRun()) return;
           try { await create(file); } catch { /* A later visit may use a browser that can decode it. */ }
           cursor = file.id;
         }

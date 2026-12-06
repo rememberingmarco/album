@@ -214,3 +214,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release private photo thumbnail recovery and independent full-size photo loading.
 
 // Release viewport loading for multiple photographs in one memorial preview.
+
+// Show a stored private thumbnail as the full-size photo loads.

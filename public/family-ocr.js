@@ -17,17 +17,17 @@ function loadTesseract(){
   return library;
 }
 
-async function scan(){
+async function scan(canRun){
   let cursor='';
   let worker;
   try{
-    while(document.visibilityState==='visible'){
+    while(canRun()){
       const response=await fetch(endpoint+'?after='+encodeURIComponent(cursor));
       if(!response.ok)return;
       const {files}=await response.json();
       if(!files.length)return;
       for(const {id} of files){
-        if(document.visibilityState!=='visible')return;
+        if(!canRun())return;
         cursor=id;
         if(!worker){
           const {createWorker}=await loadTesseract();
@@ -63,12 +63,12 @@ async function scan(){
   }finally{await worker?.terminate();}
 }
 
-export async function scanArchivePhotoText(){
-  if(running||document.visibilityState!=='visible')return;
+export async function scanArchivePhotoText(canRun = () => document.visibilityState === 'visible'){
+  if(running||!canRun())return;
   running=true;
   try{
-    if(navigator.locks)await navigator.locks.request('marco-private-photo-ocr',{ifAvailable:true},lock=>lock?scan():undefined);
-    else await scan();
+    if(navigator.locks)await navigator.locks.request('marco-private-photo-ocr',{ifAvailable:true},lock=>lock?scan(canRun):undefined);
+    else await scan(canRun);
   }catch{/* Photo browsing remains available if this browser cannot initialize OCR. */}
   finally{running=false;}
 }
