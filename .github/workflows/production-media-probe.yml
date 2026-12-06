@@ -1,0 +1,54 @@
+name: Production media runtime probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/production-media-probe.yml','scripts/production-media-probe-worker.mjs']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - name: Compare deployed photo handler and direct R2 reads in temporary Cloudflare runtime
+        env:
+          CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {appendFileSync,writeFileSync} from 'node:fs';
+          const base='https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID;
+          const auth={Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN};
+          const res=await fetch(base+'/d1/database?name=remembering-marco-archive',{headers:auth});
+          const database=(await res.json()).result?.find(row=>row.name==='remembering-marco-archive');
+          assert.ok(database,'Production archive database unavailable');
+          appendFileSync('src/worker.js','\nexport {media};\n');
+          writeFileSync('probe.wrangler.json',JSON.stringify({
+            name:'album-media-probe',main:'scripts/production-media-probe-worker.mjs',compatibility_date:'2026-12-01',
+            workers_dev:false,preview_urls:false,
+            d1_databases:[{binding:'DB',database_name:database.name,database_id:database.uuid,preview_database_id:database.uuid}],
+            r2_buckets:[{binding:'MEDIA',bucket_name:'remembering-marco-media',preview_bucket_name:'remembering-marco-media'}]
+          }));
+          JS
+          npx --no-install wrangler dev --remote --config probe.wrangler.json --ip 127.0.0.1 --port 8792 > "$RUNNER_TEMP/marco-probe.log" 2>&1 &
+          probe_pid=$!
+          trap 'kill "$probe_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 25); do
+            if curl -fsS --max-time 8 http://127.0.0.1:8792/probe > "$RUNNER_TEMP/marco-probe.json" && jq -e '.checks | length > 0' "$RUNNER_TEMP/marco-probe.json"; then
+              jq -c . "$RUNNER_TEMP/marco-probe.json"
+              exit 0
+            fi
+            sleep 2
+          done
+          tail -24 "$RUNNER_TEMP/marco-probe.log"
+          exit 1
