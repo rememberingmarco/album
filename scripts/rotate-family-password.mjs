@@ -26,9 +26,10 @@ async function status(password){
   return response.status;
 }
 async function providerCall(method,body,path='/secrets'){
+  const form=body instanceof FormData;
+  const headers={Authorization:'Bearer '+token,...(form?{}:{'Content-Type':'application/json'})};
   const response=await fetch(provider+path,{
-    method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:body&&JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(20000)
+    method,headers,body:form?body:body&&JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(20000)
   });
   const result=await response.json();
   if(!response.ok||result.success!==true){
@@ -37,9 +38,20 @@ async function providerCall(method,body,path='/secrets'){
   }
   return result.result;
 }
-async function install(password,replaceLegacy){
-  const hash=createHash('sha256').update(Buffer.from(authValue(password),'base64').toString('latin1'),'utf8').digest('hex');
-  const secret={name:secretName,type:'secret_text',text:hash};
+function verifier(password){
+  return createHash('sha256').update(Buffer.from(authValue(password),'base64').toString('latin1'),'utf8').digest('hex');
+}
+async function install(password,replaceLegacy,settings){
+  const text=verifier(password);
+  if(settings){
+    const bindings=settings.bindings.map(binding=>binding.name===secretName
+      ? {name:secretName,type:'plain_text',text}
+      : {name:binding.name,type:'inherit'});
+    const form=new FormData();
+    form.set('settings',JSON.stringify({bindings}));
+    return providerCall('PATCH',form,'/settings');
+  }
+  const secret={name:secretName,type:'secret_text',text};
   if(replaceLegacy)return providerCall('PATCH',{secrets:{[secretName]:secret,[legacyName]:null}},'/secrets-bulk');
   return providerCall('PUT',secret);
 }
@@ -62,23 +74,26 @@ if(!await accessMatches(previousPassword,nextPassword))throw Error('Production a
 const list=await providerCall('GET');
 const hashed=list.find(binding=>binding.name===secretName);
 const legacy=list.find(binding=>binding.name===legacyName);
-if((!hashed&&!legacy)||[hashed,legacy].some(binding=>binding&&binding.type!=='secret_text')){
-  const settings=await providerCall('GET',undefined,'/settings');
-  const types=Object.fromEntries((settings?.bindings||[])
-    .filter(binding=>[secretName,legacyName].includes(binding.name))
-    .map(binding=>[binding.name,binding.type]));
-  throw Error('The Cloudflare credential bindings could not be confirmed. Binding types: '+JSON.stringify(types)+'. Live access was not changed.');
+let settings;
+if(!hashed&&!legacy){
+  settings=await providerCall('GET',undefined,'/settings');
+  const binding=settings?.bindings?.find(binding=>binding.name===secretName);
+  if(binding?.type!=='plain_text'||binding.text!==verifier(previousPassword)||settings.bindings.some(binding=>binding.name===legacyName)){
+    throw Error('The existing Cloudflare hash could not be matched to the current password. Live access was not changed.');
+  }
+}else if([hashed,legacy].some(binding=>binding&&binding.type!=='secret_text')){
+  throw Error('The Cloudflare credential binding type was unexpected. Live access was not changed.');
 }
-console.log(legacy?'Cloudflare legacy credential binding found. Replacing it with a hash.':'Cloudflare hash credential binding found.');
+console.log(settings?'Cloudflare verifier variable confirmed.':legacy?'Cloudflare legacy credential binding found. Replacing it with a hash.':'Cloudflare hash credential binding found.');
 try{
-  await install(nextPassword,Boolean(legacy));
+  await install(nextPassword,Boolean(legacy),settings);
   if(!await verify(nextPassword,previousPassword))throw Error('The replacement did not pass live verification.');
 }catch(error){
   console.error(error.message);
   if(await accessMatches(previousPassword,nextPassword).catch(()=>false)){
     throw Error('Password rotation failed. The previous password still works.');
   }
-  await install(previousPassword,Boolean(legacy));
+  await install(previousPassword,Boolean(legacy),settings);
   if(!await verify(previousPassword,nextPassword))throw Error('Password rotation failed and restoring the previous password could not be verified.');
   throw Error('Password rotation failed. The previous password was restored and verified.');
 }
