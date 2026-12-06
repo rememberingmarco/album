@@ -45,3 +45,5 @@ test('hashed family credential grants access without storing the plaintext',asyn
   const denied=await worker.fetch(req('/family',{headers:{Authorization:'Basic '+btoa('family:'+digest)}}),hashed);
   assert.equal(denied.status,401);
 });
+
+test('public HTTP redirects before serving forms or private routes',async()=>{for(const path of ['/','/family','/api/config']){const r=await worker.fetch(new Request('http://marcoforever.com'+path),env);assert.equal(r.status,308);assert.equal(r.headers.get('Location'),'https://marcoforever.com'+path);}});
