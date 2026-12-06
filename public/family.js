@@ -10,13 +10,19 @@ async function saveMemory(f,action,value){
   if(!res.ok)throw Error('Unable to save');
   if(action==='details')f.context=value;else f[action==='favorite'?'favorite':'trashed']=value?1:0;
 }
+async function deleteForever(f){
+  if(!confirm('Permanently delete '+f.name+'? This removes the original file and cannot be undone. Download a backup first if you want to keep a copy.'))return false;
+  const result=await fetch('/api/family/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_id:f.id,confirmation:'DELETE'})});
+  if(!result.ok)throw Error('Unable to delete. Try again in Storage & cleanup.');
+  return true;
+}
 function memoryMenu(f){
   const menu=node('details',undefined,'memory-menu'),summary=node('summary','More');menu.append(summary);
   const edit=node('button','Edit details','small-button');edit.type='button';edit.onclick=()=>editMemory(f);
   const trash=node('button',f.trashed?'Restore memory':'Move to Trash','small-button');trash.type='button';trash.onclick=async()=>{
     if(!f.trashed&&!confirm('Move this memory to Trash? You can restore it at any time.'))return;
     trash.disabled=true;try{await saveMemory(f,'trash',!f.trashed);document.querySelector('.memory-viewer[open]')?.close();renderArchive();}catch{trash.disabled=false;$('archiveStatus').textContent='Unable to save. Please try again.';}
-  };menu.append(edit,trash);return menu;
+  };menu.append(edit,trash);if(f.trashed){const remove=node('button','Delete permanently','small-button');remove.onclick=async()=>{try{if(await deleteForever(f)){document.querySelector('.memory-viewer[open]')?.close();reloadSearch();}}catch{$('archiveStatus').textContent='Unable to delete. Try again in Storage & cleanup.';}};menu.append(remove);}return menu;
 }
 async function attachPeopleSuggestions(input,wrap){
   const suggestions=node('div',undefined,'archive-actions');wrap.append(suggestions);
@@ -245,8 +251,8 @@ $('storageSettings').onclick=async()=>{
       const meter=node('progress');meter.max=data.budget;meter.value=data.used;body.append(meter);
       for(const item of data.totals)body.append(node('p',item.category+' · '+item.count+' files · '+size(item.bytes),'meta'));
       const backup=node('a','Download complete backup','small-button');backup.href='/api/family/export?scope=all';body.append(backup,node('h3','Largest files'));
-      for(const f of data.largest){const row=node('div',undefined,'storage-row'),info=node('div');info.append(node('strong',f.name),node('p',size(f.size)+' · '+(f.contributor||'Anonymous')+(f.trashed?' · In Trash':''),'meta'));const button=node('button',f.trashed?'Restore':'Move to Trash','small-button');button.onclick=async()=>{if(!f.trashed&&!confirm('Move this file to Trash? The original will be retained.'))return;button.disabled=true;try{await saveMemory(f,'trash',!f.trashed);reloadSearch();await refresh();}catch{button.disabled=false;body.append(node('p','Unable to save. Please try again.','meta'));}};const download=node('a','Download original');download.href='/api/family/media/'+encodeURIComponent(f.id)+'?download=1';info.append(download);row.append(info,button);body.append(row);}
-      body.append(node('p','Trash is recoverable and still counts toward storage. Permanent deletion and duplicate review are being added separately.','meta'));
+      for(const f of [...data.largest,...(data.trash||[]).filter(f=>!data.largest.some(x=>x.id===f.id))]){const row=node('div',undefined,'storage-row'),info=node('div');info.append(node('strong',f.name),node('p',size(f.size)+' · '+(f.contributor||'Anonymous')+(f.trashed?' · In Trash':''),'meta'));const button=node('button',f.trashed?'Restore':'Move to Trash','small-button');button.onclick=async()=>{if(!f.trashed&&!confirm('Move this file to Trash? The original will be retained.'))return;button.disabled=true;try{await saveMemory(f,'trash',!f.trashed);reloadSearch();await refresh();}catch{button.disabled=false;body.append(node('p','Unable to save. Please try again.','meta'));}};const download=node('a','Download original');download.href='/api/family/media/'+encodeURIComponent(f.id)+'?download=1';info.append(download);row.append(info);if(f.state!=='deleting')row.append(button);if(f.trashed){const remove=node('button',f.state==='deleting'?'Retry deletion':'Delete permanently','small-button');remove.onclick=async()=>{remove.disabled=true;try{if(await deleteForever(f)){reloadSearch();await refresh();}else remove.disabled=false;}catch{remove.disabled=false;body.append(node('p','Unable to delete. Retry safely.','meta'));}};row.append(remove);}body.append(row);}
+      body.append(node('p','Trash still counts toward storage. Only permanent deletion frees space. Nothing is automatically deleted.','meta'));
     }catch{body.replaceChildren(node('p','Unable to load storage details. Please try again.','meta'));}
   }
   refresh();

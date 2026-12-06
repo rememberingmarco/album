@@ -33,7 +33,7 @@ function makeMedia(){
       objects.set(key,bytes);uploads.delete(id);return {size};
     },async abort(){uploads.delete(id);}};
   }
-  return {async createMultipartUpload(key){const id=crypto.randomUUID();uploads.set(id,new Map());return resume(key,id);},resumeMultipartUpload:resume,async head(key){return objects.has(key)?{size:objects.get(key).length}:null;},async get(key){const b=objects.get(key);return b?{size:b.length,body:b}:null;}};
+  return {async createMultipartUpload(key){const id=crypto.randomUUID();uploads.set(id,new Map());return resume(key,id);},resumeMultipartUpload:resume,async delete(key){objects.delete(key);},async head(key){return objects.has(key)?{size:objects.get(key).length}:null;},async get(key){const b=objects.get(key);return b?{size:b.length,body:b}:null;}};
 }
 test('optional per-file context survives upload, completion and authorized export while older files remain intact',async t=>{
   const sqlite=new DatabaseSync(':memory:');
@@ -120,6 +120,17 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.deepEqual(new Uint8Array(await download.arrayBuffer()),new Uint8Array([1,1,1]));
   assert.equal((await req('/api/family/storage')).status,401);
   const storage=await (await req('/api/family/storage','GET',undefined,familyAuth)).json();assert.equal(storage.budget,250_000_000_000);assert.ok(storage.used>=6);assert.ok(storage.largest.some(f=>f.id===file.id));
+  const remove=()=>req('/api/family/delete','POST',JSON.stringify({file_id:file.id,confirmation:'DELETE'}),familyAuth);
+  assert.equal((await remove()).status,409);
+  assert.equal((await req('/api/family/delete','POST',JSON.stringify({file_id:file.id,confirmation:'DELETE'}))).status,401);
+  assert.equal((await req('/api/family/details','POST',JSON.stringify({file_id:file.id,action:'trash',value:true}),familyAuth)).status,200);
+  assert.equal((await remove()).status,200);
+  assert.equal((await remove()).status,200);
+  assert.equal(sqlite.prepare('SELECT reserved FROM submissions WHERE id=?').get(session.id).reserved,3);
+  assert.equal(sqlite.prepare('SELECT state FROM files WHERE id=?').get(file.id).state,'deleted');
+  assert.equal((await req('/api/family/media/'+file.id,'GET',undefined,familyAuth)).status,404);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM family_album_files WHERE file_id=?').get(file.id).n,0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM montage_notes WHERE file_id=?').get(file.id).n,0);
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });

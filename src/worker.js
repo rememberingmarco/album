@@ -248,12 +248,42 @@ async function runVisualIndex(env){
   }
   return {processed};
 }
+async function permanentlyDelete(req,env,url){
+  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const data=await readJson(req);
+  requireThat(typeof data.file_id==='string'&&data.confirmation==='DELETE','invalid_request');
+  const f=await first(env,"SELECT f.*,COALESCE(m.trashed,0) AS trashed,s.status AS submission_status FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",data.file_id);
+  requireThat(f,'not_found',404);
+  if(f.state==='deleted')return json({ok:true});
+  requireThat(f.trashed&&['complete','deleting'].includes(f.state)&&['submitted','partial'].includes(f.submission_status),'not_in_trash',409);
+  if(f.state==='complete'){
+    const claimed=await run(env,"UPDATE files SET state='deleting' WHERE id=? AND state='complete' AND EXISTS(SELECT 1 FROM family_memory_details WHERE file_id=? AND trashed=1) AND EXISTS(SELECT 1 FROM submissions WHERE id=? AND status IN ('submitted','partial'))",f.id,f.id,f.submission_id);
+    requireThat(claimed.meta.changes===1,'try_again',409);
+  }
+  // Only an explicitly requested deletion enters this state. Retrying is idempotent.
+  await env.MEDIA.delete(f.object_key);
+  await env.DB.batch([
+    db(env,'DELETE FROM family_album_covers WHERE file_id=?',f.id),
+    db(env,'DELETE FROM family_album_files WHERE file_id=?',f.id),
+    db(env,'DELETE FROM montage_notes WHERE file_id=?',f.id),
+    db(env,'DELETE FROM montage_order WHERE item_id=?','f:'+f.id),
+    db(env,'DELETE FROM memory_visual_index WHERE file_id=?',f.id),
+    db(env,'DELETE FROM memory_people WHERE file_id=?',f.id),
+    db(env,'DELETE FROM file_context WHERE file_id=?',f.id),
+    db(env,'DELETE FROM parts WHERE file_id=?',f.id),
+    db(env,'DELETE FROM family_memory_details WHERE file_id=?',f.id),
+    db(env,"UPDATE submissions SET reserved=MAX(0,reserved-?) WHERE id=? AND EXISTS(SELECT 1 FROM files WHERE id=? AND state='deleting')",f.size,f.submission_id,f.id),
+    db(env,"UPDATE files SET state='deleted',upload_id=NULL WHERE id=? AND state='deleting'",f.id)
+  ]);
+  return json({ok:true});
+}
 async function storageStatus(env){
-  const totals=await all(env,"SELECT CASE WHEN COALESCE(m.trashed,0)=1 THEN 'trash' WHEN f.mime LIKE 'image/%' THEN 'photos' WHEN f.mime LIKE 'video/%' THEN 'videos' ELSE 'recordings' END AS category,COUNT(*) AS count,COALESCE(SUM(f.size),0) AS bytes FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' GROUP BY 1");
+  const totals=await all(env,"SELECT CASE WHEN COALESCE(m.trashed,0)=1 THEN 'trash' WHEN f.mime LIKE 'image/%' THEN 'photos' WHEN f.mime LIKE 'video/%' THEN 'videos' ELSE 'recordings' END AS category,COUNT(*) AS count,COALESCE(SUM(f.size),0) AS bytes FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state IN ('complete','deleting') GROUP BY 1");
   const reserved=await first(env,'SELECT COALESCE(SUM(reserved),0) AS bytes FROM submissions');
-  const largest=await all(env,"SELECT f.id,f.name,f.mime,f.size,COALESCE(m.trashed,0) AS trashed,s.name AS contributor FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' ORDER BY f.size DESC,f.id LIMIT 50");
+  const largest=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.state,COALESCE(m.trashed,0) AS trashed,s.name AS contributor FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state IN ('complete','deleting') ORDER BY f.size DESC,f.id LIMIT 50");
+  const trash=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.state,1 AS trashed,s.name AS contributor FROM files f JOIN submissions s ON s.id=f.submission_id JOIN family_memory_details m ON m.file_id=f.id WHERE f.state IN ('complete','deleting') AND m.trashed=1 ORDER BY f.size DESC,f.id");
   const used=totals.reduce((sum,row)=>sum+row.bytes,0);
-  return json({totals,used,reserved:reserved.bytes,budget:CAP,estimatedMonthlyStorage:Math.max(0,used/1e9-10)*0.015,largest});
+  return json({totals,used,reserved:reserved.bytes,budget:CAP,estimatedMonthlyStorage:Math.max(0,used/1e9-10)*0.015,largest,trash});
 }
 async function peopleSuggestions(env){
   const rows=await all(env,"SELECT DISTINCT COALESCE(p.family_override,p.contributed,'') AS people FROM memory_people p JOIN files f ON f.id=p.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0");
@@ -516,6 +546,7 @@ export default {
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
         if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:productionIndexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:productionIndexingEnabled(env),productionDailyBudget:productionBudget(env),acceptancePassed:env.MEMORY_AI_ACCEPTANCE_PASSED==='true'});
+        if(p==='/api/family/delete')return await permanentlyDelete(req,env,url);
         if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
