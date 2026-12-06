@@ -76,7 +76,7 @@ const imageBytes=Buffer.from(await preview.arrayBuffer());
 assert.deepEqual(imageBytes,readFileSync('public/marco-preview.jpg'),'Published banner must match approved original bytes');
 assert.equal(imageBytes.length,325022);
 const sharePage=await fetch(custom+'/',{cache:'no-store'});
-assert.equal(sharePage.status,200);assert.match(await sharePage.text(),/property="og:image" content="https:\/\/marcoforever\.com\/marco-preview\.jpg"/);
+assert.equal(sharePage.status,200);const shareHtml=await sharePage.text();assert.match(shareHtml, /<input\b[^>]*id="consent"[^>]*\bchecked\b/);assert.match(shareHtml,/property="og:image" content="https:\/\/marcoforever\.com\/marco-preview\.jpg"/);
 console.log('Approved full-resolution preview and Open Graph metadata confirmed live.');
 const home=await fetch(origin);
 assert.equal(home.status,200);
