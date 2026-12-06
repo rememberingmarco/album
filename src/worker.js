@@ -1,5 +1,5 @@
 import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, ORIGINAL_AI_BYTES, needsCompatiblePreview} from '../public/photo-preview-policy.js';
-import {cameraDate,resolveCaptureDate} from './camera-date.js';
+import {cameraDate} from './camera-date.js';
 import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors} from './semantic-search.js';
 import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial} from './memorial.js';
 import {eligibleImage,describeImage,suggestPhotoDate,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
@@ -13,6 +13,14 @@ const MAX_FILES = 20; // internal manifest batch, not a contributor selection li
 const PREVIEW_TYPES_SQL = DIRECT_IMAGE_TYPES.map(type => "'"+type+"'").join(',');
 const PREVIEW_CANDIDATE = "f.mime LIKE 'image/%' AND f.size>0 AND (f.mime NOT IN ("+PREVIEW_TYPES_SQL+") OR f.size>"+ORIGINAL_AI_BYTES+")";
 const RESERVED_BYTES = "(SELECT COALESCE(SUM(reserved),0) FROM submissions)+(SELECT COALESCE(SUM(size),0) FROM photo_previews)";
+const IMPORTED_SQL = "(EXISTS(SELECT 1 FROM family_import_sources i WHERE i.submission_id=f.submission_id) OR EXISTS(SELECT 1 FROM import_batches b WHERE b.submission_id=f.submission_id))";
+const TRIBUTE_SQL = "(s.consent=1 OR EXISTS(SELECT 1 FROM montage_permissions mp WHERE mp.file_id=f.id AND mp.granted=1))";
+const CAMERA_DATE_SQL = "(SELECT capture_date FROM memory_camera_dates WHERE file_id=f.id)";
+const CAMERA_SOURCE_SQL = "(SELECT source FROM memory_camera_dates WHERE file_id=f.id)";
+const FAMILY_DATE_SOURCE_SQL = "(SELECT source FROM family_date_provenance WHERE file_id=f.id)";
+const DATE_VALUE_SQL = "COALESCE(m.approximate_date,NULLIF(c.approximate_date,''),(SELECT NULLIF(capture_date,'') FROM memory_camera_dates WHERE file_id=f.id AND source='verified_capture'),'')";
+const DATE_SOURCE_SQL = "(CASE WHEN m.approximate_date='' THEN 'cleared' WHEN m.approximate_date IS NOT NULL THEN COALESCE("+FAMILY_DATE_SOURCE_SQL+",'family') WHEN NULLIF(c.approximate_date,'') IS NOT NULL THEN 'contributor' WHEN "+CAMERA_SOURCE_SQL+"='verified_capture' THEN 'camera_exif' ELSE 'unknown' END)";
+const EXPORT_DATE_SQL = DATE_VALUE_SQL+" AS approximate_date,"+DATE_SOURCE_SQL+" AS date_source,"+CAMERA_DATE_SQL+" AS camera_date,"+CAMERA_SOURCE_SQL+" AS camera_date_evidence,(SELECT original_id FROM photo_edits WHERE file_id=f.id) AS original_id";
 const MAX_AGE = 48 * 3600 * 1000;
 const allowed = new Set([
   'image/jpeg','image/png','image/gif','image/webp','image/heic','image/heif','image/avif','image/bmp',
@@ -46,10 +54,13 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, submission_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, object_key TEXT NOT NULL, upload_id TEXT, state TEXT NOT NULL, FOREIGN KEY(submission_id) REFERENCES submissions(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_previews (file_id TEXT PRIMARY KEY, object_key TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('writing','ready','cleaning')), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS photo_preview_cleanup ON photo_previews(state,created)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS family_import_sources (submission_id TEXT PRIMARY KEY, FOREIGN KEY(submission_id) REFERENCES submissions(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS montage_permissions (file_id TEXT PRIMARY KEY, granted INTEGER NOT NULL CHECK(granted IN (0,1)), evidence TEXT NOT NULL, updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS parts (file_id TEXT NOT NULL, number INTEGER NOT NULL, etag TEXT NOT NULL, PRIMARY KEY(file_id,number), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_camera_dates (file_id TEXT PRIMARY KEY, capture_date TEXT NOT NULL DEFAULT '', source TEXT NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS file_context (file_id TEXT PRIMARY KEY, approximate_date TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', occasion TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admission (id TEXT PRIMARY KEY, network TEXT NOT NULL, created INTEGER NOT NULL, bytes INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS family_date_provenance (file_id TEXT PRIMARY KEY, source TEXT NOT NULL CHECK(source='ai_estimate'), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_photo_permission (file_id TEXT PRIMARY KEY, granted INTEGER NOT NULL CHECK(granted IN (0,1)), evidence TEXT NOT NULL, updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_versions (id TEXT PRIMARY KEY,content TEXT NOT NULL,created INTEGER NOT NULL)"),
@@ -69,6 +80,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_people (file_id TEXT PRIMARY KEY, contributed TEXT NOT NULL DEFAULT '', family_override TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_albums (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES family_albums(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS montage_notes (album_id TEXT NOT NULL, file_id TEXT NOT NULL, caption TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', PRIMARY KEY(album_id,file_id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS montage_soundtrack (album_id TEXT PRIMARY KEY REFERENCES family_albums(id) ON DELETE CASCADE, note TEXT NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS montage_order (album_id TEXT NOT NULL, item_id TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(album_id,item_id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_covers (album_id TEXT PRIMARY KEY, file_id TEXT NOT NULL, FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_files (album_id TEXT NOT NULL, file_id TEXT NOT NULL, PRIMARY KEY(album_id,file_id), FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
@@ -197,6 +209,7 @@ async function start(req,env,privateImport=false){
     if(Object.values(c).some(Boolean))stmts.push(db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.approximate_date,c.location,c.occasion,c.description,f.id));
     if(c.people)stmts.push(db(env,"INSERT INTO memory_people(file_id,contributed) SELECT ?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.people,f.id));
   }
+  if(privateImport)stmts.push(db(env,"INSERT INTO family_import_sources(submission_id) SELECT id FROM submissions WHERE id=?",id));
   if(batchKey)stmts.push(db(env,"INSERT INTO import_batches(batch_key,manifest_hash,submission_id,file_ids) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM submissions WHERE id=?)",batchKey,manifestHash,id,JSON.stringify(manifest.map(f=>f.id)),id));
   let results;
   try{results=await env.DB.batch(stmts);}catch(e){const existing=await replay();if(existing)return existing;throw e;}
@@ -299,12 +312,11 @@ async function familyList(env,url,semanticScores=null){
   const ids=selected.map(s=>s.id),media=[];
   for(let i=0;i<ids.length;i+=50){
     const part=ids.slice(i,i+50);
-    media.push(...await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,(SELECT original_id FROM photo_edits WHERE file_id=f.id) AS original_id,COALESCE(m.approximate_date,NULLIF(c.approximate_date,''),(SELECT NULLIF(capture_date,'') FROM memory_camera_dates WHERE file_id=f.id),'') AS approximate_date,m.approximate_date AS family_date,c.approximate_date AS contributor_date,(SELECT capture_date FROM memory_camera_dates WHERE file_id=f.id) AS camera_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed,COALESCE(v.description,'') AS visual_description,COALESCE(v.tags_json,'[]') AS visual_tags FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' WHERE f.state='complete' AND f.submission_id IN ("+part.map(()=>'?').join(',')+") ORDER BY f.id",...part));
+    media.push(...await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,"+IMPORTED_SQL+" AS family_import,"+TRIBUTE_SQL+" AS tribute_permission,(SELECT original_id FROM photo_edits WHERE file_id=f.id) AS original_id,"+DATE_VALUE_SQL+" AS approximate_date,"+DATE_SOURCE_SQL+" AS date_source,"+CAMERA_DATE_SQL+" AS camera_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed,COALESCE(v.description,'') AS visual_description,COALESCE(v.tags_json,'[]') AS visual_tags FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' WHERE f.state='complete' AND f.submission_id IN ("+part.map(()=>'?').join(',')+") ORDER BY f.id",...part));
   }
   const grouped=new Map();
-  for(const {submission_id,approximate_date,family_date,contributor_date,camera_date,location,people,occasion,description,visual_description,visual_tags,...f} of media){
-    const date=resolveCaptureDate(family_date,contributor_date,camera_date);
-    const file={...f,date_source:date.source,camera_date:camera_date||'',context:{approximate_date:date.value,location,people,occasion,description}};
+  for(const {submission_id,approximate_date,camera_date,location,people,occasion,description,visual_description,visual_tags,...f} of media){
+    const file={...f,camera_date:camera_date||'',context:{approximate_date,location,people,occasion,description}};
     let tags=[];try{tags=JSON.parse(visual_tags);if(!Array.isArray(tags))tags=[];}catch{};
     file.visual={description:visual_description,tags:tags.filter(x=>typeof x==='string')};
     file.categories=discoverCategories(file);
@@ -316,7 +328,7 @@ async function familyList(env,url,semanticScores=null){
     let files=grouped.get(s.id)||[];
     if(searching){
       const storyMatch=query&&matchesMemory(query,[s.name,s.story]);
-      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context),f.visual.description,...f.visual.tags])||(!f.trashed&&semanticScores?.has(f.id))));
+      files=files.filter(f=>(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,...Object.values(f.context),f.camera_date,f.visual.description,...f.visual.tags])||(!f.trashed&&semanticScores?.has(f.id))));
       if(!files.length&&(!storyMatch||category))continue;
     }
     if(semanticScores)files.sort((a,b)=>(semanticScores.get(b.id)||0)-(semanticScores.get(a.id)||0));
@@ -446,6 +458,7 @@ async function permanentlyDelete(req,env,url){
   await env.MEDIA.delete(f.object_key);
   await env.DB.batch([
     db(env,'DELETE FROM photo_previews WHERE file_id=?',f.id),
+    db(env,'DELETE FROM montage_permissions WHERE file_id=?',f.id),
     db(env,'DELETE FROM family_album_covers WHERE file_id=?',f.id),
     db(env,'DELETE FROM family_album_files WHERE file_id=?',f.id),
     db(env,'DELETE FROM montage_notes WHERE file_id=?',f.id),
@@ -457,6 +470,7 @@ async function permanentlyDelete(req,env,url){
     db(env,'DELETE FROM memorial_photo_permission WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_people WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_camera_dates WHERE file_id=?',f.id),
+    db(env,'DELETE FROM family_date_provenance WHERE file_id=?',f.id),
     db(env,'DELETE FROM file_context WHERE file_id=?',f.id),
     db(env,'DELETE FROM parts WHERE file_id=?',f.id),
     db(env,'DELETE FROM family_memory_details WHERE file_id=?',f.id),
@@ -528,7 +542,10 @@ async function photoEdit(req,env,url){
     await env.DB.batch([
       db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) VALUES(?,?,?,?,?,?,'complete')",file,parent.submission_id,name,mime,bytes.length,key),
       db(env,'INSERT INTO photo_edits(file_id,original_id,created) VALUES(?,?,?)',file,id,now()),
-      db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,COALESCE(m.approximate_date,c.approximate_date,''),COALESCE(m.location,c.location,''),COALESCE(m.occasion,c.occasion,''),COALESCE(m.description,c.description,'') FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",file,id),
+      db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,COALESCE(c.approximate_date,''),COALESCE(m.location,c.location,''),COALESCE(m.occasion,c.occasion,''),COALESCE(m.description,c.description,'') FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",file,id),
+      db(env,"INSERT INTO family_memory_details(file_id,approximate_date) SELECT ?,approximate_date FROM family_memory_details WHERE file_id=? AND approximate_date IS NOT NULL",file,id),
+      db(env,"INSERT INTO family_date_provenance(file_id,source) SELECT ?,source FROM family_date_provenance WHERE file_id=?",file,id),
+      db(env,"INSERT INTO memory_camera_dates(file_id,capture_date,source) SELECT ?,capture_date,source FROM memory_camera_dates WHERE file_id=?",file,id),
       db(env,"INSERT INTO memory_people(file_id,contributed) SELECT ?,COALESCE(family_override,contributed,'') FROM memory_people WHERE file_id=?",file,id)
     ]);
   }catch(e){try{await env.MEDIA.delete(key);}catch{}await run(env,'UPDATE submissions SET reserved=MAX(0,reserved-?) WHERE id=?',bytes.length,parent.submission_id);throw e;}
@@ -658,12 +675,33 @@ async function memoryDetails(req,env,url){
     const field=data.action==='favorite'?'favorite':'trashed';
     await run(env,'INSERT INTO family_memory_details(file_id,'+field+') VALUES(?,?) ON CONFLICT(file_id) DO UPDATE SET '+field+'=excluded.'+field,data.file_id,data.value?1:0);
   }else if(data.action==='details'){
+    requireThat(data.context&&typeof data.context==='object'&&!Array.isArray(data.context),'invalid_request');
     const context=cleanContext(data.context);
-    const changes=[db(env,'INSERT INTO family_memory_details(file_id,approximate_date,location,occasion,description) VALUES(?,?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET approximate_date=excluded.approximate_date,location=excluded.location,occasion=excluded.occasion,description=excluded.description',data.file_id,context.approximate_date,context.location,context.occasion,context.description)];
-    if(Object.hasOwn(data.context||{},'people'))changes.push(db(env,"INSERT INTO memory_people(file_id,family_override) VALUES(?,?) ON CONFLICT(file_id) DO UPDATE SET family_override=excluded.family_override",data.file_id,context.people));
-    await env.DB.batch(changes);
+    const fields=['approximate_date','location','occasion','description'].filter(field=>Object.hasOwn(data.context,field));
+    const changes=[];
+    if(fields.length)changes.push(db(env,"INSERT INTO family_memory_details(file_id,"+fields.join(',')+") VALUES(?,"+fields.map(()=>'?').join(',')+") ON CONFLICT(file_id) DO UPDATE SET "+fields.map(field=>field+'=excluded.'+field).join(','),data.file_id,...fields.map(field=>context[field])));
+    if(Object.hasOwn(data.context,'people'))changes.push(db(env,"INSERT INTO memory_people(file_id,family_override) VALUES(?,?) ON CONFLICT(file_id) DO UPDATE SET family_override=excluded.family_override",data.file_id,context.people));
+    if(fields.includes('approximate_date')){
+      if(data.date_source==='ai_estimate'){
+        requireThat(/^(?:19|20)\d{2}(?:[-–](?:19|20)\d{2})?$/.test(context.approximate_date),'invalid_request');
+        changes.push(db(env,"INSERT OR IGNORE INTO family_date_provenance(file_id,source) VALUES(?,'ai_estimate')",data.file_id));
+      }else changes.push(db(env,'DELETE FROM family_date_provenance WHERE file_id=?',data.file_id));
+    }
+    if(changes.length)await env.DB.batch(changes);
   }else throw new Problem('invalid_request');
   return json({ok:true});
+}
+async function montagePermission(req,env,url){
+  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const data=await readJson(req);
+  requireThat(typeof data.file_id==='string'&&typeof data.granted==='boolean','invalid_request');
+  const evidence=typeof data.evidence==='string'?data.evidence.trim():'';
+  requireThat(!data.granted||(data.confirmed===true&&evidence&&evidence.length<=2000),'invalid_request');
+  // The import marker is established by the server. A public contributor who
+  // declined tribute cannot be relabeled as a family import in this flow.
+  const changed=await run(env,"INSERT INTO montage_permissions(file_id,granted,evidence,updated) SELECT f.id,?,?,? FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND s.status IN ('submitted','partial') AND s.consent=0 AND COALESCE(m.trashed,0)=0 AND "+IMPORTED_SQL+" ON CONFLICT(file_id) DO UPDATE SET granted=excluded.granted,evidence=CASE WHEN excluded.granted=1 THEN excluded.evidence ELSE montage_permissions.evidence END,updated=excluded.updated",data.granted?1:0,evidence,now(),data.file_id);
+  requireThat(changed.meta.changes===1,'not_permitted',403);
+  return json({ok:true,tribute_permission:data.granted});
 }
 const MONTAGE='marco-montage';
 async function ensureMontage(env){
@@ -676,20 +714,20 @@ async function montageAction(req,env,url){
   await ensureMontage(env);
   if(req.method==='GET')return json({id:MONTAGE});
   requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
-  const data=await readJson(req);
+  const data=await readJson(req,512*1024);
   const tree=await montageMembers(env,MONTAGE),ids=new Set(tree.map(x=>x.id));
   requireThat(ids.has(data.album_id),'not_found',404);
   if(data.action==='add'){
-    requireThat(await first(env,"SELECT f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND s.consent=1 AND COALESCE(m.trashed,0)=0",data.file_id),'not_permitted',403);
-    await run(env,'INSERT OR IGNORE INTO family_album_files(album_id,file_id) VALUES(?,?)',data.album_id,data.file_id);
+    requireThat(await first(env,"SELECT f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND "+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0",data.file_id),'not_permitted',403);
+    await run(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND "+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0",data.album_id,data.file_id);
     return json({ok:true});
   }
   if(data.action==='bulk_add'){
     requireThat(Array.isArray(data.file_ids)&&data.file_ids.length>0&&data.file_ids.length<=50&&data.file_ids.every(x=>typeof x==='string'),'invalid_request');
     const files=[...new Set(data.file_ids)];
-    const eligible=await all(env,"SELECT f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id IN ("+files.map(()=>'?').join(',')+") AND f.state='complete' AND s.consent=1 AND COALESCE(m.trashed,0)=0",...files);
+    const eligible=await all(env,"SELECT f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id IN ("+files.map(()=>'?').join(',')+") AND f.state='complete' AND "+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0",...files);
     requireThat(eligible.length===files.length,'not_permitted',403);
-    await env.DB.batch(files.map(id=>db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND s.consent=1 AND COALESCE(m.trashed,0)=0",data.album_id,id)));
+    await env.DB.batch(files.map(id=>db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND "+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0",data.album_id,id)));
     return json({ok:true});
   }
   if(data.action==='notes'){
@@ -698,13 +736,23 @@ async function montageAction(req,env,url){
     await run(env,'INSERT INTO montage_notes(album_id,file_id,caption,note) VALUES(?,?,?,?) ON CONFLICT(album_id,file_id) DO UPDATE SET caption=excluded.caption,note=excluded.note',data.album_id,data.file_id,caption,note);
     return json({ok:true});
   }
+  if(data.action==='soundtrack'){
+    requireThat(typeof data.note==='string'&&data.note.length<=4000,'invalid_request');
+    const note=data.note.trim();
+    if(note)await run(env,"INSERT INTO montage_soundtrack(album_id,note) VALUES(?,?) ON CONFLICT(album_id) DO UPDATE SET note=excluded.note",data.album_id,note);
+    else await run(env,"DELETE FROM montage_soundtrack WHERE album_id=?",data.album_id);
+    return json({ok:true});
+  }
   if(data.action==='order'){
-    requireThat(Array.isArray(data.items)&&data.items.length<=1000&&new Set(data.items).size===data.items.length&&data.items.every(x=>typeof x==='string'),'invalid_request');
+    requireThat(Array.isArray(data.items)&&new Set(data.items).size===data.items.length&&data.items.every(x=>typeof x==='string'),'invalid_request');
     const children=await all(env,'SELECT id FROM family_albums WHERE parent_id=?',data.album_id);
     const files=await all(env,'SELECT file_id AS id FROM family_album_files WHERE album_id=?',data.album_id);
     const valid=new Set([...children.map(x=>'a:'+x.id),...files.map(x=>'f:'+x.id)]);
     requireThat(data.items.every(x=>valid.has(x)),'invalid_request');
-    await env.DB.batch([db(env,'DELETE FROM montage_order WHERE album_id=?',data.album_id),...data.items.map((id,i)=>db(env,'INSERT INTO montage_order(album_id,item_id,position) VALUES(?,?,?)',data.album_id,id,i))]);
+    await env.DB.batch([
+      db(env,'DELETE FROM montage_order WHERE album_id=?',data.album_id),
+      db(env,'INSERT INTO montage_order(album_id,item_id,position) SELECT ?,value,CAST(key AS INTEGER) FROM json_each(?)',data.album_id,JSON.stringify(data.items))
+    ]);
     return json({ok:true});
   }
   throw new Problem('invalid_request');
@@ -737,7 +785,11 @@ async function albums(req,env,url){
   if(req.method==='GET'){
     const albums=await all(env,"SELECT a.id,a.parent_id,a.name,a.created,COALESCE((SELECT c.file_id FROM family_album_covers c JOIN family_album_files af ON af.album_id=c.album_id AND af.file_id=c.file_id JOIN files f ON f.id=c.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE c.album_id=a.id AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0),(SELECT af.file_id FROM family_album_files af JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE af.album_id=a.id AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id LIMIT 1)) AS cover_id FROM family_albums a ORDER BY a.created,a.id");
     const memberships=await all(env,'SELECT album_id,file_id FROM family_album_files');
-    const order=await all(env,'SELECT album_id,item_id,position FROM montage_order ORDER BY position');const notes=await all(env,'SELECT album_id,file_id,caption,note FROM montage_notes');return json({albums,memberships,order,notes,montage_id:MONTAGE});
+    const order=await all(env,'SELECT album_id,item_id,position FROM montage_order ORDER BY position');
+    const notes=await all(env,'SELECT album_id,file_id,caption,note FROM montage_notes');
+    const soundtrack=await all(env,'SELECT album_id,note FROM montage_soundtrack');
+    const montage_items=await all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT af.album_id,f.id,f.name,"+EXPORT_DATE_SQL+" FROM tree JOIN family_album_files af ON af.album_id=tree.id JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id WHERE f.state='complete' AND "+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0 ORDER BY s.created,f.id",MONTAGE);
+    return json({albums,memberships,order,notes,soundtrack,montage_items,montage_id:MONTAGE});
   }
   requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
   const data=await readJson(req);
@@ -815,7 +867,7 @@ async function montageExport(env,url){
   await ensureMontage(env);
   const root=url.searchParams.get('id')||MONTAGE;requireThat((await montageMembers(env,MONTAGE)).some(a=>a.id===root),'not_found',404);
   const folders=await all(env,"WITH RECURSIVE tree(id,parent_id,name) AS (SELECT id,parent_id,name FROM family_albums WHERE id=? UNION ALL SELECT a.id,a.parent_id,a.name FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT * FROM tree",root);
-  const files=await all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT af.album_id,f.id,f.name,f.mime,f.size,f.object_key,s.created,s.name AS contributor,COALESCE(m.approximate_date,NULLIF(c.approximate_date,''),(SELECT NULLIF(capture_date,'') FROM memory_camera_dates WHERE file_id=f.id),'') AS approximate_date,COALESCE(m.description,c.description,'') AS description FROM tree JOIN family_album_files af ON af.album_id=tree.id JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id WHERE f.state='complete' AND s.consent=1 AND COALESCE(m.trashed,0)=0 ORDER BY s.created,f.id",root);
+  const files=await all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT af.album_id,f.id,f.name,f.mime,f.size,f.object_key,s.created,s.name AS contributor,"+EXPORT_DATE_SQL+",COALESCE(m.description,c.description,'') AS description FROM tree JOIN family_album_files af ON af.album_id=tree.id JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id WHERE f.state='complete' AND "+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0 ORDER BY s.created,f.id",root);
   const order=await all(env,'SELECT album_id,item_id,position FROM montage_order');
   function* walk(id,chapter=[]){
     const items=[...folders.filter(a=>a.parent_id===id).map(a=>({key:'a:'+a.id,folder:a})),...files.filter(f=>f.album_id===id).map(f=>({key:'f:'+f.id,file:f}))];
@@ -824,9 +876,17 @@ async function montageExport(env,url){
     for(const item of items)if(item.folder)yield* walk(item.folder.id,[...chapter,item.folder.name]);else yield {...item.file,chapter};
   }
   const notes=await all(env,'SELECT album_id,file_id,caption,note FROM montage_notes');
+  const soundtrack=await all(env,'SELECT album_id,note FROM montage_soundtrack');
+  const folderById=new Map(folders.map(folder=>[folder.id,folder]));
+  const soundtrackPlan=soundtrack.filter(row=>folderById.has(row.album_id)).map(row=>{
+    const chapter=[];
+    for(let folder=folderById.get(row.album_id);folder&&folder.id!==root;folder=folderById.get(folder.parent_id))chapter.unshift(folder.name);
+    return {chapter,note:row.note};
+  });
   const sequence=[...walk(root)].map((f,i)=>({...f,caption:notes.find(n=>n.album_id===f.album_id&&n.file_id===f.id)?.caption||'',editing_note:notes.find(n=>n.album_id===f.album_id&&n.file_id===f.id)?.note||'',path:String(i+1).padStart(4,'0')+'_'+safeSegment(f.name)}));
   async function* entries(){
-    yield textEntry('README.txt','Montage materials for external editing. Original media is unchanged. Only tribute-permitted memories are included. See sequence.json for chapter names, captions and notes.');
+    yield textEntry('README.txt','Montage materials for external editing. Original media is unchanged. Only tribute-permitted memories are included. See sequence.json for chapter names, captions and notes, and soundtrack.json for music planning.');
+    yield textEntry('soundtrack.json',JSON.stringify(soundtrackPlan,null,2));
     yield textEntry('sequence.json',JSON.stringify(sequence.map(({object_key,...f})=>f),null,2));
     for(const f of sequence)yield {name:'originals/'+f.path,size:f.size,time:f.created,open:async()=>{const object=await env.MEDIA.get(f.object_key);if(!object||object.size!==f.size)throw Error('Original unavailable');return object.body;}};
   }
@@ -839,7 +899,7 @@ async function albumExport(env,url){
   requireThat(folders.length,'not_found',404);
   const paths=new Map();
   for(const a of folders)paths.set(a.id,(a.depth?paths.get(a.parent_id)+'/':'')+safeSegment(a.name)+'_'+a.id.slice(0,8));
-  const rows=await all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT af.album_id,f.id,f.name,f.mime,f.size,f.object_key,s.name AS contributor,s.story,s.created,s.consent,COALESCE(m.approximate_date,NULLIF(c.approximate_date,''),(SELECT NULLIF(capture_date,'') FROM memory_camera_dates WHERE file_id=f.id),'') AS approximate_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description FROM tree JOIN family_album_files af ON af.album_id=tree.id JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0 AND (?='all' OR s.consent=1) ORDER BY af.album_id,s.created,f.id",id,scope);
+  const rows=await all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT af.album_id,f.id,f.name,f.mime,f.size,f.object_key,s.name AS contributor,CASE WHEN ?='all' OR s.consent=1 THEN s.story ELSE '' END AS story,s.created,s.consent,"+TRIBUTE_SQL+" AS tribute_permission,"+EXPORT_DATE_SQL+",COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description FROM tree JOIN family_album_files af ON af.album_id=tree.id JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0 AND (?='all' OR "+TRIBUTE_SQL+") ORDER BY af.album_id,s.created,f.id",id,scope,scope);
   async function* entries(){
     yield textEntry('README.txt','Private Marco Forever album export. Original files are unchanged. Copies in multiple exported folders reflect album memberships. Tribute permission is not permission for public web publishing.');
     for(const a of folders){
@@ -854,15 +914,16 @@ async function familyExport(env,url){
   const scope=url.searchParams.get('scope')||'all';
   requireThat(['all','tribute'].includes(scope),'invalid_request');
   // Snapshot the visible contribution IDs, then read only completed originals.
-  const rows=await all(env,"SELECT id,name,story,consent,lang,status,created FROM submissions WHERE (status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete')) AND (?='all' OR consent=1) ORDER BY created,id",scope);
+  const rows=await all(env,"SELECT id,name,story,consent,lang,status,created FROM submissions WHERE (status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete')) AND (?='all' OR consent=1 OR EXISTS(SELECT 1 FROM files f JOIN montage_permissions mp ON mp.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.submission_id=submissions.id AND f.state='complete' AND mp.granted=1 AND COALESCE(m.trashed,0)=0)) ORDER BY created,id",scope);
   async function* entries(){
     yield textEntry('README.txt','Marco Forever private collection\nScope: '+scope+'\nOriginals are unchanged. Each contribution folder contains its written memory and recorded permission. Keep private-only memories out of any shared tribute.\n');
     for(const s of rows){
       const dir=new Date(s.created).toISOString().slice(0,10)+'_'+safeSegment(s.name||'Anonymous')+'_'+s.id;
-      const files=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.object_key,COALESCE(m.approximate_date,NULLIF(c.approximate_date,''),(SELECT NULLIF(capture_date,'') FROM memory_camera_dates WHERE file_id=f.id),'') AS approximate_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.submission_id=? AND f.state='complete' AND (?='all' OR COALESCE(m.trashed,0)=0) ORDER BY f.id",s.id,scope);
-      const manifest={...s,files:files.map(({object_key,...f})=>({...f,archivePath:'originals/'+f.id+'_'+safeSegment(f.name)}))};
+      const files=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.object_key,"+TRIBUTE_SQL+" AS tribute_permission,CASE WHEN ?='all' THEN mp.evidence ELSE NULL END AS montage_permission_evidence,"+EXPORT_DATE_SQL+",COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.trashed,0) AS trashed FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN montage_permissions mp ON mp.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.submission_id=? AND f.state='complete' AND (?='all' OR ("+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0)) ORDER BY f.id",scope,s.id,scope);
+      const story=scope==='all'||s.consent?s.story:'';
+      const manifest={...s,story,files:files.map(({object_key,...f})=>({...f,archivePath:'originals/'+f.id+'_'+safeSegment(f.name)}))};
       yield textEntry(dir+'/memory.json',JSON.stringify(manifest,null,2),s.created);
-      if(s.story)yield textEntry(dir+'/story.txt',s.story,s.created);
+      if(story)yield textEntry(dir+'/story.txt',story,s.created);
       for(const f of files)yield {name:dir+'/originals/'+f.id+'_'+safeSegment(f.name),size:f.size,time:s.created,open:async()=>{const object=await env.MEDIA.get(f.object_key);if(!object||object.size!==f.size)throw Error('Original unavailable');return object.body;}};
     }
   }
@@ -954,6 +1015,7 @@ export default {
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
         if(p==='/api/family/album-export'&&req.method==='GET')return await albumExport(env,url);
         if(p==='/api/family/montage-export'&&req.method==='GET')return await montageExport(env,url);
+        if(p==='/api/family/montage-permission')return await montagePermission(req,env,url);
         if(p==='/api/family/montage')return await montageAction(req,env,url);
         if(p==='/api/family/albums')return await albums(req,env,url);
         if(p==='/api/family/export'&&req.method==='GET')return await familyExport(env,url);

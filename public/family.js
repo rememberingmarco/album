@@ -2,18 +2,18 @@ import {prepareArchivePreviews, previewImage} from '/family-photo-previews.js';
 import {needsCompatiblePreview, photoUrl} from '/photo-preview-policy.js';
 import {localPhotoHash,similarPairs} from '/family-similarity.js';
 import {editPhoto} from '/family-photo-editor.js';
-import {memoryYear} from '/family-dates.js';
+import {compareMemoryDates, memoryYear} from '/family-dates.js';
 const $=id=>document.getElementById(id);
 let offset=0,loading=false,records=[],view='recent',activeAlbum=null,albumData={albums:[],memberships:[]};
 let semanticMode=false;
 let selecting=false,selected=new Set(),visibleMedia=[],category='',searchTimer,loadGeneration=0;
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
 async function getPage(start,filtered=false){const params=new URLSearchParams({offset:String(start)});if(filtered){const q=$('search').value.trim();if(q)params.set('q',q);if(view==='discover'&&category)params.set('category',category);}const r=filtered&&semanticMode&&params.has('q')?await fetch('/api/family/semantic-search',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:params.get('q'),offset:start,category:params.get('category')||''})}):await fetch('/api/family?'+params,{cache:'no-store'});if(!r.ok)throw Error();return r.json();}
-async function saveMemory(f,action,value){
-  const payload={file_id:f.id,action,...(action==='details'?{context:value}:{value})};
+async function saveMemory(f,action,value,dateSource){
+  const payload={file_id:f.id,action,...(action==='details'?{context:value,date_source:dateSource}:{value})};
   const res=await fetch('/api/family/details',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   if(!res.ok)throw Error('Unable to save');
-  if(action==='details')f.context=value;else f[action==='favorite'?'favorite':'trashed']=value?1:0;
+  if(action==='details')f.context={...f.context,...value};else f[action==='favorite'?'favorite':'trashed']=value?1:0;
 }
 async function deleteForever(f){
   if(!confirm('Permanently delete '+f.name+'? This removes the original file and cannot be undone. Download a backup first if you want to keep a copy.'))return false;
@@ -27,7 +27,43 @@ function memoryMenu(f){
   const trash=node('button',f.trashed?'Restore memory':'Move to Trash','small-button');trash.type='button';trash.onclick=async()=>{
     if(!f.trashed&&!confirm('Move this memory to Trash? You can restore it at any time.'))return;
     trash.disabled=true;try{await saveMemory(f,'trash',!f.trashed);document.querySelector('.memory-viewer[open]')?.close();renderArchive();}catch{trash.disabled=false;$('archiveStatus').textContent='Unable to save. Please try again.';}
-  };menu.append(edit,trash);if(f.trashed){const remove=node('button','Delete permanently','small-button');remove.onclick=async()=>{try{if(await deleteForever(f)){document.querySelector('.memory-viewer[open]')?.close();reloadSearch();}}catch{$('archiveStatus').textContent='Unable to delete. Try again in Storage & cleanup.';}};menu.append(remove);}return menu;
+  };
+  menu.append(edit,trash);
+  if(f.family_import&&!f.trashed){
+    const permission=node('button',f.tribute_permission?'Revoke montage permission':'Record montage permission','small-button');
+    permission.type='button';permission.onclick=()=>editMontagePermission(f);menu.append(permission);
+  }
+  if(f.trashed){const remove=node('button','Delete permanently','small-button');remove.onclick=async()=>{try{if(await deleteForever(f)){document.querySelector('.memory-viewer[open]')?.close();reloadSearch();}}catch{$('archiveStatus').textContent='Unable to delete. Try again in Storage & cleanup.';}};menu.append(remove);}return menu;
+}
+function editMontagePermission(file){
+  const granting=!file.tribute_permission;
+  const dialog=node('dialog',undefined,'album-dialog');
+  const error=node('p','','meta'),evidence=node('textarea'),confirmed=node('input');
+  error.setAttribute('role','status');
+  dialog.append(node('h2',granting?'Record montage permission':'Revoke montage permission'),node('p',file.name));
+  if(granting){
+    evidence.maxLength=2000;confirmed.type='checkbox';
+    const reference=node('label','Who owns this file or gave permission to use it?','memory-edit-label');
+    reference.append(evidence);
+    const affirmation=node('label',' The rights holder allows this file in the tribute montage.');
+    affirmation.prepend(confirmed);
+    dialog.append(reference,affirmation,node('p','Public gallery permission is managed separately in the memorial editor.','meta'));
+  }else dialog.append(node('p','This memory will be excluded from future montage exports.'));
+  const save=node('button',granting?'Record permission':'Revoke permission','small-button'),cancel=node('button','Cancel','small-button');
+  save.disabled=granting;
+  const update=()=>{save.disabled=!confirmed.checked||!evidence.value.trim();};
+  evidence.oninput=update;confirmed.onchange=update;
+  save.onclick=async()=>{
+    save.disabled=true;
+    try{
+      const response=await fetch('/api/family/montage-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_id:file.id,granted:granting,confirmed:confirmed.checked,evidence:evidence.value})});
+      if(!response.ok)throw Error();
+      dialog.close();document.querySelector('.memory-viewer[open]')?.close();reloadSearch();
+      if(view==='montage')await refreshAlbums();
+    }catch{error.textContent='Unable to save permission. Please try again.';save.disabled=false;}
+  };
+  cancel.onclick=()=>dialog.close();
+  dialog.append(error,save,cancel);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
 }
 async function attachPeopleSuggestions(input,wrap){
   const suggestions=node('div',undefined,'archive-actions');wrap.append(suggestions);
@@ -45,7 +81,7 @@ async function attachPeopleSuggestions(input,wrap){
     input.addEventListener('input',draw);draw();
   }catch{/* Optional suggestions must not interrupt editing. */}
 }
-function attachDateAssistant(f,fields,dialog){
+function attachDateAssistant(f,fields,dialog,acceptEstimate){
  const input=fields.approximate_date,button=node('button','Ask AI','small-button'),panel=node('section'),extra=node('textarea'),result=node('div');
  button.type='button';extra.placeholder='Optional extra context, such as a known event or approximate period';extra.maxLength=1000;extra.setAttribute('aria-label','Additional dating context');extra.hidden=true;panel.append(button,extra,result);input.parentElement.after(panel);
  async function ask(){
@@ -56,7 +92,7 @@ function attachDateAssistant(f,fields,dialog){
    if(!res.ok)throw Error(res.status===429?'AI is busy or the daily free allocation is exhausted. Try again later.':res.status===400?'This image format or size is not yet supported for AI dating.':'AI dating is temporarily unavailable.');
    const data=await res.json();if(!dialog.open)return;
    result.replaceChildren(node('strong',data.estimate?'Suggested period: '+data.estimate:'No reliable estimate'),node('p',data.evidence,'meta'));
-   if(data.estimate){const accept=node('button','Accept estimate','small-button');accept.type='button';accept.onclick=()=>{if(input.value&&input.value!==data.estimate&&!confirm('Replace the current date with this approximate AI estimate?'))return;input.value=data.estimate;result.replaceChildren(node('p','Estimate placed in date field. Save details to apply it.','meta'));extra.hidden=true;};result.append(accept);}
+   if(data.estimate){const accept=node('button','Accept estimate','small-button');accept.type='button';accept.onclick=()=>{if(input.value&&input.value!==data.estimate&&!confirm('Replace the current date with this approximate AI estimate?'))return;input.value=data.estimate;acceptEstimate(data.estimate);result.replaceChildren(node('p','Estimate placed in date field. Save details to apply it.','meta'));extra.hidden=true;};result.append(accept);}
    const reconsider=node('button','Add context and reconsider','small-button');reconsider.type='button';reconsider.onclick=()=>{extra.hidden=false;extra.focus();button.textContent='Reconsider with context';};
    const decline=node('button','Decline','small-button');decline.type='button';decline.onclick=()=>{result.replaceChildren();extra.hidden=true;extra.value='';button.textContent='Ask AI';};result.append(reconsider,decline);
   }catch(e){result.replaceChildren(node('p',e.message,'meta'));}finally{button.disabled=false;}
@@ -68,9 +104,25 @@ function editMemory(f){
   const fields={};for(const [key,label] of [['approximate_date','When was this taken?'],['location','Where was this taken?'],['people','Who is in this photo?'],['occasion','What was the occasion?'],['description','Anything else you’d like to share?']]){
     const wrap=node('label',label,'memory-edit-label'),input=node(key==='description'?'textarea':'input');input.value=f.context?.[key]||'';input.maxLength={approximate_date:120,location:200,people:500,occasion:200,description:1500}[key];fields[key]=input;wrap.append(input);dialog.append(wrap);if(key==='people'){input.placeholder='Names separated by commas';attachPeopleSuggestions(input,wrap);}
   }
-  if(f.camera_date){const note=node('p','Original-camera metadata: '+f.camera_date+(f.date_source==='camera_exif'?' · Used because no date was supplied.':' · Your supplied date takes precedence.'),'meta');fields.approximate_date.parentElement.after(note);}
-  if(f.mime.startsWith('image/')&&!f.trashed)attachDateAssistant(f,fields,dialog);
-  const error=node('p','','meta');const save=node('button','Save details','small-button'),cancel=node('button','Cancel','small-button');cancel.onclick=()=>dialog.close();save.onclick=async()=>{save.disabled=true;try{await saveMemory(f,'details',Object.fromEntries(Object.entries(fields).map(([k,input])=>[k,input.value])));dialog.close();document.querySelector('.memory-viewer[open]')?.close();renderArchive();}catch{error.textContent='Unable to save. Please try again.';save.disabled=false;}};
+  const sourceLabels={family:'Date supplied by family',contributor:'Date supplied by contributor',ai_estimate:'AI estimate accepted by family',camera_exif:'Verified original capture date'};
+  const source=sourceLabels[f.date_source];
+  const dateLabel=fields.approximate_date.parentElement;
+  if(source)dateLabel.after(node('p',source,'meta'));
+  if(f.camera_date&&f.date_source!=='camera_exif')dateLabel.after(node('p','Unverified camera date tag: '+f.camera_date,'meta'));
+  let estimate;
+  fields.approximate_date.oninput=()=>{estimate=undefined;};
+  if(f.mime.startsWith('image/')&&!f.trashed)attachDateAssistant(f,fields,dialog,value=>{estimate=value;});
+  const error=node('p','','meta'),save=node('button','Save details','small-button'),cancel=node('button','Cancel','small-button');
+  cancel.onclick=()=>dialog.close();
+  save.onclick=async()=>{
+    save.disabled=true;
+    const changes=Object.fromEntries(Object.entries(fields).filter(([key,input])=>input.value.trim()!==(f.context?.[key]||'')).map(([key,input])=>[key,input.value.trim()]));
+    if(estimate!==undefined)changes.approximate_date=estimate;
+    try{
+      if(Object.keys(changes).length)await saveMemory(f,'details',changes,estimate!==undefined?'ai_estimate':undefined);
+      dialog.close();document.querySelector('.memory-viewer[open]')?.close();reloadSearch();
+    }catch{error.textContent='Unable to save. Please try again.';save.disabled=false;}
+  };
   dialog.append(error,save,cancel);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
 }
 function fileCard(f){
@@ -105,12 +157,12 @@ function openMemory(id){
     const top=node('div',undefined,'viewer-top'),close=node('button','Close','small-button'),prev=node('button','‹ Previous','small-button'),next=node('button','Next ›','small-button');close.onclick=()=>dialog.close();prev.disabled=index===0;next.disabled=index===items.length-1;prev.onclick=()=>{index--;draw();};next.onclick=()=>{index++;draw();};top.append(close,prev,node('span',(index+1)+' / '+items.length,'meta'),next);
     const url='/api/family/media/'+encodeURIComponent(f.id),tag=f.mime.startsWith('image/')?'img':f.mime.startsWith('video/')?'video':'audio',media=node(tag);media.className='viewer-media';const unavailable=node('p','Preview unavailable. You can download the original.','meta');unavailable.hidden=true;media.onerror=()=>{media.hidden=true;unavailable.hidden=false;};media.onload=()=>{media.hidden=false;unavailable.hidden=true;};if(tag==='img'){media.alt=f.name;if(f.mime==='image/gif')media.src=url;else previewImage(media,f.id);}else{media.src=url;media.controls=true;media.preload='metadata';}
     const actions=node('div',undefined,'viewer-actions'),download=node('a','Download','small-button');download.href=url+'?download=1';download.download=f.name;
-    if(!f.trashed){const favorite=node('button',f.favorite?'♥ Favorited':'♡ Favorite','small-button');favorite.setAttribute('aria-pressed',String(Boolean(f.favorite)));favorite.onclick=async()=>{favorite.disabled=true;try{await saveMemory(f,'favorite',!f.favorite);draw();}catch{favorite.disabled=false;error.textContent='Unable to save favorite.';}};const add=node('button','Add to album','small-button');add.onclick=()=>chooseAlbum(f);actions.append(favorite,add);if(s.consent){const montage=node('button','Add to montage','small-button');montage.onclick=async()=>{try{await refreshAlbums();const picker=node('dialog',undefined,'album-dialog'),select=node('select');for(const a of albumData.albums.filter(a=>isMontageAlbum(a.id))){const opt=node('option',albumPath(a));opt.value=a.id;select.append(opt);}const save=node('button','Add memory','small-button'),cancel=node('button','Cancel','small-button');save.onclick=async()=>{save.disabled=true;try{await montageAction({action:'add',album_id:select.value,file_id:f.id});picker.close();error.textContent='Added to montage.';}catch{save.disabled=false;error.textContent='Unable to add to montage.';}};cancel.onclick=()=>picker.close();picker.append(node('h2','Add to montage'),select,save,cancel);picker.onclose=()=>picker.remove();document.body.append(picker);picker.showModal();}catch{error.textContent='Unable to open montage.';}};actions.append(montage);}}
+    if(!f.trashed){const favorite=node('button',f.favorite?'♥ Favorited':'♡ Favorite','small-button');favorite.setAttribute('aria-pressed',String(Boolean(f.favorite)));favorite.onclick=async()=>{favorite.disabled=true;try{await saveMemory(f,'favorite',!f.favorite);draw();}catch{favorite.disabled=false;error.textContent='Unable to save favorite.';}};const add=node('button','Add to album','small-button');add.onclick=()=>chooseAlbum(f);actions.append(favorite,add);if(f.tribute_permission){const montage=node('button','Add to montage','small-button');montage.onclick=async()=>{try{await refreshAlbums();const picker=node('dialog',undefined,'album-dialog'),select=node('select');for(const a of albumData.albums.filter(a=>isMontageAlbum(a.id))){const opt=node('option',albumPath(a));opt.value=a.id;select.append(opt);}const save=node('button','Add memory','small-button'),cancel=node('button','Cancel','small-button');save.onclick=async()=>{save.disabled=true;try{await montageAction({action:'add',album_id:select.value,file_id:f.id});picker.close();error.textContent='Added to montage.';}catch{save.disabled=false;error.textContent='Unable to add to montage.';}};cancel.onclick=()=>picker.close();picker.append(node('h2','Add to montage'),select,save,cancel);picker.onclose=()=>picker.remove();document.body.append(picker);picker.showModal();}catch{error.textContent='Unable to open montage.';}};actions.append(montage);}}
     const error=node('p','','meta');error.setAttribute('role','status');actions.append(download);if(tag==='img'&&!f.trashed){const editPhotoButton=node('button','Edit photo','small-button');editPhotoButton.onclick=()=>editPhoto(f,()=>{dialog.close();reloadSearch();});actions.append(editPhotoButton);if(f.original_id){const original=node('a','View original','small-button');original.href='/api/family/media/'+encodeURIComponent(f.original_id);original.target='_blank';original.rel='noopener';actions.append(original);}}
     if(['albums','montage'].includes(view)&&activeAlbum&&!f.trashed&&f.mime.startsWith('image/')){const cover=node('button','Use as album cover','small-button');cover.onclick=async()=>{try{await albumAction({action:'cover',album_id:activeAlbum,file_id:f.id});dialog.close();}catch{error.textContent='Unable to set cover.';}};actions.append(cover);}
     if(['albums','montage'].includes(view)&&activeAlbum){const remove=node('button','Remove from album','small-button');remove.onclick=async()=>{try{await albumAction({action:'remove',album_id:activeAlbum,file_id:f.id});dialog.close();}catch{error.textContent='Unable to remove.';}};actions.append(remove);}
     const details=node('div',undefined,'archive-context');for(const [key,label] of [['approximate_date','When was this taken?'],['location','Where was this taken?'],['people','Who is in this photo?'],['occasion','What was the occasion?'],['description','Anything else you’d like to share?']])if(f.context?.[key]){const p=node('p');p.append(node('strong',label),document.createTextNode(f.context[key]));details.append(p);}
-    dialog.append(top,media,unavailable,actions,error,node('h2',f.name),node('p','Shared by '+(s.name||'Anonymous')+' · '+(s.consent?'Tribute permission recorded':'Private only'),'meta'),details,memoryMenu(f));
+    dialog.append(top,media,unavailable,actions,error,node('h2',f.name),node('p','Shared by '+(s.name||'Anonymous')+' · '+(f.tribute_permission?'Tribute permission recorded':'Private only'),'meta'),details,memoryMenu(f));
   }
   dialog.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,video,audio'))return;if(e.key==='ArrowLeft'&&index>0){index--;draw();}if(e.key==='ArrowRight'&&index<items.length-1){index++;draw();}});
   dialog.onclose=()=>{dialog.remove();renderArchive();};document.body.append(dialog);draw();dialog.showModal();
@@ -162,7 +214,7 @@ function renderMontageOrder(){
   if(view!=='montage')return;
   const box=$('montageOrder');box.replaceChildren();
   const children=albumData.albums.filter(a=>a.parent_id===activeAlbum).map(a=>({id:'a:'+a.id,label:a.name}));
-  const members=albumData.memberships.filter(m=>m.album_id===activeAlbum).map(m=>({id:'f:'+m.file_id,label:records.flatMap(s=>s.files).find(f=>f.id===m.file_id)?.name||'Memory'}));
+  const members=(albumData.montage_items||[]).filter(m=>m.album_id===activeAlbum).map(m=>({id:'f:'+m.id,label:m.name}));
   const order=new Map((albumData.order||[]).filter(o=>o.album_id===activeAlbum).map(o=>[o.item_id,o.position]));
   const items=[...children,...members].sort((a,b)=>(order.get(a.id)??1e9)-(order.get(b.id)??1e9));
   items.forEach((item,i)=>{const row=node('div',undefined,'archive-actions'),up=node('button','↑','small-button'),down=node('button','↓','small-button');up.setAttribute('aria-label','Move '+item.label+' up');down.setAttribute('aria-label','Move '+item.label+' down');up.disabled=i===0;down.disabled=i===items.length-1;
@@ -181,13 +233,12 @@ function editMontageNotes(fileId,label){
 function renderArchive(){renderAlbums();renderDiscover();visibleMedia=[];
   const q=$('search').value.trim().toLocaleLowerCase(),kind=$('kind').value,permission=$('permission').value;
   const visible=records.filter(s=>{
-    if(permission!=='all'&&Boolean(s.consent)!==(permission==='yes'))return false;
     if(kind==='story'&&!s.story&&view!=='trash'&&view!=='favorites')return false;
     if(!['all','story'].includes(kind)&&!s.files.some(f=>f.mime.startsWith(kind+'/')))return false;
     return true;
   });
   const out=$('memories');out.replaceChildren();
-  if(view==='stories'||(kind==='story'&&view!=='trash'&&view!=='favorites')){for(const s of visible.filter(s=>s.story))out.append(memoryCard({...s,files:[]}));}
+  if(view==='stories'||(kind==='story'&&view!=='trash'&&view!=='favorites')){for(const s of visible.filter(s=>s.story&&(permission==='all'||Boolean(s.consent)===(permission==='yes'))))out.append(memoryCard({...s,files:[]}));}
   else{
     const groups=new Map();
     for(const s of visible)for(const f of s.files){
@@ -195,11 +246,12 @@ function renderArchive(){renderAlbums();renderDiscover();visibleMedia=[];
       if(view==='favorites'&&!f.favorite)continue;
       if(kind!=='all'&&kind!=='story'&&!f.mime.startsWith(kind+'/'))continue;
       if(['albums','montage'].includes(view)&&(!activeAlbum||!albumData.memberships.some(m=>m.album_id===activeAlbum&&m.file_id===f.id)))continue;
-      if(view==='montage'&&!s.consent)continue;
+      if(permission!=='all'&&Boolean(f.tribute_permission)!==(permission==='yes'))continue;
+      if(view==='montage'&&!f.tribute_permission)continue;
       const key=semanticMode?'Search by meaning':view==='timeline'?memoryYear(f.context?.approximate_date):['albums','montage'].includes(view)?'Memories':new Date(s.created).toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'});
       if(!groups.has(key))groups.set(key,[]);groups.get(key).push({s,f});
     }
-    const keys=[...groups.keys()];if(view==='timeline')keys.sort((a,b)=>a==='Undated memories'?1:b==='Undated memories'?-1:a.localeCompare(b));
+    const keys=[...groups.keys()];if(view==='timeline')keys.sort((a,b)=>compareMemoryDates(groups.get(a)[0].f.context.approximate_date,groups.get(b)[0].f.context.approximate_date));
     visibleMedia=keys.flatMap(key=>groups.get(key));for(const key of keys){out.append(node('h2',key));const gallery=node('div',undefined,'media-grid compact-grid');for(const {f} of groups.get(key))gallery.append(fileCard(f));out.append(gallery);}
     if(!keys.length)out.append(node('p',view==='albums'?'Add memories to this album when you like.':view==='trash'?'Trash is empty.':view==='favorites'?'Tap the heart on any memory to save it here.':'No matching memories yet.','meta'));
   }
@@ -247,7 +299,7 @@ $('manageAlbum').onclick=async()=>{
   }catch{$('archiveStatus').textContent='Unable to open album settings.';}
 };
 $('bulkMontage').onclick=async()=>{
-  const selectedIds=[...selected],eligible=records.filter(s=>s.consent).flatMap(s=>s.files).filter(f=>!f.trashed&&selected.has(f.id)).map(f=>f.id);
+  const selectedIds=[...selected],eligible=records.flatMap(s=>s.files).filter(f=>f.tribute_permission&&!f.trashed&&selected.has(f.id)).map(f=>f.id);
   if(!eligible.length){$('archiveStatus').textContent='No selected memories have tribute permission.';return;}
   try{await refreshAlbums();const dialog=node('dialog',undefined,'album-dialog'),select=node('select'),error=node('p','','meta');for(const a of albumData.albums.filter(a=>isMontageAlbum(a.id))){const opt=node('option',albumPath(a));opt.value=a.id;select.append(opt);}
     const save=node('button','Add '+eligible.length+' memories','small-button'),cancel=node('button','Cancel','small-button');
@@ -255,15 +307,22 @@ $('bulkMontage').onclick=async()=>{
     dialog.append(node('h2','Add to montage'),node('p',String(selectedIds.length-eligible.length)+' selected memories excluded because tribute permission is unavailable.','meta'),select,save,cancel,error);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
   }catch{$('archiveStatus').textContent='Unable to open montage.';}
 };
+$('montageSoundtrack').onclick=()=>{
+  const albumId=activeAlbum,dialog=node('dialog',undefined,'album-dialog');
+  const field=node('label','Songs, links and timing notes','memory-edit-label'),note=node('textarea');
+  note.maxLength=4000;note.value=albumData.soundtrack?.find(row=>row.album_id===albumId)?.note||'';field.append(note);
+  const save=node('button','Save soundtrack notes','small-button'),cancel=node('button','Cancel','small-button'),error=node('p','','meta');
+  save.onclick=async()=>{save.disabled=true;try{await montageAction({action:'soundtrack',album_id:albumId,note:note.value});dialog.close();}catch{save.disabled=false;error.textContent='Unable to save soundtrack notes.';}};
+  cancel.onclick=()=>dialog.close();dialog.append(node('h2','Soundtrack plan'),field,error,save,cancel);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
+};
 $('sortMontage').onclick=async()=>{
   const albumId=activeAlbum,button=$('sortMontage');button.disabled=true;
-  try{await refreshAlbums();const files=new Map(records.flatMap(s=>s.files).map(f=>[f.id,f]));
-    const members=albumData.memberships.filter(m=>m.album_id===albumId),children=albumData.albums.filter(a=>a.parent_id===albumId);
-    if(members.some(m=>!files.has(m.file_id))){$('archiveStatus').textContent='Load more memories before arranging this chapter.';return;}
+  try{await refreshAlbums();const files=new Map((albumData.montage_items||[]).map(f=>[f.id,f]));
+    const members=(albumData.montage_items||[]).filter(m=>m.album_id===albumId),children=albumData.albums.filter(a=>a.parent_id===albumId);
     const order=new Map((albumData.order||[]).filter(o=>o.album_id===albumId).map(o=>[o.item_id,o.position]));
-    const ids=[...children.map(a=>'a:'+a.id),...members.map(m=>'f:'+m.file_id)].sort((a,b)=>(order.get(a)??1e9)-(order.get(b)??1e9));
-    const dateKey=id=>{const y=memoryYear(files.get(id.slice(2))?.context?.approximate_date);return y==='Undated memories'?Infinity:parseInt(y,10);};
-    const sorted=ids.filter(id=>id.startsWith('f:')).sort((a,b)=>dateKey(a)-dateKey(b));let i=0;
+    const ids=[...children.map(a=>'a:'+a.id),...members.map(m=>'f:'+m.id)].sort((a,b)=>(order.get(a)??1e9)-(order.get(b)??1e9));
+    const date=id=>files.get(id.slice(2))?.approximate_date;
+    const sorted=ids.filter(id=>id.startsWith('f:')).sort((a,b)=>compareMemoryDates(date(a),date(b)));let i=0;
     await montageAction({action:'order',album_id:albumId,items:ids.map(id=>id.startsWith('f:')?sorted[i++]:id)});renderArchive();
   }catch{$('archiveStatus').textContent='Unable to arrange memories.';}finally{button.disabled=false;}
 };

@@ -47,10 +47,3 @@ export function cameraDate(bytes){
  }catch{}
  return '';
 }
-// Explicit empty family overrides are meaningful: do not resurrect cleared dates.
-export function resolveCaptureDate(family,contributor,camera){
- if(family!==null&&family!==undefined)return {value:family,source:family?'family':'cleared'};
- if(contributor)return {value:contributor,source:'contributor'};
- if(camera)return {value:camera,source:'camera_exif'};
- return {value:'',source:'unknown'};
-}

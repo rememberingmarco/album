@@ -33,13 +33,14 @@ function makeMedia(){
       objects.set(key,bytes);uploads.delete(id);return {size};
     },async abort(){uploads.delete(id);}};
   }
-  return {async createMultipartUpload(key){const id=crypto.randomUUID();uploads.set(id,new Map());return resume(key,id);},resumeMultipartUpload:resume,async put(key,bytes){objects.set(key,new Uint8Array(bytes));},async delete(key){objects.delete(key);},async head(key){return objects.has(key)?{size:objects.get(key).length}:null;},async get(key){const b=objects.get(key);return b?{size:b.length,body:b}:null;}};
+  return {async createMultipartUpload(key){const id=crypto.randomUUID();uploads.set(id,new Map());return resume(key,id);},resumeMultipartUpload:resume,async put(key,bytes){objects.set(key,new Uint8Array(bytes));},async delete(key){objects.delete(key);},async head(key){return objects.has(key)?{size:objects.get(key).length}:null;},async get(key){const b=objects.get(key);return b?{size:b.length,body:new Response(b).body}:null;}};
 }
 test('optional per-file context survives upload, completion and authorized export while older files remain intact',async t=>{
   const sqlite=new DatabaseSync(':memory:');
   t.after(()=>sqlite.close());
   sqlite.exec("PRAGMA foreign_keys=ON; CREATE TABLE submissions (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, name TEXT NOT NULL, story TEXT NOT NULL, consent INTEGER NOT NULL, lang TEXT NOT NULL, status TEXT NOT NULL, reserved INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL); CREATE TABLE files (id TEXT PRIMARY KEY, submission_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, object_key TEXT NOT NULL, upload_id TEXT, state TEXT NOT NULL, FOREIGN KEY(submission_id) REFERENCES submissions(id)); INSERT INTO submissions VALUES ('old','hash','Earlier contributor','Earlier story',1,'en','submitted',1,1,1); INSERT INTO files VALUES ('oldfile','old','old.jpg','image/jpeg',1,'oldkey',NULL,'complete');");
   const env={DB:makeD1(sqlite),MEDIA:makeMedia(),FAMILY_PASSWORD:password,TURNSTILE_SITE_KEY:'test',TURNSTILE_SECRET:'test'};
+  await env.MEDIA.put('oldkey',new Uint8Array([1]));
   const req=(path,method='GET',body,auth)=>worker.fetch(new Request(origin+path,{method,body,headers:{Origin:origin,...(auth?{Authorization:auth}:{}),...(typeof body==='string'?{'Content-Type':'application/json'}:{})}}),env);
   const context={approximate_date:'  Summer 2015 ',location:'Oakland, CA',people:'Marco, Test Friend',occasion:'Family BBQ',description:'Marco con sus amigos ♡'};
   const ticket=await req('/api/ticket','POST','{}');assert.equal(ticket.status,200);const challenge=(await ticket.json()).ticket;
@@ -118,7 +119,19 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.ok(visualSearch.submissions.some(s=>s.files.some(f=>f.id===file.id&&f.visual.description.includes('lighthouse'))));
   sqlite.prepare("INSERT INTO memory_camera_dates(file_id,capture_date,source) VALUES('oldfile','2001-02-03','camera_exif')").run();
   const cameraFound=await (await req('/api/family?q=2001','GET',undefined,familyAuth)).json();
-  assert.ok(cameraFound.submissions.some(s=>s.files.some(f=>f.id==='oldfile'&&f.date_source==='camera_exif')));
+  assert.ok(cameraFound.submissions.some(s=>s.files.some(f=>f.id==='oldfile'&&f.date_source==='unknown'&&f.camera_date==='2001-02-03'&&f.context.approximate_date==='')));
+  const patchDate=(id,context,date_source)=>req('/api/family/details','POST',JSON.stringify({file_id:id,action:'details',context,date_source}),familyAuth);
+  const dateFile=async id=>(await (await req('/api/family','GET',undefined,familyAuth)).json()).submissions.flatMap(s=>s.files).find(f=>f.id===id);
+  assert.equal((await patchDate('oldfile',{location:'Updated location'})).status,200);
+  assert.equal((await dateFile('oldfile')).date_source,'unknown');
+  assert.equal(sqlite.prepare("SELECT approximate_date FROM family_memory_details WHERE file_id='oldfile'").get().approximate_date,null);
+  assert.equal((await patchDate('oldfile',{approximate_date:'2001–2003'},'ai_estimate')).status,200);
+  assert.equal((await patchDate('oldfile',{occasion:'Added later'})).status,200);
+  assert.equal((await dateFile('oldfile')).date_source,'ai_estimate');
+  assert.equal((await dateFile('oldfile')).context.approximate_date,'2001–2003');
+  assert.equal((await patchDate('oldfile',{approximate_date:''})).status,200);
+  assert.equal((await dateFile('oldfile')).date_source,'cleared');
+  assert.equal((await dateFile('oldfile')).context.location,'Updated location');
   const discovered=await (await req('/api/family?category=gatherings','GET',undefined,familyAuth)).json();
   assert.ok(discovered.submissions.some(s=>s.files.some(f=>f.id===file.id)));
   const download=await req('/api/family/media/'+file.id+'?download=1','GET',undefined,familyAuth);
@@ -186,6 +199,45 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await req('/api/finish','POST',JSON.stringify({id:imp.id}),impAuth)).status,200);
   assert.equal(sqlite.prepare('SELECT consent FROM submissions WHERE id=?').get(imp.id).consent,0);
   assert.equal(sqlite.prepare('SELECT location FROM file_context WHERE file_id=?').get(imp.files[0].id).location,'Oakland');
+  await t.test('montage rights stay specific to private imports, and export tracks revocations',async()=>{
+    const importedFile=imp.files[0].id;
+    const rights=(file_id,granted,extra={})=>req('/api/family/montage-permission','POST',JSON.stringify({file_id,granted,...extra}),familyAuth);
+    const montagePost=data=>req('/api/family/montage','POST',JSON.stringify(data),familyAuth);
+    const evidence={confirmed:true,evidence:'Synthetic family owner consent'};
+    const add=()=>montagePost({action:'add',album_id:chapter,file_id:importedFile});
+    const zipped=async path=>{
+      const r=await req(path,'GET',undefined,familyAuth);
+      assert.equal(r.status,200,r.ok?undefined:await r.text());
+      return Buffer.from(await r.arrayBuffer()).toString('utf8');
+    };
+    sqlite.prepare("UPDATE submissions SET consent=0 WHERE id='old'").run();
+    assert.equal((await rights('oldfile',true,evidence)).status,403);
+    sqlite.prepare("UPDATE submissions SET consent=1 WHERE id='old'").run();
+    assert.equal((await add()).status,403);
+    assert.equal((await rights(importedFile,true,{...evidence,confirmed:false})).status,400);
+    assert.equal((await rights(importedFile,true,evidence)).status,200);
+    assert.equal((await add()).status,200);
+    assert.equal((await montagePost({action:'soundtrack',album_id:chapter,note:'Open with the family playlist'})).status,200);
+    const setRange=await patchDate(importedFile,{approximate_date:'2001 to 2003'});
+    assert.equal(setRange.status,200);
+    assert.equal((await dateFile(importedFile)).tribute_permission,1);
+    const montageZip=await zipped('/api/family/montage-export');
+    assert.match(montageZip,/originals\/0001_bulk\.jpg/);
+    assert.match(montageZip,/Open with the family playlist/);
+    assert.match(montageZip,/"approximate_date": "2001 to 2003"/);
+    assert.match(montageZip,/"date_source": "family"/);
+    assert.ok(montageZip.includes(String.fromCharCode(5,6,7)));
+    assert.match(await zipped('/api/family/album-export?id='+chapter),/bulk\.jpg/);
+    assert.match(await zipped('/api/family/export?scope=tribute'),/bulk\.jpg/);
+    const memorialSet=await (await req('/api/family/memorial-photos','GET',undefined,familyAuth)).json();
+    assert.equal(memorialSet.photos.find(f=>f.id===importedFile).public_permission,0);
+    assert.equal((await rights(importedFile,false)).status,200);
+    assert.doesNotMatch(await zipped('/api/family/montage-export'),/bulk\.jpg/);
+    assert.doesNotMatch(await zipped('/api/family/export?scope=tribute'),/bulk\.jpg/);
+    assert.match(await zipped('/api/family/export?scope=all'),/bulk\.jpg/);
+    assert.equal((await add()).status,403);
+    assert.equal((await req('/api/family/media/'+importedFile,'GET',undefined,familyAuth)).status,200);
+  });
   const organizeBody=JSON.stringify({job_id:crypto.randomUUID(),items:[{file_id:imp.files[0].id,path:['Family photos','2015']}]});
   assert.equal((await req('/api/family/import-organize','POST',organizeBody)).status,401);
   assert.equal((await req('/api/family/import-organize','POST',organizeBody,familyAuth)).status,200);

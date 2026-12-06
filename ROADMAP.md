@@ -1,6 +1,6 @@
 # MarcoForever | Master roadmap
 
-**Current baseline: December 6, 2026.** This is the single controlling product and execution plan. [Development history](ROADMAP-HISTORY.md) preserves earlier decisions, releases, and troubleshooting records for reference; historical statuses do not supersede this plan. The public website remains in Gathering mode. Phase 1 compatibility is implemented and passed isolated acceptance. Live deployment and signed-in physical iPhone acceptance are tracked below. Phase 2 family collection and montage work can proceed independently. The sequence in Section 4 is the engineering continuation plan, not an additional set of owner-imposed gates.
+**Current baseline: December 6, 2026.** This is the single controlling product and execution plan. [Development history](ROADMAP-HISTORY.md) preserves earlier decisions, releases, and troubleshooting records for reference; historical statuses do not supersede this plan. The public website remains in Gathering mode. Phase 1 photo compatibility is deployed and passed isolated browser and lifecycle acceptance. Phase 2 montage rights, soundtrack notes, original-file exports and date provenance are implemented and verified in isolation. Signed-in production and physical iPhone checks remain open; continue Phase 2 photo-edit transfer and general album work. The sequence in Section 4 is the engineering continuation plan, not an additional set of owner-imposed gates.
 
 ## 1. Purpose and infrastructure
 
@@ -78,15 +78,15 @@ Status meanings: **Verified** means observed working production behavior for the
 | Exact duplicates | Deployed, SHA-256 streaming path | Runtime digest and signed-in review |
 | Visual similarity | Deployed, local perceptual hash | Browser decoding, scale, relevance, crop/rotation limitations |
 | Open-source photo editor | Deployed, pinned Filerobot 4.8.1; linked edited copies | Mobile save, edit history, larger transfers, advanced framing, compatible previews |
-| Montage organizer | Deployed, nested chapters, bulk selection, date ordering, notes/captions, numbered ZIP | Explicit date ranges, authorized imported media, voice clip and soundtrack planning scope, large ordering, actual exports |
+| Montage organizer | Deployed foundation. Rights-based private imports, explicit date ranges, soundtrack notes, full chapter ordering and numbered original ZIP verified in isolation. | Live release and authenticated verification, voice clip and very large chapter acceptance |
 | Memorial editor and publishing | Deployed, permission records/revocation, version restore, YouTube, sharing metadata | Isolated publish/rollback and full interaction; advanced crop; public permission and metadata privacy audit |
 | Vision provider | Verified license + synthetic inference | Preserve accepted setup, no repeated licensing |
 | Automatic visual captions | Verified one of one eligible photos, zero failures after v3 correction | Larger/unsupported images, reliable retries, broader coverage, tags and discovery |
 | Caption search integration | Deployed; stale v1-only filter corrected | Interactive search and Discover |
 | On-demand AI dating | Deployed | Actual interactive acceptance, provenance and larger formats |
 | Semantic search | Deployed and synthetic multilingual relevance accepted | Actual production embeddings and query acceptance, large collection relevance/performance |
-| Original JPEG EXIF date extraction | Deployed; bounded header parser | Production metadata acceptance, reliability beyond syntactic validity, other formats, ranges and clear provenance through edits/exports |
-| HEIC/large-image compatibility | Implemented; passed isolated desktop and mobile-viewport Chromium with actual HEIC, 12 MB multipart PNG and GIF. D1/R2 lifecycle tested separately. | Hosted deployment and authenticated production/iPhone checks; unsupported device decodes can be retried from another family browser. |
+| Original JPEG EXIF date extraction | Bounded header parser deployed. Ranges, patch-only edits, accepted AI estimates and date provenance through exports verified in isolation. Unverified EXIF remains searchable evidence. | Live browser and metadata acceptance; additional formats and verified historical capture evidence |
+| HEIC/large-image compatibility | Deployed at 58fbc286; passed isolated desktop and mobile-viewport Chromium with actual HEIC, 12 MB multipart PNG and GIF. D1/R2 lifecycle tested separately, public anonymous denial confirmed. | Authenticated production and physical iPhone checks; unsupported device decodes can be retried from another family browser. |
 | OCR, audio/video transcription | Open | Phase 3, where feasible under approved privacy and cost policies |
 | Comprehensive interactive acceptance and stewardship | Open | Phase 5 |
 
@@ -96,6 +96,7 @@ Evidence at this baseline (do not repeat successful tests unnecessarily):
 - [AI dating deployment](https://github.com/rememberingmarco/album/actions/runs/47635571384), [similarity deployment](https://github.com/rememberingmarco/album/actions/runs/47630372661).
 - [Semantic synthetic acceptance](https://github.com/rememberingmarco/album/actions/runs/47636609778) BGE-M3 English/Spanish related 0.815, unrelated 0.428; [activation deployment](https://github.com/rememberingmarco/album/actions/runs/47636727044), [last coverage diagnostic](https://github.com/rememberingmarco/album/actions/runs/47636727114) 0/1 embeddings at that time; current coverage not established.
 - [Publication fallback correction](https://github.com/rememberingmarco/album/actions/runs/47630000742), [sharing preview deployment](https://github.com/rememberingmarco/album/actions/runs/47630161156). No actual memorial publication authorized.
+- Compatible photo preview release 58fbc286: [hosted checks](https://github.com/rememberingmarco/album/actions/runs/47640420927), [production deploy](https://github.com/rememberingmarco/album/actions/runs/47640420946). Both passed. The live decoder license returned HTTP 200. Preview access required authentication; public contribution and approved image passed the deployment smoke tests.
 - Detailed historical checkpoint evidence is retained in ROADMAP-HISTORY.md. The latest deployment and the last semantic diagnostic were rechecked during the decision audit; no new production inference, upload or publication was performed.
 
 ## 4. Linear execution plan
@@ -115,7 +116,7 @@ Isolated verification on December 6: Chromium desktop and an iPhone-sized touch 
 
 **Exit:** Supported originals remain intact; automatic preparation enables compatible previews and AI processing, with verified safe handling of unsupported formats and no new paid service or arbitrary upload restriction.
 
-### Phase 2 | Make the current family collection and montage fully usable
+### Phase 2 | Make the current family collection and montage fully usable (active)
 
 - [ ] Verify straightforward family browsing, adding memories, optional context, original downloads and recoverable deletion. Test the private bulk import/folder/recovery paths and close legitimate blockers to using the collection now. Preserve existing accepted behavior and avoid a new technical interface.
 - [ ] Verify deployed JPEG metadata and correct Timeline/montage chronology. Current family-dates.js recognizes a single year or decade but classifies a multi-year range as undated; preserve supplied and accepted date ranges without inventing a precise date. Keep unknown dates separate and all memories searchable. Current save-details path writes all displayed fields; ensure saving an unrelated field does not change date provenance or turn an automatically populated date into a family override. Record accepted AI estimates as such rather than camera facts. Extend source attribution through edits and exports; distinguish valid EXIF tags from reliable historical capture.
@@ -123,6 +124,12 @@ Isolated verification on December 6: Chromium desktop and an iPhone-sized touch 
 - [ ] Audit ordinary album reorder, membership/cover management, bulk operations, nested folder preservation and recursive downloads. Keep user-facing selections unrestricted by internal request sizes wherever feasible.
 - [ ] Complete the existing montage organizer: direct media, optional chapters, photos/videos/voice clips, captions/notes, soundtrack planning, manual and chronological ordering, and numbered original-file/chapter exports. No internal video editor or renderer. Current source forces private import consent to false and the montage filters on tribute permission; verify a legitimate rights-based path to record authorization for family-owned/imported files where the family actually holds the necessary rights. Do not assume rights, override a contributor's refusal or silently change private/public defaults. Treat the exact authorization mechanism as an engineering/permissions gap, not a new owner policy; escalate only a real authority ambiguity.
 - [ ] Validate actual montage export, permissions, chronology and original quality with synthetic and appropriate authenticated interaction tests. Owner can assemble the montage externally immediately; do not delay that workflow for OCR, transcription or future website enhancements.
+
+Verified in isolation on December 6: a signed-in Chromium touchscreen session recorded evidenced permission for a family import, added it to the montage, saved a soundtrack note, ordered the chapter and exported the original bytes. Revocation removed the file from future montage exports while retaining it in the archive. SQLite integration also verified direct and scoped ZIPs, separate public permission, refusal protection, date ranges, untouched date provenance, accepted AI estimate attribution and explicit clearing. Montage now reads all eligible chapter members independently of archive pagination. Its previous 1,000-item check is removed; large request bodies still use a bounded D1-compatible transfer.
+
+The family import marker is recorded server-side for new imports. Keyed legacy imports already have source evidence. Earlier unkeyed records with no import marker are indistinguishable from public submissions lacking tribute consent; retain their existing status until reliable source evidence is available.
+
+Next: verify this live release, then complete photo-edit transfer, general album ordering and collections acceptance. Carry the signed-in production and physical iPhone checks forward.
 
 **Exit:** Nontechnical family members can add, find, edit and organize memories, and the owner can assemble and export the permitted montage without needing optional future AI features.
 
