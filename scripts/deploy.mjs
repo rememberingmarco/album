@@ -1,0 +1,73 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+
+const account=process.env.CLOUDFLARE_ACCOUNT_ID;
+const token=process.env.CLOUDFLARE_API_TOKEN;
+if(!/^[a-f0-9]{32}$/.test(account||'')||!token)throw Error('Missing dedicated Cloudflare authorization.');
+const base='https://api.cloudflare.com/client/v4/accounts/'+account;
+const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+async function api(path,method='GET',body){
+  const r=await fetch(base+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});
+  const data=await r.json();
+  if(!r.ok||data.success!==true)throw Error(method+' '+path.split('?')[0]+' failed: HTTP '+r.status+'; codes '+(data.errors||[]).map(e=>e.code).join(','));
+  return data.result;
+}
+const bucket='remembering-marco-media',dbName='remembering-marco-archive',worker='album';
+const list=await api('/r2/buckets');
+if(!list.buckets?.some(b=>b.name===bucket)){
+  await api('/r2/buckets','POST',{name:bucket,storageClass:'Standard'});
+  console.log('Private R2 bucket created.');
+}else console.log('Existing R2 bucket retained.');
+const dbs=await api('/d1/database?name='+encodeURIComponent(dbName));
+const db=dbs.find(d=>d.name===dbName)||await api('/d1/database','POST',{name:dbName});
+assert.ok(db.uuid,'D1 binding ID missing.');
+console.log('D1 database ready.');
+const config=JSON.parse(readFileSync('wrangler.jsonc','utf8'));
+config.d1_databases[0].database_id=db.uuid;
+writeFileSync('wrangler.jsonc',JSON.stringify(config,null,2));
+const sub=await api('/workers/subdomain');
+assert.ok(/^[a-z0-9-]+$/.test(sub.subdomain||''),'Workers subdomain not configured.');
+const host=worker+'.'+sub.subdomain+'.workers.dev';
+const widgetName='Remembering Marco upload protection';
+const widgets=await api('/challenges/widgets?per_page=100');
+let widget=widgets.find(w=>w.name===widgetName);
+if(widget){
+  assert.ok(widget.domains.includes(host),'Existing Turnstile widget has a different hostname; refusing to alter it.');
+  widget=await api('/challenges/widgets/'+widget.sitekey);
+}else{
+  widget=await api('/challenges/widgets','POST',{name:widgetName,domains:[host],mode:'managed'});
+}
+assert.ok(widget.sitekey&&widget.secret,'Turnstile credentials missing.');
+console.log('::add-mask::'+widget.secret);
+console.log('Turnstile configured for the intended hostname.');
+execFileSync('npx',['--no-install','wrangler','deploy'],{stdio:'inherit',env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
+await api('/workers/scripts/'+worker+'/secrets-bulk','PATCH',{secrets:{
+  TURNSTILE_SITE_KEY:{name:'TURNSTILE_SITE_KEY',type:'secret_text',text:widget.sitekey},
+  TURNSTILE_SECRET:{name:'TURNSTILE_SECRET',type:'secret_text',text:widget.secret}
+}});
+console.log('Runtime security settings installed.');
+const origin='https://'+host;
+let status;
+for(let attempt=0;attempt<12;attempt++){
+  try{
+    const r=await fetch(origin+'/api/config',{cache:'no-store'});
+    if(r.ok){status=await r.json();if(status.enabled===true)break;}
+  }catch{}
+  await new Promise(r=>setTimeout(r,3000));
+}
+assert.equal(status?.enabled,true,'Live configuration did not become ready.');
+assert.equal(status.siteKey,widget.sitekey,'Unexpected site key.');
+const home=await fetch(origin);
+assert.equal(home.status,200);
+assert.match(await home.text(),/Marco Arango/);
+for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/media/test']){
+  const r=await fetch(origin+path,{redirect:'manual'});
+  assert.equal(r.status,401,'Private route must reject anonymous access: '+path);
+}
+const invalid=await fetch(origin+'/api/start',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({name:'',story:'Synthetic security check, not a real memory',files:[],challenge:'invalid-smoke-test-token'})});
+assert.equal(invalid.status,403,'Invalid Turnstile challenge must be denied.');
+console.log('Live checks passed: landing page, configured upload API, anonymous archive denial, and invalid CAPTCHA rejection.');
+console.log('Portal URL: '+origin);
+console.log('Family collection: '+origin+'/family');
+if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY,'## Remembering Marco deployment\n\n- Portal: '+origin+'\n- Family archive: '+origin+'/family\n- Private R2 and D1 configured\n- Live security smoke checks passed\n- Real-device upload acceptance still required\n',{flag:'a'});
