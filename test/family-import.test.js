@@ -1,5 +1,17 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {manifestBatches,supportedFile,albumPath} from '../public/family-import.js';
+import test from 'node:test';import assert from 'node:assert/strict';import {manifestBatches,supportedFile,albumPath,droppedFiles} from '../public/family-import.js';
 test('large selections are internally batched without truncation',()=>{const files=Array.from({length:103},(_,i)=>i);const batches=manifestBatches(files,20);assert.deepEqual(batches.flat(),files);assert.equal(batches.length,6);});
 test('folder import ignores unsupported and empty files',()=>{assert.ok(supportedFile({name:'photo.HEIC',size:5,type:''}));assert.ok(supportedFile({name:'movie.mov',size:5,type:'video/quicktime'}));assert.equal(supportedFile({name:'.DS_Store',size:5,type:''}),false);assert.equal(supportedFile({name:'empty.jpg',size:0,type:'image/jpeg'}),false);});
 
 test('folder paths preserve nested album names',()=>{assert.deepEqual(albumPath({webkitRelativePath:'Family/2015/photo.jpg'}),['Family','2015']);assert.deepEqual(albumPath({name:'photo.jpg'}),[]);});
+
+test('recursive directory drop reads all pages and retains folders',async()=>{
+ const file=(name)=>({name,size:1,type:'image/jpeg'});
+ const entry=(f)=>({isFile:true,file(ok){ok(f);}});
+ const dir=(name,pages)=>({name,isDirectory:true,createReader(){let i=0;return {readEntries(ok){ok(pages[i++]||[]);}};}});
+ const first=file('first.jpg'),second=file('second.jpg'),third=file('third.jpg'),loose=file('loose.jpg');
+ const root=dir('Family',[[entry(first),dir('2015',[[entry(second)]])],[entry(third)]]);
+ const files=await droppedFiles({items:[{kind:'file',webkitGetAsEntry:()=>root},{kind:'file',webkitGetAsEntry:()=>entry(loose)}]});
+ assert.deepEqual(files,[first,second,third,loose]);assert.deepEqual(files.map(albumPath),[['Family'],['Family','2015'],['Family'],[]]);
+});
+test('drop fallback supports ordinary files without entry API',async()=>{const files=[{name:'a.jpg'}];assert.deepEqual(await droppedFiles({items:[],files}),files);});
+test('unreadable folders fail rather than silently importing partial contents',async()=>{const broken={name:'Broken',isDirectory:true,createReader(){return {readEntries(ok,fail){fail(Error('denied'));}};}};await assert.rejects(droppedFiles({items:[{kind:'file',webkitGetAsEntry:()=>broken}]}),/denied/);});

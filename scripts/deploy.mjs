@@ -128,3 +128,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Private bulk import, shared context and multipart batching.
 
 // Optional nested album organization for bulk folder imports.
+
+// Recursive directory drag-and-drop with complete directory reader pagination.
