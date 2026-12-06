@@ -1,0 +1,44 @@
+name: Safari acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/safari-acceptance.yml'
+      - 'scripts/*safari*.mjs'
+      - 'scripts/isolated-*.mjs'
+      - 'public/**'
+      - 'src/**'
+      - 'package.json'
+      - 'wrangler.jsonc'
+permissions:
+  contents: read
+jobs:
+  iphone-profile:
+    name: iPhone profile on macOS WebKit
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: command -v ffmpeg || brew install ffmpeg
+      - run: npm install --no-save --no-audit --no-fund playwright@1.65.2 && npx playwright install webkit
+      - run: node scripts/isolated-acceptance.mjs --webkit
+  ios-simulator:
+    name: Safari on the Apple iPhone Simulator
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: sudo /usr/bin/safaridriver --enable
+      - run: node scripts/ios-safari-acceptance.mjs

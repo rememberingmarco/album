@@ -1,0 +1,27 @@
+name: Signed-in production Safari acceptance
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/production-safari.yml'
+      - 'scripts/production-safari.mjs'
+permissions:
+  contents: read
+jobs:
+  production-safari:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-save --no-audit --no-fund playwright@1.65.2
+      - run: npx playwright install webkit
+      - name: Check signed-in production with no archive writes
+        env:
+          FAMILY_QA_PASSWORD: ${{ secrets.FAMILY_QA_PASSWORD }}
+        run: node scripts/production-safari.mjs
