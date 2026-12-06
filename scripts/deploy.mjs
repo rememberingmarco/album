@@ -69,13 +69,13 @@ let status;
 for(let attempt=0;attempt<12;attempt++){
   try{
     const r=await fetch(origin+'/api/config',{cache:'no-store'});
-    if(r.ok){status=await r.json();if(status.enabled===true)break;}
+    if(r.ok){status=await r.json();if(status.enabled===true&&status.maxFile===250_000_000_000)break;}
   }catch{}
   await new Promise(r=>setTimeout(r,3000));
 }
 assert.equal(status?.enabled,true,'Live configuration did not become ready.');
 assert.equal(status.verification,'first-party','First-party admission missing.');
-assert.equal(status.storageBudgetBytes,250_000_000_000);assert.ok(status.maxFile>1_000_000_000);assert.equal(status.mediaContext,true,'Live backend does not support memory context.');
+assert.equal(status.storageBudgetBytes,250_000_000_000);assert.equal(status.maxFile,250_000_000_000);assert.equal(status.mediaContext,true,'Live backend does not support memory context.');
 const client=await fetch(origin+'/app.js');
 assert.equal(client.status,200);
 const clientText=await client.text();assert.ok(clientText.includes('When was this taken?'));assert.ok(clientText.includes('Who is in this photo?'));assert.equal(status.peopleContext,true);
@@ -119,7 +119,12 @@ for(const path of ['/family','/family/','/family.html','/family.js','/api/family
   assert.equal(access.status,401,'Private route must reject anonymous access: '+path);
 }
 // Confirm that the alternate host and the family domain use the same private preview boundary.
-const decoderLicense=await fetch(custom+'/vendor/HEIC-TO-LICENSE.txt',{cache:'no-store'});
+let decoderLicense;
+for(let attempt=0;attempt<8;attempt++){
+  decoderLicense=await fetch(custom+'/vendor/HEIC-TO-LICENSE.txt',{cache:'no-store'});
+  if(decoderLicense.status!==404&&decoderLicense.status!==503)break;
+  await new Promise(resolve=>setTimeout(resolve,1500));
+}
 assert.equal(decoderLicense.status,200);
 assert.match(await decoderLicense.text(),/GNU LESSER GENERAL PUBLIC LICENSE/);
 const privatePreview=await fetch(custom+'/api/family/media/synthetic-id?preview=1',{redirect:'manual'});

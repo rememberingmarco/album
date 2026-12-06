@@ -1,6 +1,6 @@
 import {chromium} from 'playwright';
 import {execFileSync,spawn} from 'node:child_process';
-import {readFileSync,writeFileSync,mkdtempSync,cpSync,rmSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdtempSync,cpSync,rmSync,mkdirSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
@@ -10,6 +10,7 @@ let server,browser;
 try{
  cpSync(join(root,'src'),join(temp,'src'),{recursive:true});
  cpSync(join(root,'public'),join(temp,'public'),{recursive:true});
+ symlinkSync(join(root,'node_modules'),join(temp,'node_modules'),'dir');
  // Cloudflare's official dummy verification response uses example.com.
  // Only the isolated local copy permits that dummy hostname.
  const worker=join(temp,'src/worker.js');
@@ -25,10 +26,13 @@ try{
  let ready=false;for(let i=0;i<40;i++){try{const r=await fetch(origin+'/api/config');if(r.ok&&(await r.json()).enabled){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,500));}
  assert.ok(ready,'Local Worker failed to start');
  const photo=join(temp,'qa.png'),video=join(temp,'qa.mp4'),audio=join(temp,'qa.wav');
- execFileSync('ffmpeg',['-y','-f','lavfi','-i','color=c=blue:s=320x240:d=1','-frames:v','1',photo],{stdio:'ignore'});
+ execFileSync('ffmpeg',['-y','-f','lavfi','-i','color=c=blue:s=320x240:d=1','-frames:v','1','-threads','1',photo],{stdio:'ignore'});
  execFileSync('ffmpeg',['-y','-f','lavfi','-i','testsrc=size=320x240:rate=15','-t','2','-c:v','libx264','-pix_fmt','yuv420p',video],{stdio:'ignore'});
  execFileSync('ffmpeg',['-y','-f','lavfi','-i','sine=frequency=440:duration=1',audio],{stdio:'ignore'});
- browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
+ browser=await chromium.launch({
+   ...(process.env.MARCO_QA_CHROMIUM_BIN?{executablePath:process.env.MARCO_QA_CHROMIUM_BIN}:{}),
+   args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',...(process.env.MARCO_QA_CHROMIUM_BIN?['--no-zygote','--single-process']:[])]
+ });
  const ctx=await browser.newContext({permissions:['microphone'],viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  // Mock only the external widget in the isolated local browser, never on production.
  const page=await ctx.newPage();
@@ -41,7 +45,8 @@ try{
  const details=page.locator('.file-context').first();
  await details.locator('input').nth(0).fill('Summer 2015');
  await details.locator('input').nth(1).fill('Test location');
- await details.locator('input').nth(2).fill('Test occasion');
+ await details.locator('input').nth(2).fill('Synthetic Person');
+ await details.locator('input').nth(3).fill('Test occasion');
  await details.locator('textarea').fill('Synthetic description');
  await page.locator('#es').click();assert.equal(await page.locator('.file-context input').first().inputValue(),'Summer 2015');
  await page.locator('#en').click();await page.locator('#record').click();await page.waitForTimeout(1200);await page.locator('#record').click();
@@ -55,7 +60,7 @@ try{
  const response=await fetch(origin+'/api/family',{headers:auth});assert.equal(response.status,200);
  const archive=await response.json();assert.equal(archive.submissions.length,1);
  const s=archive.submissions[0];assert.equal(s.story,'Synthetic memory');assert.equal(s.files.length,4);
- const p=s.files.find(f=>f.name==='qa.png');assert.deepEqual(p.context,{approximate_date:'Summer 2015',location:'Test location',occasion:'Test occasion',description:'Synthetic description'});
+ const p=s.files.find(f=>f.name==='qa.png');assert.deepEqual(p.context,{approximate_date:'Summer 2015',location:'Test location',people:'Synthetic Person',occasion:'Test occasion',description:'Synthetic description'});
  for(const f of s.files){
    const url=origin+'/api/family/media/'+f.id;
    assert.equal((await fetch(url)).status,401);
@@ -66,9 +71,48 @@ try{
  console.log('PASS: authenticated archive, original-byte downloads, metadata and anonymous denial');
  const family=await browser.newContext({httpCredentials:{username:'family',password}});
  const gallery=await family.newPage();await gallery.goto(origin+'/family');
- await gallery.locator('.memory').waitFor();assert.equal(await gallery.locator('.media-item').count(),4);
+ await gallery.locator('.memory-tile').first().waitFor();assert.equal(await gallery.locator('.media-item').count(),4);
+ await gallery.getByRole('button',{name:'Open qa.png'}).click();
  assert.match(await gallery.locator('.archive-context').innerText(),/Summer 2015/);
- console.log('PASS: private family gallery renders all four contributions and context');
+ console.log('PASS: private family gallery renders all four media and viewer context');
+
+ const directory=join(temp,'Recovered family photos'),child=join(directory,'Childhood');
+ mkdirSync(child,{recursive:true});
+ cpSync(photo,join(child,'folder-image.png'));
+ cpSync(audio,join(directory,'folder-voice.wav'));
+ const importer=await family.newPage();
+ importer.on('dialog',dialog=>dialog.accept());
+ await importer.goto(origin+'/family-import.html');
+ await importer.locator('#folder').setInputFiles(directory);
+ await importer.locator('#preserveFolders').check();
+ await importer.locator('#name').fill('Isolated recovered folder');
+ await importer.locator('#location').fill('Synthetic family archive');
+ const intercept='**/api/finish';
+ await importer.route(intercept,route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'synthetic_interruption'})}));
+ await importer.locator('#submit').click();
+ await importer.getByText('Import interrupted:',{exact:false}).waitFor();
+ await importer.unroute(intercept);
+ await importer.reload();
+ await importer.getByText('An unfinished import was saved.',{exact:false}).waitFor();
+ await importer.locator('#folder').setInputFiles(directory);
+ await importer.getByRole('button',{name:'Resume import'}).click();
+ await importer.getByText('2 original files imported privately.').waitFor();
+ const recovered=await (await fetch(origin+'/api/family',{headers:auth})).json();
+ const imports=recovered.submissions.filter(s=>s.name==='Isolated recovered folder');
+ assert.equal(imports.length,1);
+ assert.equal(imports[0].consent,0);
+ assert.equal(imports[0].files.length,2);
+ const importedPhoto=imports[0].files.find(file=>file.name==='folder-image.png');
+ assert.ok(importedPhoto);
+ assert.equal(importedPhoto.context.location,'Synthetic family archive');
+ const storedAlbums=await (await fetch(origin+'/api/family/albums',{headers:auth})).json();
+ const parent=storedAlbums.albums.find(album=>album.name==='Recovered family photos');
+ const sub=storedAlbums.albums.find(album=>album.name==='Childhood'&&album.parent_id===parent?.id);
+ assert.ok(sub);
+ assert.ok(storedAlbums.memberships.some(membership=>membership.album_id===sub.id&&membership.file_id===importedPhoto.id));
+ const originalResponse=await fetch(origin+'/api/family/media/'+importedPhoto.id+'?download=1',{headers:auth});
+ assert.deepEqual(Buffer.from(await originalResponse.arrayBuffer()),readFileSync(photo));
+ console.log('PASS: directory selection, interrupted finish, reload and reselect resume, nested album and exact original bytes');
 }finally{
  await browser?.close();server?.kill('SIGTERM');rmSync(temp,{recursive:true,force:true});
 }

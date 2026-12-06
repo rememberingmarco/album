@@ -44,4 +44,21 @@ try{
  const result=Object.fromEntries(Object.entries(classes).map(([name,value])=>[name,Object.fromEntries(['published','uploaded'].map(state=>[state,Object.fromEntries(['payloadSize','metadataSize','objects'].filter(key=>typeof value[state]?.[key]==='number').map(key=>[key,value[state][key]]))]))]));
  console.log('Observed R2 account snapshot; not billed GB-month: '+JSON.stringify(result));
 }catch(error){console.log('R2 provider snapshot unavailable. '+error.message);}
+try{
+ const end=new Date(),start=new Date(Date.UTC(end.getUTCFullYear(),end.getUTCMonth(),1));
+ const query=`query ArchiveR2Operations($accountTag: string!, $startDate: Time, $endDate: Time) {
+   viewer { accounts(filter: {accountTag: $accountTag}) {
+     r2OperationsAdaptiveGroups(limit: 1000, filter: {datetime_geq: $startDate,datetime_leq: $endDate}) {
+       sum { requests } dimensions { actionType }
+     }
+   } }
+ }`;
+ const response=await fetch('https://api.cloudflare.com/client/v4/graphql',{method:'POST',headers,body:JSON.stringify({
+   query,variables:{accountTag:account,startDate:start.toISOString(),endDate:end.toISOString()}
+ })});
+ const data=await response.json();
+ const operations=data.data?.viewer?.accounts?.[0]?.r2OperationsAdaptiveGroups;
+ if(!response.ok||data.errors?.length||!Array.isArray(operations))throw Error('HTTP '+response.status+(data.errors?.length?' with analytics query errors':''));
+ console.log('R2 account operation estimates, month to date UTC: '+JSON.stringify(operations.map(row=>({action:row.dimensions.actionType,requests:row.sum.requests}))));
+}catch(error){console.log('R2 operation analytics unavailable. '+error.message);}
 console.log('Read-only verification complete. No private content or identifiers retrieved.');
