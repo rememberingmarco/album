@@ -259,7 +259,7 @@ function readPreview(job) {
   }
   if (recentImages.has(url)) return recentImages.get(url);
   const task = (async () => {
-    if (full) return fullPhoto(id);
+    if (full) return fullPhoto(id, {originalFirst:true});
     try {
       return await readImage(url);
     } catch (error) {
@@ -336,7 +336,7 @@ async function deliverPreview(job) {
     }
   }
   await fallback;
-  if (current() && !thumbnailShown) image.dispatchEvent(new Event('preview-unavailable'));
+  if (current()) image.dispatchEvent(new Event(thumbnailShown ? 'original-unavailable' : 'preview-unavailable'));
 }
 
 export function previewImage(image, id, {onlyPrepared = false, ready = false, thumbnail = false} = {}) {

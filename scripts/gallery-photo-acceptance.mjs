@@ -109,6 +109,16 @@ try{
   await page.getByRole('button',{name:'♡ Favorite',exact:true}).click();
   await page.getByRole('button',{name:'♥ Favorited',exact:true}).waitFor();
   const viewer=page.locator('.memory-viewer[open]');
+  const originalPath='/api/family/media/'+jpeg.id;
+  const originalLink=viewer.getByRole('link',{name:'Open full size',exact:true});
+  assert.equal(await originalLink.getAttribute('href'),originalPath);
+  assert.equal(await originalLink.getAttribute('target'),'_blank');
+  const inlineOriginal=await fetch(origin+originalPath,{headers:auth});
+  assert.equal(inlineOriginal.headers.get('Content-Type'),'image/jpeg');
+  assert.match(inlineOriginal.headers.get('Content-Disposition'),/^inline/);
+  assert.deepEqual(Buffer.from(await inlineOriginal.arrayBuffer()),images.find(image=>image.name===jpeg.name).buffer);
+  assert.equal((await fetch(origin+originalPath)).status,401);
+
   assert.equal(await viewer.getByRole('button',{name:'Close',exact:true}).innerText(),'×');
   assert.equal(await viewer.getByRole('button',{name:'Next memory',exact:true}).innerText(),'›');
   assert.equal(await viewer.getByRole('heading',{name:'About this memory',exact:true}).isVisible(),true);
@@ -153,6 +163,8 @@ try{
   await tile.click();
   const provisional=page.locator('.memory-viewer[open] img.viewer-media[data-photo-resolution="thumbnail"]');
   assert.equal((await visibleImage(provisional)).width,480);
+  await viewer.getByText('Preview · full size couldn’t load.',{exact:false}).waitFor();
+  assert.equal(await originalLink.getAttribute('href'),originalPath);
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await context.unroute(originalRoute,rejectFull);
 

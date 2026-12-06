@@ -218,3 +218,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Show a stored private thumbnail as the full-size photo loads.
 
 // Release memory details, icon navigation, and editable private photo names.
+
+// Release original photo zoom and explicit preview status.

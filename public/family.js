@@ -426,7 +426,15 @@ function openMemory(id){
         previewImage(media,f.id);
       };
       retry.onclick=load;
-      media.addEventListener('preview-loaded',()=>{media.hidden=false;unavailable.hidden=true;});
+      media.addEventListener('preview-loaded',()=>{
+        media.hidden=false;
+        unavailable.hidden=media.dataset.photoResolution!=='thumbnail';
+        if(!unavailable.hidden)unavailable.textContent=t("Preview · loading full size…");
+      });
+      media.addEventListener('original-unavailable',()=>{
+        unavailable.hidden=false;
+        unavailable.replaceChildren(t("Preview · full size couldn’t load.")+' ',retry);
+      });
       media.addEventListener('preview-unavailable',()=>{
         media.hidden=true;unavailable.hidden=false;
         unavailable.replaceChildren(t("Preview unavailable. You can download the original.")+' ',retry);
@@ -434,6 +442,13 @@ function openMemory(id){
       unavailable.setAttribute('role','status');
       load();
     }else if(tag==='video'){cleanVideo=setUpVideo(media,url,f,unavailable);}else{media.src=url;media.controls=true;media.preload='metadata';}
+    let openFullSize;
+    if(tag==='img'){
+      openFullSize=node('a',t("Open full size"),'small-button viewer-full-size');
+      openFullSize.href=url;
+      openFullSize.target='_blank';
+      openFullSize.rel='noopener';
+    }
     const actions=node('div',undefined,'viewer-actions'),download=node('a',t("Download"),'small-button');download.href=url+'?download=1';download.download=f.name;
     if(!f.trashed){const favorite=node('button',f.favorite?t("♥ Favorited"):t("♡ Favorite"),'small-button');favorite.setAttribute('aria-pressed',String(Boolean(f.favorite)));favorite.onclick=async()=>{favorite.disabled=true;try{await saveMemory(f,'favorite',!f.favorite);draw();}catch{favorite.disabled=false;error.textContent=t("Unable to save favorite.");}};const add=node('button',t("Add to album"),'small-button');add.onclick=()=>chooseAlbum(f);actions.append(favorite,add);if(f.tribute_permission){const montage=node('button',t("Add to montage"),'small-button');montage.onclick=async()=>{try{await refreshAlbums();const picker=node('dialog',undefined,'album-dialog'),select=node('select');for(const a of albumData.albums.filter(a=>isMontageAlbum(a.id))){const opt=node('option',albumPath(a));opt.value=a.id;select.append(opt);}const save=node('button',t("Add memory"),'small-button'),cancel=node('button',t("Cancel"),'small-button');save.onclick=async()=>{save.disabled=true;try{await montageAction({action:'add',album_id:select.value,file_id:f.id});picker.close();error.textContent=t("Added to montage.");}catch{save.disabled=false;error.textContent=t("Unable to add to montage.");}};cancel.onclick=()=>picker.close();picker.append(node('h2',t("Add to montage")),select,save,cancel);picker.onclose=()=>picker.remove();document.body.append(picker);picker.showModal();}catch{error.textContent=t("Unable to open montage.");}};actions.append(montage);}}
     const error=node('p','','meta');error.setAttribute('role','status');actions.append(download);if(tag==='img'&&!f.trashed){const editPhotoButton=node('button',t("Edit photo"),'small-button');editPhotoButton.onclick=()=>{
@@ -482,7 +497,13 @@ function openMemory(id){
     else details.append(node('p',t("No details yet."),'meta viewer-empty-details'));
     if(f.transcript_chunks)details.append(transcriptDetails(f));
     if(f.recognized_text){const extracted=node('details');extracted.append(node('summary',t("Text recognized in this photo")),node('p',f.recognized_text,'story'));details.append(extracted);}
-    dialog.append(top,media,unavailable,details,actions,error,memoryMenu(f));
+    dialog.append(top,media);
+    if(openFullSize){
+      const tools=node('div',undefined,'viewer-photo-tools');
+      tools.append(unavailable,openFullSize);
+      dialog.append(tools);
+    }else dialog.append(unavailable);
+    dialog.append(details,actions,error,memoryMenu(f));
   }
   dialog.addEventListener('keydown',e=>{
     if(e.target.matches('input,textarea,video,audio'))return;

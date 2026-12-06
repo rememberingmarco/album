@@ -116,3 +116,8 @@
   .memory-viewer img.viewer-media{max-height:48dvh}
   .viewer-details{padding:9px 12px}
 }
+
+.viewer-photo-tools{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:4px 12px;margin:6px 0 0}
+.viewer-photo-tools [hidden]{display:none}
+.viewer-photo-tools>p{flex:1 1 10rem;margin:0;color:#74685c;font-size:.8rem}
+.viewer-full-size{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
