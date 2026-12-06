@@ -5,3 +5,5 @@
 
 /* Frame only the portrait portion of the approved banner, preserving all original pixels. */
 .portrait{position:relative;display:block}.portrait img{position:absolute;max-width:none;width:216.338%;height:auto;object-fit:initial;left:0;top:0;display:block}
+
+.archive-actions{display:flex;gap:8px;flex-wrap:wrap}.archive-actions a{text-decoration:none}.archive-filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px;margin:16px 0}.archive-filters label{font-size:13px;color:#66584b;display:grid;gap:5px}.archive-filters input,.archive-filters select{min-width:0;width:100%;padding:10px;border:1px solid #ded3c5;border-radius:10px;background:#fffdf9;color:#473c32;font:inherit;font-size:16px}.archive-totals{font-size:13px;color:#786959}@media(max-width:600px){.archive-filters{grid-template-columns:1fr 1fr}.archive-filters label:first-child{grid-column:1/-1}}
