@@ -13,6 +13,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: command -v ffprobe || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
       - name: Verify recent received media without revealing private details
         env:
           CF_ACCOUNT: b81ed8b063b15c576be2f89f50c305d8
@@ -20,6 +21,7 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
+          import {execFileSync} from 'node:child_process';
           const base='https://api.cloudflare.com/client/v4/accounts/'+process.env.CF_ACCOUNT;
           const headers={Authorization:'Bearer '+process.env.CF_TOKEN};
           async function query(path,body){
@@ -51,6 +53,20 @@ jobs:
               : r.ok && Number(r.headers.get('content-length'))===row.size;
             await r.body?.cancel();
             assert.ok(stored,'Could not verify the stored original');
+          }
+          const video=rows.find(row=>row.location==='collection'&&row.kind==='video'&&row.marker==='no_known_test_marker');
+          if(video){
+            const target=base+'/r2/buckets/remembering-marco-media/objects/'+video.object_key;
+            try{
+              const output=execFileSync('ffprobe',[
+                '-v','error','-headers','Authorization: Bearer '+process.env.CF_TOKEN+'\r\n',
+                '-probesize','10485760','-analyzeduration','5000000','-show_entries',
+                'format=format_name:format_tags=major_brand:stream=codec_type,codec_name,profile,pix_fmt',
+                '-of','json', target
+              ],{timeout:30000,stdio:['ignore','pipe','ignore']});
+              const probe=JSON.parse(output);
+              console.log(JSON.stringify({videoProbe:{container:probe.format?.format_name,brand:probe.format?.tags?.major_brand,streams:probe.streams}}));
+            }catch{console.log(JSON.stringify({videoProbe:'unreadable'}));}
           }
           console.log(JSON.stringify({recent:rows.map(({marker,location,kind})=>({marker,location,kind,originalStored:true}))}));
           JS
