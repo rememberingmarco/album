@@ -212,3 +212,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release: reliable signed-in photo and video previews on mobile.
 
 // Release private photo thumbnail recovery and independent full-size photo loading.
+
+// Release viewport loading for multiple photographs in one memorial preview.

@@ -144,6 +144,11 @@ try{
 
   await page.reload();
   assert.equal((await visibleImage(memorial)).width,480);
+  await page.locator('#galleryPicker label').filter({hasText:'fixture.jpeg'}).locator('input').check();
+  await page.locator('#galleryPicker label').filter({hasText:'fixture.png'}).locator('input').check();
+  await page.getByRole('button',{name:'Preview draft',exact:true}).click();
+  const draftImages=page.locator('#previewContent .memorial-gallery-preview img');
+  for(let index=0;index<2;index++)assert.equal((await visibleImage(draftImages.nth(index))).width,480);
   const thumbnail=origin+'/api/family/media/'+jpeg.id+'?preview=1&only=1&thumbnail=1';
   await page.waitForFunction(async url=>(await fetch(url)).ok,thumbnail);
   assert.equal((await fetch(thumbnail)).status,401);

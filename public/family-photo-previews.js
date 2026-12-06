@@ -313,12 +313,12 @@ export function previewImage(image, id, {onlyPrepared = false, ready = false, th
       (thumbnail ? '&thumbnail=1' : '') + (ready ? '&ready=1' : '')
   };
   previewJobs.set(image, job);
-  const parent = image.parentElement;
+  const target = image.hidden ? image.parentElement : image;
   if (job.full && image.loading !== 'lazy') {
     queueMicrotask(() => void deliverPreview(job));
-  } else if (image.loading === 'lazy' && parent && nearViewport) {
-    waiting.set(parent, job);
-    nearViewport.observe(parent);
+  } else if (image.loading === 'lazy' && target && nearViewport) {
+    waiting.set(target, job);
+    nearViewport.observe(target);
   } else {
     queueMicrotask(() => queuePreview(job));
   }
