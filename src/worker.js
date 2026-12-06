@@ -1,4 +1,4 @@
-import {emptyMemorial,normalizeMemorial} from './memorial.js';
+import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial} from './memorial.js';
 import {eligibleImage,describeImage,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
@@ -43,6 +43,8 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admission (id TEXT PRIMARY KEY, network TEXT NOT NULL, created INTEGER NOT NULL, bytes INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_photo_permission (file_id TEXT PRIMARY KEY, granted INTEGER NOT NULL CHECK(granted IN (0,1)), evidence TEXT NOT NULL, updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_versions (id TEXT PRIMARY KEY,content TEXT NOT NULL,created INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_live (id INTEGER PRIMARY KEY CHECK(id=1),version_id TEXT NOT NULL,FOREIGN KEY(version_id) REFERENCES memorial_versions(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_draft (id INTEGER PRIMARY KEY CHECK(id=1),content TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS import_album_paths (job_id TEXT NOT NULL, path TEXT NOT NULL, album_id TEXT NOT NULL, PRIMARY KEY(job_id,path), FOREIGN KEY(album_id) REFERENCES family_albums(id) ON DELETE CASCADE)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_edits (file_id TEXT PRIMARY KEY, original_id TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id), FOREIGN KEY(original_id) REFERENCES files(id))"),
@@ -379,6 +381,58 @@ async function photoEdit(req,env,url){
   }catch(e){try{await env.MEDIA.delete(key);}catch{}await run(env,'UPDATE submissions SET reserved=MAX(0,reserved-?) WHERE id=?',bytes.length,parent.submission_id);throw e;}
   return json({ok:true,id:file,original_id:id});
 }
+async function liveMemorial(env){
+ const row=await first(env,'SELECT v.content,v.id FROM memorial_live l JOIN memorial_versions v ON v.id=l.version_id WHERE l.id=1');
+ return row?{id:row.id,draft:normalizeMemorial(JSON.parse(row.content))}:null;
+}
+async function allowedMemorialPhotos(env,draft){
+ const allowed=new Set();
+ for(const id of memorialIds(draft)){
+  const f=await first(env,"SELECT f.id FROM files f JOIN memorial_photo_permission p ON p.file_id=f.id AND p.granted=1 LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0",id);
+  if(f)allowed.add(id);
+ }
+ return allowed;
+}
+async function memorialPublish(req,env,url){
+ const live=await liveMemorial(env);
+ if(req.method==='GET'){
+  const versions=await all(env,'SELECT id,created,content FROM memorial_versions ORDER BY created DESC');
+  return json({live:live?.id||null,versions:versions.map(v=>({id:v.id,created:v.created,mode:JSON.parse(v.content).mode,title:JSON.parse(v.content).title}))});
+ }
+ requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+ const data=await readJson(req);requireThat(data.confirmed===true,'confirmation_required');
+ requireThat((data.expected_live||null)===(live?.id||null),'revision_conflict',409);
+ let draft;
+ if(data.action==='publish'){
+  const row=await first(env,'SELECT content,revision FROM memorial_draft WHERE id=1');
+  requireThat(row&&row.revision===data.revision,'revision_conflict',409);
+  draft=normalizeMemorial(JSON.parse(row.content));
+ }else if(data.action==='restore'){
+  const row=await first(env,'SELECT content FROM memorial_versions WHERE id=?',data.version_id);
+  requireThat(row,'not_found',404);draft=normalizeMemorial(JSON.parse(row.content));
+ }else if(data.action==='gathering')draft=emptyMemorial();
+ else throw new Problem('invalid_request');
+ if(draft.mode!=='gathering'){
+  const allowed=await allowedMemorialPhotos(env,draft);
+  requireThat(allowed.size===memorialIds(draft).length,'public_permission_required',409);
+ }
+ const id=crypto.randomUUID();
+ // Compare-and-swap publication pointer. A losing concurrent request cannot switch the public site.
+ const result=await env.DB.batch([
+  db(env,'INSERT INTO memorial_versions(id,content,created) VALUES(?,?,?)',id,JSON.stringify(draft),now()),
+  db(env,"INSERT INTO memorial_live(id,version_id) SELECT 1,? WHERE COALESCE((SELECT version_id FROM memorial_live WHERE id=1),'')=? ON CONFLICT(id) DO UPDATE SET version_id=excluded.version_id WHERE memorial_live.version_id=?",id,live?.id||'',live?.id||'')
+ ]);
+ requireThat(result[1].meta.changes===1,'revision_conflict',409);
+ return json({ok:true,live:id,mode:draft.mode});
+}
+async function publicMemorialPhoto(env,id){
+ const live=await liveMemorial(env);
+ requireThat(live&&live.draft.mode!=='gathering'&&memorialIds(live.draft).includes(id),'not_found',404);
+ const f=await first(env,"SELECT f.object_key,f.mime,f.size FROM files f JOIN memorial_photo_permission p ON p.file_id=f.id AND p.granted=1 LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0",id);
+ requireThat(f,'not_found',404);
+ const o=await env.MEDIA.get(f.object_key);requireThat(o,'not_found',404);
+ return response(o.body,200,{'Content-Type':f.mime,'Content-Length':String(f.size)});
+}
 async function memorialDraft(req,env,url){
   const row=await first(env,'SELECT content,revision,updated FROM memorial_draft WHERE id=1');
   if(req.method==='GET')return json({draft:row?{...emptyMemorial(),...JSON.parse(row.content)}:emptyMemorial(),revision:row?.revision||0,updated:row?.updated||null});
@@ -679,6 +733,8 @@ export default {
     try{
       const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-editor.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
+      if(p.startsWith('/memorial-photo/')&&req.method==='GET'){await ready(env);return await publicMemorialPhoto(env,p.split('/').pop());}
+      if(p==='/'&&req.method==='GET'){await ready(env);const live=await liveMemorial(env);if(live&&live.draft.mode!=='gathering'){const allowed=await allowedMemorialPhotos(env,live.draft);return response(renderMemorial(live.draft,allowed),200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy'].replace("frame-src 'none'","frame-src https://www.youtube-nocookie.com")});}}
       if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,storageBudgetBytes:CAP,manifestBatchSize:MAX_FILES,mediaContext:true,peopleContext:true});
       if(p.startsWith('/api/')){
         if(!family){
@@ -699,6 +755,7 @@ export default {
         if(p==='/api/family/duplicates')return await duplicateReview(req,env,url);
         if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);
         if(p==='/api/family/photo-edit')return await photoEdit(req,env,url);
+        if(p==='/api/family/memorial-publish')return await memorialPublish(req,env,url);
         if(p==='/api/family/memorial-permission')return await memorialPermission(req,env,url);
         if(p==='/api/family/memorial')return await memorialDraft(req,env,url);
         if(p==='/api/family/memorial-photos'&&req.method==='GET')return await memorialPhotos(env);
@@ -713,7 +770,7 @@ export default {
         return json({error:'not_found'},404);
       }
       if(!['GET','HEAD'].includes(req.method))return response('Method not allowed',405);
-      const path=p==='/'?'/index.html':p==='/family'||p==='/family/'?'/family.html':p;
+      const path=p==='/'||p==='/contribute'?'/index.html':p==='/family'||p==='/family/'?'/family.html':p;
       const asset=await env.ASSETS.fetch(new Request(new URL(path,url.origin),{method:req.method}));
       const headers=new Headers(asset.headers);for(const [k,v] of Object.entries(security))headers.set(k,v);
       if(path==='/family-photo-editor.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("style-src 'self'","style-src 'self' 'unsafe-inline'"));

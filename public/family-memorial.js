@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id),node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
-let revision=0,dirty=false,photos=[],gallery=[];
+let liveVersion=null,revision=0,dirty=false,photos=[],gallery=[];
 const keys=['mode','title','subtitle','biography','portrait','cover','youtube','portraitPosition','coverPosition'];
 const api=async(path,options={})=>{const res=await fetch('/api/family/'+path,{cache:'no-store',...options});if(!res.ok)throw Error(res.status===409?'Another family member saved a newer draft. Reload before editing it.':'Unable to complete request. Check your links and try again.');return res.json();};
 function musicRow(item={label:'',url:''}){const row=node('div');row.className='memorial-music';const name=node('input'),url=node('input'),remove=node('button','Remove');name.placeholder='Song or playlist name';name.setAttribute('aria-label','Song or playlist name');name.value=item.label;url.type='url';url.placeholder='https://...';url.setAttribute('aria-label','Music link');url.value=item.url;remove.type='button';remove.className='small-button';remove.onclick=()=>{row.remove();dirty=true;};row.append(name,url,remove);$('music').append(row);}
@@ -37,6 +37,19 @@ function preview(){const d=read(),out=$('previewContent');out.replaceChildren();
 for(const key of ['portrait','cover'])$(key).addEventListener('change',renderPermissions);
 $('addMusic').onclick=()=>{musicRow();dirty=true;};$('previewButton').onclick=preview;$('editor').addEventListener('input',()=>dirty=true);
 $('editor').onsubmit=async e=>{e.preventDefault();$('fields').disabled=true;try{const result=await api('memorial',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision,draft:read()})});revision=result.revision;dirty=false;$('status').textContent='Private draft saved.';}catch(e){$('status').textContent=e.message;}finally{$('fields').disabled=false;}};
+async function refreshVersions(){
+ const state=await api('memorial-publish');liveVersion=state.live;
+ $('liveStatus').textContent=state.live?'Published version: '+(state.versions.find(v=>v.id===state.live)?.mode||'unknown'):'Gathering page is live.';
+ const select=$('versionSelect');select.replaceChildren();
+ for(const v of state.versions){const option=node('option',v.mode+' · '+new Date(v.created).toLocaleString());option.value=v.id;select.append(option);}
+ $('restoreVersion').disabled=!state.versions.length;
+}
+async function publishAction(action){
+ if(action==='publish'&&dirty){$('status').textContent='Save your draft before publishing.';return;}
+ if(!confirm(action==='gathering'?'Return the public website to Gathering mode?':'Publish this version publicly? Only photographs with current public permission can be displayed.'))return;
+ try{await api('memorial-publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,revision,version_id:$('versionSelect').value,expected_live:liveVersion,confirmed:true})});await refreshVersions();$('status').textContent='Public website updated.';}catch(e){$('status').textContent='Unable to publish. Check public photo permissions and reload if another family member changed the live version.';}
+}
+$('publishDraft').onclick=()=>publishAction('publish');$('restoreVersion').onclick=()=>publishAction('restore');$('returnGathering').onclick=()=>publishAction('gathering');
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
-async function load(){try{const [data,media]=await Promise.all([api('memorial'),api('memorial-photos')]);revision=data.revision;photos=media.photos;gallery=data.draft.gallery||[];renderGallery();for(const key of ['portrait','cover']){const select=$(key),empty=node('option','Not selected');empty.value='';select.append(empty);for(const f of media.photos){const o=node('option',f.name+' · '+(f.contributor||'Anonymous'));o.value=f.id;select.append(o);}if(data.draft[key]&&!media.photos.some(f=>f.id===data.draft[key]))$('status').textContent='A previously selected photo is no longer available.';}for(const key of keys)$(key).value=data.draft[key];for(const item of data.draft.music)musicRow(item);renderPermissions();$('fields').disabled=false;$('status').textContent='Draft ready. Nothing has been published.';}catch(e){$('status').textContent=e.message;}}
+async function load(){try{const [data,media]=await Promise.all([api('memorial'),api('memorial-photos')]);revision=data.revision;photos=media.photos;gallery=data.draft.gallery||[];renderGallery();for(const key of ['portrait','cover']){const select=$(key),empty=node('option','Not selected');empty.value='';select.append(empty);for(const f of media.photos){const o=node('option',f.name+' · '+(f.contributor||'Anonymous'));o.value=f.id;select.append(o);}if(data.draft[key]&&!media.photos.some(f=>f.id===data.draft[key]))$('status').textContent='A previously selected photo is no longer available.';}for(const key of keys)$(key).value=data.draft[key];for(const item of data.draft.music)musicRow(item);renderPermissions();await refreshVersions();$('fields').disabled=false;$('publishDraft').disabled=false;$('returnGathering').disabled=false;$('status').textContent='Private draft ready.';}catch(e){$('status').textContent=e.message;}}
 load();

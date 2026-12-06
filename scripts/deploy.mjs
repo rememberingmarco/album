@@ -83,16 +83,16 @@ assert.equal(preview.status,200);assert.match(preview.headers.get('content-type'
 const imageBytes=Buffer.from(await preview.arrayBuffer());
 assert.deepEqual(imageBytes,readFileSync('public/marco-preview.jpg'),'Published banner must match approved original bytes');
 assert.equal(imageBytes.length,325022);
-const sharePage=await fetch(custom+'/',{cache:'no-store'});
+const sharePage=await fetch(custom+'/contribute',{cache:'no-store'});
 assert.equal(sharePage.status,200);const shareHtml=await sharePage.text();assert.match(shareHtml, /<input\b[^>]*id="consent"[^>]*\bchecked\b/);assert.match(shareHtml,/property="og:image" content="https:\/\/marcoforever\.com\/marco-preview\.jpg"/);
 assert.match(shareHtml, /<div class="portrait"><img src="\/marco-preview\.jpg" alt="Marco Arango"/);
 const heroStyles=await fetch(custom+'/style.css',{cache:'no-store'});
 assert.equal(heroStyles.status,200);assert.match(await heroStyles.text(),/\.portrait img\{position:absolute;max-width:none;width:216\.338%/);
 console.log('Approved full-resolution preview, original-image circular hero and Open Graph metadata confirmed live.');
-const home=await fetch(origin);
+const home=await fetch(origin+'/contribute');
 assert.equal(home.status,200);
 assert.match(await home.text(),/Marco Arango/);
-for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/storage','/api/family/delete','/api/family/duplicates','/api/family/photo-edit','/api/family/import','/api/family/import-organize','/family-import.html','/family-import.js','/family-photo-editor.js','/family-photo-editor.html','/vendor/filerobot-image-editor.min.js','/family-memorial.html','/family-memorial.js','/api/family/memorial','/api/family/memorial-photos','/api/family/memorial-permission','/api/family/album-export','/api/family/montage','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
+for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/storage','/api/family/delete','/api/family/duplicates','/api/family/photo-edit','/api/family/import','/api/family/import-organize','/family-import.html','/family-import.js','/family-photo-editor.js','/family-photo-editor.html','/vendor/filerobot-image-editor.min.js','/family-memorial.html','/family-memorial.js','/api/family/memorial','/api/family/memorial-photos','/api/family/memorial-permission','/api/family/memorial-publish','/api/family/album-export','/api/family/montage','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
   const r=await fetch(origin+path,{redirect:'manual'});
   assert.equal(r.status,401,'Private route must reject anonymous access: '+path);
 }
@@ -140,3 +140,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Recover expired private import reservations without repeating completed originals.
 
 // Separate public-photo permission records in private memorial editor.
+
+// Explicit versioned memorial publication and current-permission photo delivery.
