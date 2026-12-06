@@ -8,8 +8,10 @@ import {startIsolatedPortal} from './isolated-portal.mjs';
 
 const devices=JSON.parse(execFileSync('xcrun',['simctl','list','devices','available','-j'],{encoding:'utf8'})).devices;
 const runtimes=Object.entries(devices).filter(([runtime])=>runtime.includes('.iOS-')).sort(([a],[b])=>b.localeCompare(a,undefined,{numeric:true}));
-const phones=runtimes.flatMap(([,list])=>list.filter(device=>device.isAvailable&&device.name.startsWith('iPhone')));
-const phone=phones.find(device=>device.name==='iPhone 17')??phones[0];
+const iphones=list=>list.filter(device=>device.isAvailable&&device.name.startsWith('iPhone'));
+const stable=runtimes.filter(([runtime])=>runtime.includes('.iOS-18-')).flatMap(([,list])=>iphones(list));
+const phones=runtimes.flatMap(([,list])=>iphones(list));
+const phone=stable[0]??phones[0];
 assert.ok(phone,'No bootable iPhone simulator is installed.');
 
 const portal=await startIsolatedPortal(8787,({temp,password})=>{
@@ -45,7 +47,15 @@ try{
   if(phone.state!=='Booted')execFileSync('xcrun',['simctl','boot',phone.udid],{timeout:120000});
   execFileSync('xcrun',['simctl','bootstatus',phone.udid,'-b'],{timeout:180000});
   console.log('Booted '+phone.name+' Simulator.');
-  execFileSync('xcrun',['simctl','openurl',phone.udid,portal.origin],{timeout:30000});
+  for(let attempt=0;attempt<3;attempt++){
+    try{
+      execFileSync('xcrun',['simctl','openurl',phone.udid,portal.origin],{timeout:35000});
+      break;
+    }catch(error){
+      if(attempt===2)throw error;
+      await delay(3000);
+    }
+  }
   let result;
   for(let i=0;i<120&&!result;i++){
     const response=await fetch(portal.origin+'/__qa/result',{signal:AbortSignal.timeout(4000)});
