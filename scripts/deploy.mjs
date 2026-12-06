@@ -134,3 +134,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Persist private bulk import checkpoints across browser reloads.
 
 // Idempotent private import batch creation and lost response recovery.
+
+// Coordinate private imports across browser tabs using browser-native locks.

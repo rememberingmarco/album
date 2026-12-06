@@ -27,10 +27,16 @@ export function matchSelection(expected,selected){
 }
 const checkpointKey='marco-private-import-v1';
 function readCheckpoint(){try{const value=JSON.parse(localStorage.getItem(checkpointKey)||'null');return value?.version===1&&Array.isArray(value.identities)&&Number.isInteger(value.index)?value:null;}catch{return null;}}
+// The browser releases a Web Lock automatically if its owning tab closes.
+export async function withImportLock(locks,task,onBusy){
+ if(!locks?.request)return task();
+ return locks.request('marco-private-import',{mode:'exclusive',ifAvailable:true},lock=>lock?task():onBusy());
+}
 function boot(){
+ let observedCheckpoint=readCheckpoint();
  let files=[],config=null,batches=null,index=0,session=null,done=0,total=0,busy=false,readingDrop=false,details=null,jobId=null,recovery=readCheckpoint(),batchSize=0;
- function checkpoint(){try{localStorage.setItem(checkpointKey,JSON.stringify({version:1,identities:files.map(fileIdentity),batchSize,index,session,done,total,details,jobId}));return true;}catch{return false;}}
- function forgetCheckpoint(){try{localStorage.removeItem(checkpointKey);}catch{}}
+ function checkpoint(){try{const value={version:1,identities:files.map(fileIdentity),batchSize,index,session,done,total,details,jobId};localStorage.setItem(checkpointKey,JSON.stringify(value));observedCheckpoint=readCheckpoint();return true;}catch{return false;}}
+ function forgetCheckpoint(){try{localStorage.removeItem(checkpointKey);observedCheckpoint=null;}catch{}}
  const status=s=>$('status').textContent=s;
  function selection(){ $('selection').textContent=files.length+' files selected · '+(files.reduce((n,f)=>n+f.size,0)/1e6).toFixed(1)+' MB';$('submit').disabled=busy||readingDrop||!!recovery||!config||!files.length;}
  function add(incoming){if(busy||batches)return;const list=Array.from(incoming),accepted=list.filter(supportedFile);files.push(...accepted);selection();if(recovery){const matched=matchSelection(recovery.identities,files);if(!matched){status('Reselect the original collection. '+files.length+' files selected; '+recovery.identities.length+' expected.');return;}files=matched;({batchSize,index,session,done,total,details,jobId}=recovery);batches=manifestBatches(files,batchSize);recovery=null;$('discardRecovery').hidden=true;$('importFields').disabled=true;$('submit').textContent='Resume import';status('Saved import recovered. Continue to resume without repeating completed batches.');selection();return;}status(list.length===accepted.length?'':(list.length-accepted.length)+' unsupported or empty files skipped.');}
@@ -40,6 +46,10 @@ function boot(){
  async function request(path,options={},retry=0){for(let attempt=0;;attempt++){try{const res=await fetch(path,{cache:'no-store',...options});const data=await res.json();if(!res.ok){const err=Error(data.error||'Upload failed');err.retryable=res.status>=500;throw err;}return data;}catch(e){if(attempt>=retry||e.retryable===false)throw e;}}}
  function progress(){const p=$('progress');p.hidden=false;p.value=total?Math.round(done/total*100):0;status('Importing '+Math.min(index+1,batches.length)+' of '+batches.length+' batches · '+p.value+'%');}
  $('importForm').onsubmit=async e=>{e.preventDefault();if(busy||readingDrop||!config||!files.length)return;
+  busy=true;selection();
+  try{await withImportLock(navigator.locks,async()=>{
+  const latest=readCheckpoint();
+  if(JSON.stringify(latest)!==JSON.stringify(observedCheckpoint)){status('Import progress changed in another tab. Reload this page to recover the latest progress.');return;}
   if(!batches){if(files.some(f=>f.size>config.maxFile)){status('A file exceeds the current multipart size capability. Keep the original and choose the remaining files.');return;}batchSize=config.manifestBatchSize;batches=manifestBatches(files,batchSize);total=files.reduce((n,f)=>n+f.size,0);jobId=crypto.randomUUID();details={preserveFolders:$('preserveFolders').checked,name:$('name').value,story:$('story').value,context:{approximate_date:$('date').value,location:$('location').value,people:$('people').value,occasion:$('occasion').value,description:$('description').value}};}
   busy=true;$('importFields').disabled=true;selection();checkpoint();
   try{while(index<batches.length){const batch=batches[index];if(!session){const manifest={batch_key:jobId+':'+index,name:details.name,story:index===0?details.story:'',files:batch.map(f=>({name:f.name,type:f.type,size:f.size,context:details.context}))};const result=await request('/api/family/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(manifest)},2);session={...result,next:batch.map(()=>1),completed:result.files.map(f=>!!f.completed)};done+=batch.reduce((sum,f,i)=>sum+(session.completed[i]?f.size:0),0);checkpoint();}
@@ -47,10 +57,11 @@ function boot(){
    for(let i=0;i<batch.length;i++){if(session.completed[i])continue;const f=batch[i],id=encodeURIComponent(session.files[i].id);for(let n=session.next[i];n<=session.files[i].parts;n++){const part=f.slice((n-1)*session.partSize,Math.min(n*session.partSize,f.size));await request('/api/part?file='+id+'&part='+n,{method:'PUT',headers,body:part},2);session.next[i]=n+1;done+=part.size;checkpoint();progress();}await request('/api/complete-file?file='+id,{method:'POST',headers},2);session.completed[i]=true;checkpoint();}
    await request('/api/finish',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({id:session.id})},2);if(details.preserveFolders){const items=batch.map((f,i)=>({file_id:session.files[i].id,path:albumPath(f)})).filter(item=>item.path.length);if(items.length)await request('/api/family/import-organize',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job_id:jobId,items})},2);}session=null;index++;checkpoint();
   }const count=files.length;forgetCheckpoint();files=[];batches=null;index=0;done=0;status(count+' original files imported privately.');$('progress').value=100;$('submit').textContent='Import memories';$('importFields').disabled=false;
-  }catch(e){status('Import interrupted: '+e.message+'. Retry to continue. If you close the browser, reselect the original collection to recover saved progress.');$('submit').textContent='Retry import';}finally{busy=false;selection();}
+  }catch(e){status('Import interrupted: '+e.message+'. Retry to continue. If you close the browser, reselect the original collection to recover saved progress.');$('submit').textContent='Retry import';}
+  },()=>status('An import is active in another tab. Continue there, or close it and reload this page.'));}catch(e){status('Unable to coordinate import: '+e.message);}finally{busy=false;selection();}
  };
  window.addEventListener('beforeunload',e=>{if(batches){e.preventDefault();e.returnValue='';}});
- $('discardRecovery').onclick=()=>{if(!confirm('Discard saved import progress? Completed uploads remain in the collection. Unfinished uploads may expire.'))return;forgetCheckpoint();recovery=null;files=[];$('discardRecovery').hidden=true;selection();status('Saved progress discarded.');};
+ $('discardRecovery').onclick=async()=>{if(busy)return;await withImportLock(navigator.locks,()=>{if(JSON.stringify(readCheckpoint())!==JSON.stringify(observedCheckpoint)){status('Progress changed in another tab. Reload before discarding.');return;}if(!confirm('Discard saved import progress? Completed uploads remain in the collection. Unfinished uploads may expire.'))return;forgetCheckpoint();recovery=null;files=[];$('discardRecovery').hidden=true;selection();status('Saved progress discarded.');},()=>status('An import is active in another tab.'));};
  if(recovery){$('discardRecovery').hidden=false;status('An unfinished import was saved. Reselect the original files or folder to continue.');}
  request('/api/config').then(data=>{config=data;selection();}).catch(()=>status('Unable to load upload configuration. Reload to retry.'));
 }
