@@ -68,7 +68,7 @@ const redirect=await fetch('http://marcoforever.com/',{redirect:'manual'});
 assert.ok([301,302,307,308].includes(redirect.status),'HTTP must redirect to HTTPS');
 assert.equal(new URL(redirect.headers.get('Location')).protocol,'https:');
 const customClient=await fetch(custom+'/app.js',{cache:'no-store'});
-assert.equal(customClient.status,200);assert.match(await customClient.text(),/Retry security check/);
+assert.equal(customClient.status,200);const customJs=await customClient.text();assert.match(customJs,/Retry security check/);assert.ok(customJs.includes('Ayúdanos a juntar esos recuerdos'));
 console.log('Live HTTPS enforcement and verification recovery confirmed.');
 const preview=await fetch(custom+'/marco-preview.jpg',{cache:'no-store'});
 assert.equal(preview.status,200);assert.match(preview.headers.get('content-type')||'',/image\/jpeg/);
