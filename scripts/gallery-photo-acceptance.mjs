@@ -8,7 +8,7 @@ import {startIsolatedPortal} from './isolated-portal.mjs';
 
 const safari=process.argv.includes('--webkit');
 const {origin,password,temp,stop,auth}=await startIsolatedPortal(8790);
-const codecs={jpeg:'mjpeg',png:'png',webp:'libwebp',gif:'gif',bmp:'bmp',avif:'libaom-av1'};
+const codecs={jpeg:'mjpeg',png:'png',gif:'gif',bmp:'bmp'};
 let browser;
 try{
   const images=Object.entries(codecs).map(([extension,codec])=>{
@@ -16,6 +16,14 @@ try{
     execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=blue:s=800x600','-frames:v','1','-threads','1','-c:v',codec,path]);
     return {name,buffer:readFileSync(path),mimeType:'image/'+extension};
   });
+  // Encoded once from the same blue field; the macOS runner's FFmpeg lacks WebP encoding.
+  const fixtures={
+    webp:'UklGRq4DAABXRUJQVlA4IKIDAABwaQCdASogA1gCPpFIoU0lpCMiIAgAsBIJaW7hd2EbQAoMdOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ9YAA/v/OEF//+5wP/9nA//2cD+Ov/8O3NkW8lwDSgavfgQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+    avif:'AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAAwAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAMgAAACWAAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EEDAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAA4bWRhdAoLAAAAJM4/K7//MAgyIRAAkAAAAKAAAIAMgK33/8AfNNoRKQZYu3lDOlAtbqf0dg==',
+  };
+  for(const [extension,base64] of Object.entries(fixtures)){
+    images.push({name:'fixture.'+extension,mimeType:'image/'+extension,buffer:Buffer.from(base64,'base64')});
+  }
   for(const extension of ['heic','heif']){
     images.push({name:'fixture.'+extension,mimeType:'image/'+extension,buffer:Buffer.from(captureDateImages.heic,'base64')});
   }
@@ -32,6 +40,7 @@ try{
   await page.goto(origin+'/family-import.html');
   await page.locator('#files').setInputFiles(images);
   await page.locator('#date').fill('Summer 2015');
+  await page.locator('#location').fill('Beach');
   await page.locator('#submit').click();
   await page.locator('#afterImport').waitFor({timeout:60000});
   const archive=await fetch(origin+'/api/family',{headers:auth}).then(r=>r.json());
@@ -96,7 +105,38 @@ try{
     await tile.scrollIntoViewIfNeeded();
     assert.equal((await visibleImage(tile.locator('img'))).width,480);
   }
+  await page.getByRole('button',{name:'Discover',exact:true}).click();
+  await page.getByRole('button',{name:'Outdoors',exact:true}).click();
+  assert.equal((await visibleImage(tile.locator('img'))).width,480);
+  await page.getByRole('button',{name:'All Memories',exact:true}).click();
+  const results=page.waitForResponse(response=>response.url().includes('/api/family?')&&new URL(response.url()).searchParams.get('q')===jpeg.name);
   await page.locator('#search').fill(jpeg.name);
+  await results;
+  await page.waitForFunction(()=>document.querySelectorAll('.memory-tile').length===1);
+  assert.equal((await visibleImage(tile.locator('img'))).width,480);
+  await page.getByRole('button',{name:'Clear filters',exact:true}).click();
+
+  async function save(path,body){
+    const result=await fetch(origin+'/api/family/'+path,{
+      method:'POST',headers:{...auth,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)
+    });
+    assert.ok(result.ok,path+' fixture setup failed');
+    return result.json();
+  }
+  const album=await save('albums',{action:'create',name:'Picture test album'});
+  await save('albums',{action:'add',album_id:album.id,file_id:jpeg.id});
+  await page.getByRole('button',{name:'Albums',exact:true}).click();
+  const albumButton=page.getByRole('button',{name:'Picture test album',exact:true});
+  assert.equal((await visibleImage(albumButton.locator('img'))).width,480);
+  await albumButton.click();
+  assert.equal((await visibleImage(tile.locator('img'))).width,480);
+
+  await save('montage-permission',{file_id:jpeg.id,granted:true,confirmed:true,evidence:'Synthetic acceptance fixture'});
+  await save('montage',{action:'add',album_id:'marco-montage',file_id:jpeg.id});
+  await page.goto(origin+'/family?lang=en');
+  await tile.waitFor();
+  await page.getByRole('button',{name:'Montage',exact:true}).click();
+  await page.locator('#memories').getByRole('heading',{name:'Memories',exact:true}).waitFor();
   assert.equal((await visibleImage(tile.locator('img'))).width,480);
   await page.goto(origin+'/family-memorial.html?lang=en');
   const memorial=page.locator('#galleryPicker img[alt="fixture.jpeg"]');
