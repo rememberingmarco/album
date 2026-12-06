@@ -105,6 +105,11 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await req('/api/family/montage','POST',JSON.stringify({action:'add',album_id:chapter,file_id:file.id}),familyAuth)).status,200);
   assert.equal((await req('/api/family/montage','POST',JSON.stringify({action:'order',album_id:montageId,items:['a:'+chapter]}),familyAuth)).status,200);
   assert.equal((await req('/api/family/montage-export')).status,401);
+  assert.equal((await req('/api/family/montage','POST',JSON.stringify({action:'bulk_add',album_id:chapter,file_ids:[file.id]}),familyAuth)).status,200);
+  assert.equal((await req('/api/family/montage','POST',JSON.stringify({action:'notes',album_id:chapter,file_id:file.id,caption:'Opening memory',note:'Use during intro'}),familyAuth)).status,200);
+  const montageList=await (await req('/api/family/albums','GET',undefined,familyAuth)).json();
+  assert.equal(montageList.notes.find(n=>n.album_id===chapter&&n.file_id===file.id).caption,'Opening memory');
+  assert.equal((await req('/api/family/montage-export?id='+child,'GET',undefined,familyAuth)).status,404);
   const download=await req('/api/family/media/'+file.id+'?download=1','GET',undefined,familyAuth);
   assert.equal(download.status,200);
   assert.deepEqual(new Uint8Array(await download.arrayBuffer()),new Uint8Array([1,1,1]));

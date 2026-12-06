@@ -63,7 +63,7 @@ function renderSelection(){
   $('selectionActions').hidden=!selecting;
   $('selectMode').textContent=selecting?'Done':'Select';
   $('selectionCount').textContent=selected.size+' selected';
-  $('bulkAlbum').disabled=!selected.size;
+  $('bulkAlbum').disabled=!selected.size;$('bulkMontage').disabled=!selected.size;
 }
 function openMemory(id){
   let index=visibleMedia.findIndex(x=>x.f.id===id);
@@ -117,7 +117,7 @@ function isMontageAlbum(id){const seen=new Set();while(id&&!seen.has(id)){if(id=
 async function montageAction(data){const res=await fetch('/api/family/montage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!res.ok)throw Error('Unable to save montage');await refreshAlbums();}
 function renderAlbums(){
   $('albumTools').hidden=!['albums','montage'].includes(view);$('montageTools').hidden=view!=='montage';if(!['albums','montage'].includes(view))return;
-  const current=albumData.albums.find(a=>a.id===activeAlbum);$('albumTitle').textContent=current?current.name:'Your albums';$('albumBack').hidden=!current||current.id===MONTAGE;$('manageAlbum').hidden=!current||current.id===MONTAGE;$('newAlbum').textContent=view==='montage'?'Add chapter':'New album';$('downloadAlbum').hidden=!current;if(current)$('downloadAlbum').href='/api/family/album-export?id='+encodeURIComponent(current.id);
+  const current=albumData.albums.find(a=>a.id===activeAlbum);$('albumTitle').textContent=current?current.name:'Your albums';$('albumBack').hidden=!current||current.id===MONTAGE;$('manageAlbum').hidden=!current||current.id===MONTAGE;$('newAlbum').textContent=view==='montage'?'Add chapter':'New album';$('downloadAlbum').hidden=!current;if(current){$('downloadAlbum').href=(view==='montage'?'/api/family/montage-export?id=':'/api/family/album-export?id=')+encodeURIComponent(current.id);$('downloadAlbum').textContent=view==='montage'?'Download this chapter':'Download album';}
   $('albumFolders').replaceChildren(...albumData.albums.filter(a=>a.id!==MONTAGE&&(a.parent_id||null)===activeAlbum).map(a=>{const button=node('button',undefined,'album-tile');button.type='button';const cover=node('div',undefined,'album-cover');if(a.cover_id){const img=node('img');img.src='/api/family/media/'+encodeURIComponent(a.cover_id);img.alt='';img.loading='lazy';img.onerror=()=>img.remove();cover.append(img);}else cover.append(node('span','📁'));button.append(cover,node('span',a.name));button.onclick=()=>{resetSelection();activeAlbum=a.id;renderArchive();};return button;}));
 }
 function renderMontageOrder(){
@@ -129,8 +129,16 @@ function renderMontageOrder(){
   const items=[...children,...members].sort((a,b)=>(order.get(a.id)??1e9)-(order.get(b.id)??1e9));
   items.forEach((item,i)=>{const row=node('div',undefined,'archive-actions'),up=node('button','↑','small-button'),down=node('button','↓','small-button');up.setAttribute('aria-label','Move '+item.label+' up');down.setAttribute('aria-label','Move '+item.label+' down');up.disabled=i===0;down.disabled=i===items.length-1;
     const move=async delta=>{const list=items.map(x=>x.id);[list[i],list[i+delta]]=[list[i+delta],list[i]];try{await montageAction({action:'order',album_id:activeAlbum,items:list});renderArchive();}catch{$('archiveStatus').textContent='Unable to save order.';}};
-    up.onclick=()=>move(-1);down.onclick=()=>move(1);row.append(node('span',String(i+1)+'. '+item.label),up,down);box.append(row);
+    up.onclick=()=>move(-1);down.onclick=()=>move(1);row.append(node('span',String(i+1)+'. '+item.label),up,down);
+    if(item.id.startsWith('f:')){const edit=node('button','Notes','small-button');edit.onclick=()=>editMontageNotes(item.id.slice(2),item.label);row.append(edit);}
+    box.append(row);
   });
+}
+function editMontageNotes(fileId,label){
+  const albumId=activeAlbum,existing=(albumData.notes||[]).find(n=>n.album_id===albumId&&n.file_id===fileId)||{};
+  const dialog=node('dialog',undefined,'album-dialog'),caption=node('input'),note=node('textarea'),error=node('p','','meta');caption.value=existing.caption||'';caption.maxLength=500;note.value=existing.note||'';note.maxLength=4000;
+  const a=node('label','Caption (optional)','memory-edit-label'),z=node('label','Editing notes (optional)','memory-edit-label');a.append(caption);z.append(note);
+  const save=node('button','Save','small-button'),cancel=node('button','Cancel','small-button');save.onclick=async()=>{save.disabled=true;try{await montageAction({action:'notes',album_id:albumId,file_id:fileId,caption:caption.value,note:note.value});dialog.close();renderArchive();}catch{save.disabled=false;error.textContent='Unable to save notes.';}};cancel.onclick=()=>dialog.close();dialog.append(node('h2',label),a,z,save,cancel,error);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
 }
 function renderArchive(){renderAlbums();visibleMedia=[];
   const q=$('search').value.trim().toLocaleLowerCase(),kind=$('kind').value,permission=$('permission').value;
@@ -198,5 +206,26 @@ $('manageAlbum').onclick=async()=>{
     const remove=node('button','Remove album','small-button');remove.onclick=async()=>{if(!confirm('Remove this album? Original memories will remain in All Memories. Any subalbums will be moved up one level.'))return;remove.disabled=true;try{await albumAction({action:'remove_album',album_id:current.id});activeAlbum=current.parent_id||null;dialog.close();renderArchive();}catch{remove.disabled=false;error.textContent='Unable to remove album.';}};
     dialog.append(node('h2','Manage album'),nameLabel,parentLabel,save,cancel,auto,remove,error);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
   }catch{$('archiveStatus').textContent='Unable to open album settings.';}
+};
+$('bulkMontage').onclick=async()=>{
+  const selectedIds=[...selected],eligible=records.filter(s=>s.consent).flatMap(s=>s.files).filter(f=>!f.trashed&&selected.has(f.id)).map(f=>f.id);
+  if(!eligible.length){$('archiveStatus').textContent='No selected memories have tribute permission.';return;}
+  try{await refreshAlbums();const dialog=node('dialog',undefined,'album-dialog'),select=node('select'),error=node('p','','meta');for(const a of albumData.albums.filter(a=>isMontageAlbum(a.id))){const opt=node('option',albumPath(a));opt.value=a.id;select.append(opt);}
+    const save=node('button','Add '+eligible.length+' memories','small-button'),cancel=node('button','Cancel','small-button');
+    save.onclick=async()=>{save.disabled=true;try{for(let i=0;i<eligible.length;i+=50)await montageAction({action:'bulk_add',album_id:select.value,file_ids:eligible.slice(i,i+50)});resetSelection();dialog.close();renderArchive();}catch{save.disabled=false;error.textContent='Unable to add all memories. Retry safely.';}};cancel.onclick=()=>dialog.close();
+    dialog.append(node('h2','Add to montage'),node('p',String(selectedIds.length-eligible.length)+' selected memories excluded because tribute permission is unavailable.','meta'),select,save,cancel,error);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
+  }catch{$('archiveStatus').textContent='Unable to open montage.';}
+};
+$('sortMontage').onclick=async()=>{
+  const albumId=activeAlbum,button=$('sortMontage');button.disabled=true;
+  try{await refreshAlbums();const files=new Map(records.flatMap(s=>s.files).map(f=>[f.id,f]));
+    const members=albumData.memberships.filter(m=>m.album_id===albumId),children=albumData.albums.filter(a=>a.parent_id===albumId);
+    if(members.some(m=>!files.has(m.file_id))){$('archiveStatus').textContent='Load more memories before arranging this chapter.';return;}
+    const order=new Map((albumData.order||[]).filter(o=>o.album_id===albumId).map(o=>[o.item_id,o.position]));
+    const ids=[...children.map(a=>'a:'+a.id),...members.map(m=>'f:'+m.file_id)].sort((a,b)=>(order.get(a)??1e9)-(order.get(b)??1e9));
+    const dateKey=id=>{const y=memoryYear(files.get(id.slice(2))?.context?.approximate_date);return y==='Undated memories'?Infinity:parseInt(y,10);};
+    const sorted=ids.filter(id=>id.startsWith('f:')).sort((a,b)=>dateKey(a)-dateKey(b));let i=0;
+    await montageAction({action:'order',album_id:albumId,items:ids.map(id=>id.startsWith('f:')?sorted[i++]:id)});renderArchive();
+  }catch{$('archiveStatus').textContent='Unable to arrange memories.';}finally{button.disabled=false;}
 };
 load();

@@ -96,3 +96,5 @@ console.log('Family collection: '+origin+'/family');
 if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY,'## Remembering Marco deployment\n\n- Portal: '+origin+'\n- Family archive: '+origin+'/family\n- Private R2 and D1 configured\n- Live security smoke checks passed\n- Real-device upload acceptance still required\n',{flag:'a'});
 
 // Release: compact family gallery and safe album organization.
+
+// Release: montage organizer only, bulk additions and chapter exports.

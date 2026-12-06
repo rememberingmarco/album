@@ -13,10 +13,10 @@ Public submissions remain bilingual; private family workspace is English, mobile
 Albums support direct media and nested albums simultaneously; multiple memberships reference one original. Create, rename, move, reorder, cover, bulk select, download recursively. Removing membership or an album never deletes originals. Recoverable trash, optional details, no prompts to enrich.
 
 ## 3. Montage
-Dedicated album tree with direct unsorted membership and optional nested chapters. Manual ordering, chronological sort with undated items separate, captions, notes, voice clips, soundtrack planning and ordered original exports; include only recorded tribute permission. Slideshow and video rendering later.
+Dedicated album tree with direct unsorted membership and optional nested chapters. Manual ordering, chronological sort with undated items separate, captions, notes, voice clips, soundtrack planning and ordered original exports; include only recorded tribute permission. Organizer only. No video editing, project interchange, beat synchronization, transitions, audio mixing or rendering. Export numbered original files for external editing.
 
 ## 4. Permanent memorial
-Simple website editor: portrait, full-bleed family cover, biography, playlists, galleries, montage, sharing preview. Draft/preview/publish; explicit public permission separately from tribute permission. Gathering, Memorial and Archive modes.
+Simple website editor: portrait, full-bleed family cover, biography, playlists, galleries, finished montage via YouTube link, sharing preview. Draft/preview/publish; explicit public permission separately from tribute permission. Gathering, Memorial and Archive modes.
 
 ## 5. Preservation
 Originals, restore, portable exports, storage monitoring, access management, backup verification and family stewardship.
@@ -38,3 +38,5 @@ Verify authenticated workflows and public regression tests before declaring live
 - Five memory fields and private people suggestions: deployment and automated regression passed. Album covers, recursive ZIP downloads and non-destructive removal with child promotion implemented next, pending acceptance. No public or AI changes.
 
 - Album covers and safe removal release deployed; recursive ZIP interaction remains unverified. Dedicated montage root, optional chapters, individual additions with tribute permission, manual order and numbered original ZIP implemented; pending acceptance. Captions, music planning, bulk montage selection and chronological arrangement remain open.
+
+- Montage foundation passed production deployment and automated checks. Bulk tribute-permitted additions, optional per-membership captions and editing notes, year/decade ordering with undated items last, and numbered chapter downloads implemented next. YouTube embedding remains a future memorial website feature.
