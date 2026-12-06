@@ -263,6 +263,80 @@ test('optional per-file context survives upload, completion and authorized expor
   const sim=await req('/api/family/similarity','POST',JSON.stringify({file_id:'oldfile',visual_hash:'123456789abcdef0'}),familyAuth);assert.equal(sim.status,200,await sim.clone().text());
   const similar=await (await req('/api/family/similarity','GET',undefined,familyAuth)).json();assert.equal(similar.photos.find(f=>f.id==='oldfile').visual_hash,'123456789abcdef0');
   assert.equal((await req('/api/family/similarity','POST',JSON.stringify({file_id:'oldfile',visual_hash:'bad'}),familyAuth)).status,400);
+  await t.test('private previews reserve space, recover interrupted writes and preserve originals',async()=>{
+    const heic=new Uint8Array([0,0,0,24,102,116,121,112,104,101,105,99]);
+    const jpeg=new Uint8Array([255,216,255,224,0,8,0,0,0,0,0,0,255,217]);
+    // Exercise the same completed-file inventory as public uploads and private imports.
+    const completedFiles=[
+      ['browser-heic',session.id,'image/heic',heic],
+      ['imported-heif',imp.id,'image/heif',heic],
+      ['large-png',imp.id,'image/png',new Uint8Array(8*1024*1024+1)]
+    ];
+    for(const [id,submission,mime,bytes] of completedFiles){
+      await env.MEDIA.put(id,bytes);
+      sqlite.prepare("INSERT INTO files(id,submission_id,name,mime,size,object_key,state) VALUES(?,?,?,?,?,?,'complete')").run(id,submission,id,mime,bytes.length,id);
+      sqlite.prepare('UPDATE submissions SET reserved=reserved+? WHERE id=?').run(bytes.length,submission);
+    }
+    const ready=async()=>await (await req('/api/family/photo-preview','GET',undefined,familyAuth)).json();
+    assert.deepEqual((await ready()).files.map(x=>x.id),['browser-heic','imported-heif','large-png']);
+    assert.equal((await req('/api/family/photo-preview')).status,401);
+    const put=(id,originHeader=origin)=>worker.fetch(new Request(origin+'/api/family/photo-preview?file='+id,{method:'PUT',headers:{Authorization:familyAuth,Origin:originHeader,'Content-Type':'image/jpeg'},body:jpeg}),env);
+    const storage=async()=>await (await req('/api/family/storage','GET',undefined,familyAuth)).json();
+    const originalPut=env.MEDIA.put;
+    let releaseWrite;
+    let announceWrite;
+    const writing=new Promise(resolve=>{announceWrite=resolve;});
+    env.MEDIA.put=async(key,bytes)=>{
+      announceWrite();
+      await new Promise(resolve=>{releaseWrite=resolve;});
+      await originalPut(key,bytes);
+    };
+    const initial=await storage();
+    assert.equal((await put('browser-heic','https://elsewhere.example')).status,403);
+    const active=put('browser-heic');
+    await writing;
+    assert.equal((await put('browser-heic')).status,409);
+    assert.equal((await storage()).reserved,initial.reserved+jpeg.length);
+    assert.equal((await storage()).used,initial.used);
+    releaseWrite();
+    assert.equal((await active).status,201);
+    env.MEDIA.put=originalPut;
+    assert.equal((await put('browser-heic')).status,200);
+    assert.equal((await storage()).previewBytes,jpeg.length);
+    const originalUrl='/api/family/media/browser-heic',previewUrl=originalUrl+'?preview=1';
+    assert.equal((await req(previewUrl)).status,401);
+    const read=async path=>new Uint8Array(await (await req(path,'GET',undefined,familyAuth)).arrayBuffer());
+    assert.deepEqual(await read(previewUrl),jpeg);
+    assert.deepEqual(await read(previewUrl+'&download=1'),heic);
+    assert.deepEqual(await read(originalUrl),heic);
+    assert.equal((await req('/memorial-photo/browser-heic')).status,404);
+    assert.equal((await req('/api/family/album-export?id=invalid')).status,401);
+    env.MEDIA.put=async(key,bytes)=>{await originalPut(key,bytes);throw Error('Lost response after write');};
+    assert.equal((await put('imported-heif')).status,500);
+    env.MEDIA.put=async()=>{throw Error('Interrupted before write');};
+    assert.equal((await put('large-png')).status,500);
+    env.MEDIA.put=originalPut;
+    sqlite.exec("UPDATE photo_previews SET created=0 WHERE state='writing'");
+    const tasks=[];
+    await worker.scheduled({cron:'*/5 * * * *'},env,{waitUntil:p=>tasks.push(p)});
+    await Promise.all(tasks);
+    assert.deepEqual(await read('/api/family/media/imported-heif?preview=1'),jpeg);
+    assert.deepEqual((await ready()).files.map(x=>x.id),['large-png']);
+    const deleted=()=>req('/api/family/delete','POST',JSON.stringify({file_id:'browser-heic',confirmation:'DELETE'}),familyAuth);
+    assert.equal((await deleted()).status,409);
+    const trash=value=>req('/api/family/details','POST',JSON.stringify({file_id:'browser-heic',action:'trash',value}),familyAuth);
+    assert.equal((await trash(true)).status,200);
+    assert.deepEqual(await read(previewUrl),jpeg);
+    assert.equal((await trash(false)).status,200);
+    assert.deepEqual(await read(originalUrl),heic);
+    assert.equal((await trash(true)).status,200);
+    const removedKey=sqlite.prepare("SELECT object_key FROM photo_previews WHERE file_id='browser-heic'").get().object_key;
+    assert.equal((await deleted()).status,200);
+    assert.equal((await env.MEDIA.head(removedKey)),null);
+    assert.equal((await env.MEDIA.head('browser-heic')),null);
+    assert.equal((await storage()).previewBytes,jpeg.length);
+    assert.equal((await req(previewUrl,'GET',undefined,familyAuth)).status,404);
+  });
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });

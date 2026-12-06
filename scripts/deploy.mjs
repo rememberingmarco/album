@@ -1,3 +1,4 @@
+import './prepare-photo-decoder.mjs';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -92,10 +93,18 @@ console.log('Approved full-resolution preview, original-image circular hero and 
 const home=await fetch(origin+'/contribute');
 assert.equal(home.status,200);
 assert.match(await home.text(),/Marco Arango/);
-for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/semantic-search','/api/family/photo-date','/api/family/storage','/api/family/delete','/api/family/duplicates','/api/family/similarity','/family-similarity.js','/api/family/photo-edit','/api/family/import','/api/family/import-organize','/family-import.html','/family-import.js','/family-photo-editor.js','/family-photo-editor.html','/vendor/filerobot-image-editor.min.js','/family-memorial.html','/family-memorial.js','/api/family/memorial','/api/family/memorial-photos','/api/family/memorial-permission','/api/family/memorial-publish','/api/family/album-export','/api/family/montage','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
+for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/semantic-search','/api/family/photo-date','/api/family/storage','/api/family/delete','/api/family/duplicates','/api/family/similarity','/family-similarity.js','/api/family/photo-edit','/api/family/photo-preview','/family-photo-previews.js','/photo-preview-policy.js','/vendor/heic-to.js','/api/family/import','/api/family/import-organize','/family-import.html','/family-import.js','/family-photo-editor.js','/family-photo-editor.html','/vendor/filerobot-image-editor.min.js','/family-memorial.html','/family-memorial.js','/api/family/memorial','/api/family/memorial-photos','/api/family/memorial-permission','/api/family/memorial-publish','/api/family/album-export','/api/family/montage','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
   const r=await fetch(origin+path,{redirect:'manual'});
   assert.equal(r.status,401,'Private route must reject anonymous access: '+path);
 }
+// Confirm that the alternate host and the family domain use the same private preview boundary.
+const decoderLicense=await fetch(custom+'/vendor/HEIC-TO-LICENSE.txt',{cache:'no-store'});
+assert.equal(decoderLicense.status,200);
+assert.match(await decoderLicense.text(),/GNU LESSER GENERAL PUBLIC LICENSE/);
+const privatePreview=await fetch(custom+'/api/family/media/synthetic-id?preview=1',{redirect:'manual'});
+assert.equal(privatePreview.status,401);
+const publicPreview=await fetch(custom+'/memorial-photo/synthetic-id',{redirect:'manual'});
+assert.equal(publicPreview.status,404);
 const invalid=await fetch(origin+'/api/start',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({name:'',story:'Synthetic security check, not a real memory',files:[],challenge:'invalid-smoke-test-token'})});
 assert.equal(invalid.status,403,'Invalid admission ticket must be denied.');
 console.log('Live checks passed: landing page, configured upload API, anonymous archive denial, and invalid ticket rejection.');

@@ -15,3 +15,10 @@ Before sharing the URL: verify English/Spanish, a real photo, iPhone video and a
 Use a current Wrangler 4 release. Run npx wrangler dev. Configure local secrets in .dev.vars (ignored). Never use Turnstile test keys in production.
 
 The initial implementation is not production accepted until hosted end-to-end tests pass. Preserve original media; make an independent family backup before removing any stored memories.
+
+
+### Private photo compatibility
+
+Deployment copies the integrity-pinned [heic-to 1.6.7 browser decoder and corresponding source](https://www.npmjs.com/package/heic-to/v/1.6.7) into the site's own assets. The unmodified browser bundle uses [libheif 1.23.7 source](https://github.com/strukturag/libheif/tree/v1.23.7) under LGPL-3.0. The package includes its wrapper, build instructions and license. The deployed license is available at `/vendor/HEIC-TO-LICENSE.txt`. For local development, run `npm install` and `node scripts/prepare-photo-decoder.mjs` before opening the family gallery.
+
+The family browser tries native decoding first, with the bundled decoder as a HEIC/HEIF fallback. No image goes to a conversion service. The authenticated archive prepares missing previews one at a time while visible, covering completed public contributions, private imports and existing archives through the same path. Device decoding limits, unsupported formats and interrupted sessions can defer previews. The original still downloads. JPEG previews are internal derivatives kept separately from the original bytes, edit lineage and public display permissions.

@@ -1,6 +1,6 @@
 # MarcoForever | Master roadmap
 
-**Current baseline: December 6, 2026.** This is the single controlling product and execution plan. [Development history](ROADMAP-HISTORY.md) preserves earlier decisions, releases, and troubleshooting records for reference; historical statuses do not supersede this plan. The public website remains in Gathering mode. The next implementation is Phase 1. The sequence in Section 4 is the engineering continuation plan, not an additional set of owner-imposed gates.
+**Current baseline: December 6, 2026.** This is the single controlling product and execution plan. [Development history](ROADMAP-HISTORY.md) preserves earlier decisions, releases, and troubleshooting records for reference; historical statuses do not supersede this plan. The public website remains in Gathering mode. Phase 1 compatibility is implemented and passed isolated acceptance. Live deployment and signed-in physical iPhone acceptance are tracked below. Phase 2 family collection and montage work can proceed independently. The sequence in Section 4 is the engineering continuation plan, not an additional set of owner-imposed gates.
 
 ## 1. Purpose and infrastructure
 
@@ -86,7 +86,7 @@ Status meanings: **Verified** means observed working production behavior for the
 | On-demand AI dating | Deployed | Actual interactive acceptance, provenance and larger formats |
 | Semantic search | Deployed and synthetic multilingual relevance accepted | Actual production embeddings and query acceptance, large collection relevance/performance |
 | Original JPEG EXIF date extraction | Deployed; bounded header parser | Production metadata acceptance, reliability beyond syntactic validity, other formats, ranges and clear provenance through edits/exports |
-| HEIC/large-image compatibility | Open; originals accepted, compatible derivatives not implemented | Phase 1 |
+| HEIC/large-image compatibility | Implemented; passed isolated desktop and mobile-viewport Chromium with actual HEIC, 12 MB multipart PNG and GIF. D1/R2 lifecycle tested separately. | Hosted deployment and authenticated production/iPhone checks; unsupported device decodes can be retried from another family browser. |
 | OCR, audio/video transcription | Open | Phase 3, where feasible under approved privacy and cost policies |
 | Comprehensive interactive acceptance and stewardship | Open | Phase 5 |
 
@@ -100,14 +100,18 @@ Evidence at this baseline (do not repeat successful tests unnecessarily):
 
 ## 4. Linear execution plan
 
-Use this dependency order for autonomous engineering. Phase 1 remains the next implementation, but the immediate user goal is a usable collection and montage. Prioritize any actual blocker to that workflow over optional advanced enrichment. Work on independent tasks within or beyond a phase when dependencies allow; do not wait idly or require repeated owner prompts. Validate each feature as it is developed. Phase 5 is the final integrated audit, not permission to defer basic regression checks. Owner content preparation can occur now; Phase 6 is a separate explicit publication decision, not a gate requiring every optional engineering enhancement to be finished.
+Use this dependency order for autonomous engineering. Verify the Phase 1 rollout while continuing the independent Phase 2 collection and montage work. Prioritize any actual blocker to that workflow over optional advanced enrichment. Work on independent tasks within or beyond a phase when dependencies allow; do not wait idly or require repeated owner prompts. Validate each feature as it is developed. Phase 5 is the final integrated audit, not permission to defer basic regression checks. Owner content preparation can occur now; Phase 6 is a separate explicit publication decision, not a gate requiring every optional engineering enhancement to be finished.
 
-### Phase 1 | Compatible images and preservation foundation (next)
+### Phase 1 | Compatible images and preservation foundation
 
-- [ ] Evaluate native and established open-source HEIC/HEIF decoding, runtime/browser limits, licensing and costs. Implement automatic compatible private previews and suitably sized AI derivatives for HEIC, HEIF, larger JPEG/PNG/WebP and other accepted image formats where feasible. Do not require contributors to manually convert or restrict original uploads. Handle unsupported decoding transparently and preserve original access.
-- [ ] Integrate derivative preparation into public uploads, private imports and existing-archive backfill where feasible. Avoid duplicate visible memories, unnecessary storage and external private transfers. Track derivative size/reservations, retries, lifecycle, privacy and explicit permanent deletion; reconcile cleanup with completed originals and storage accounting.
-- [ ] Use compatible derivatives in archive thumbnails/viewers, album covers, similarity, photo editor, automatic vision indexing and Ask AI where appropriate. Preserve original downloads, export quality and metadata from original rather than derivative. Do not automatically expose derived images publicly.
+- [x] Evaluate native and established open-source HEIC/HEIF decoding, runtime/browser limits, licensing and costs. Implement automatic compatible private previews and suitably sized AI derivatives for HEIC, HEIF, larger JPEG/PNG/WebP and other accepted image formats where feasible. Do not require contributors to manually convert or restrict original uploads. Handle unsupported decoding transparently and preserve original access.
+- [x] Integrate derivative preparation into public uploads, private imports and existing-archive backfill where feasible. Avoid duplicate visible memories, unnecessary storage and external private transfers. Track derivative size/reservations, retries, lifecycle, privacy and explicit permanent deletion; reconcile cleanup with completed originals and storage accounting.
+- [x] Use compatible derivatives in archive thumbnails/viewers, album covers, similarity, photo editor, automatic vision indexing and Ask AI where appropriate. Preserve original downloads, export quality and metadata from original rather than derivative. Do not automatically expose derived images publicly.
 - [ ] Add synthetic format/large-image and interruption tests; verify realistic iPhone/desktop preview and upload paths. Verify original byte preservation, storage accounting, permissions and deletion lifecycle.
+
+Implementation evidence: authenticated archive visits process completed original uploads and imports one at a time in the visible family browser. Native decoding comes first, then a locally served, integrity-pinned heic-to/libheif fallback. No external conversion service is used. Only images needing compatibility or a smaller AI input get a stored JPEG (2048 px maximum edge, 2 MiB transfer limit); the original upload path and limits are independent. Preview usage counts toward the existing R2 ceiling. Interrupted writes recover or release their reservation. Trash keeps the original and derivative; explicit permanent deletion removes both. Unsupported/browser-limited originals remain available for download.
+
+Isolated verification on December 6: Chromium desktop and an iPhone-sized touch viewport rendered a synthetic HEIC public submission, a multipart 12 MB PNG and GIF family import, and opened the HEIC in the viewer. Downloads matched every source byte. The archive contained three memories. SQLite lifecycle tests verified duplicate-write exclusion, interrupted-write adoption and retry, storage accounting, anonymous denial, Trash, restore and permanent deletion. Physical iPhone Safari and signed-in production verification remain open.
 
 **Exit:** Supported originals remain intact; automatic preparation enables compatible previews and AI processing, with verified safe handling of unsupported formats and no new paid service or arbitrary upload restriction.
 

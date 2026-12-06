@@ -1,3 +1,5 @@
+import {photoUrl} from './photo-preview-policy.js';
+
 let loading;
 function library(){
   if(window.FilerobotImageEditor)return Promise.resolve(window.FilerobotImageEditor);
@@ -19,7 +21,11 @@ async function boot(){
   window.addEventListener('beforeunload',e=>{if(saving){e.preventDefault();e.returnValue='';}});
   try{
     const Editor=await library();
-    instance=new Editor(host,{source:'/api/family/media/'+encodeURIComponent(id),defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
+    let source='/api/family/media/'+encodeURIComponent(id);
+    const probe=new Image();
+    probe.src=source;
+    try{await probe.decode();}catch{source=photoUrl(id);}
+    instance=new Editor(host,{source,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
       if(saving)return;saving=true;status.textContent='Saving edited copy…';
       try{const blob=await imageBlob(image);const result=await fetch('/api/family/photo-edit?original='+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':blob.type},body:blob});if(!result.ok)throw Error('Unable to save edited copy. The original is unchanged.');await result.json();saving=false;location.href='/family';}catch(e){status.textContent=e.message;throw e;}finally{saving=false;}
     }});
