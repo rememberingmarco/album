@@ -27,7 +27,7 @@ test('production never inherits the temporary test cap',async()=>{
 
 test('actual provider neuron receipts are captured even if generated JSON is invalid',async()=>{
  const {describeImage,reportedNeurons}=await import('../src/memory-index.js');
- const env={AI:{async run(){return {response:'invalid JSON',usage:{neurons:8.071761889125}};}},MEMORY_AI_ENABLED:'true',MEMORY_AI_LICENSE_ACCEPTED:'true',MEMORY_AI_PRIVACY_VERIFIED:'true',MEMORY_AI_BUDGET_VERIFIED:'true'};
+ const env={AI:{async run(){return {response:'',usage:{neurons:8.071761889125}};}},MEMORY_AI_ENABLED:'true',MEMORY_AI_LICENSE_ACCEPTED:'true',MEMORY_AI_PRIVACY_VERIFIED:'true',MEMORY_AI_BUDGET_VERIFIED:'true'};
  let receipt;
  await assert.rejects(describeImage(env,new Uint8Array([1]),async n=>{receipt=n;}));
  assert.equal(receipt,8.071761889125);
@@ -43,4 +43,11 @@ test('vision parser accepts structured and fenced provider output without retain
  assert.deepEqual(parseVisualResponse('Here is the JSON:\n```json\n'+JSON.stringify(raw)+'\n```'),expected);
  assert.deepEqual(parseVisualResponse(JSON.stringify(raw)),expected);
  assert.throws(()=>parseVisualResponse('not valid'));
+});
+
+test('plain captions are usable without JSON and structured legacy responses remain compatible',async()=>{
+ const {parseCaption}=await import('../src/memory-index.js');
+ assert.deepEqual(parseCaption('A bicycle beside a tree.'),{description:'A bicycle beside a tree.',tags:[]});
+ assert.deepEqual(parseCaption({description:'Beach',tags:['water']}),{description:'Beach',tags:['water']});
+ assert.throws(()=>parseCaption(''));
 });

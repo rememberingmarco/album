@@ -156,3 +156,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Add aggregate scheduler heartbeat to distinguish disabled, deferred and failed indexing.
 
 // Recover failed v1 visual indexing with tolerant structured response parser and longer generation allowance.
+
+// Plain caption inference v3 and aggregate failure-stage telemetry.

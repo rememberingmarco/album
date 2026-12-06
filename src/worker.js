@@ -51,6 +51,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS photo_similarity (file_id TEXT PRIMARY KEY,visual_hash TEXT NOT NULL,FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_fingerprints (file_id TEXT PRIMARY KEY, digest TEXT NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_heartbeat (id INTEGER PRIMARY KEY CHECK(id=1), started INTEGER NOT NULL, finished INTEGER, status TEXT NOT NULL, enabled INTEGER NOT NULL, processed INTEGER NOT NULL DEFAULT 0)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_failures (version INTEGER NOT NULL,stage TEXT NOT NULL,count INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(version,stage))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_usage (day TEXT PRIMARY KEY, neurons REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, uncertain INTEGER NOT NULL DEFAULT 0, in_flight INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_daily (day TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_visual_index (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'pending', updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
@@ -300,22 +301,27 @@ async function runVisualIndex(env){
     if(!eligibleImage(f))continue;
     const claim=await run(env,"INSERT INTO memory_visual_index(file_id,version,state,updated) VALUES(?,?,'processing',?) ON CONFLICT(file_id) DO UPDATE SET version=excluded.version,state='processing',updated=excluded.updated WHERE memory_visual_index.state='failed' AND memory_visual_index.version<excluded.version",f.id,INDEX_VERSION,now());
     if(!claim.meta.changes)continue;
-    let locked=false,settled=false;
+    let locked=false,settled=false,stage='read_original';
     try{
       const object=await env.MEDIA.get(f.object_key);
       if(!object||object.size!==f.size)throw Error('Original unavailable');
       const bytes=new Uint8Array(await new Response(object.body).arrayBuffer());
       const active=await first(env,"SELECT f.state,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",f.id);
       if(!active||active.state!=='complete'||active.trashed)throw Error('Memory unavailable');
+      stage='usage_lock';
       const lock=await run(env,"UPDATE memory_ai_usage SET in_flight=1,attempts=attempts+1 WHERE day=? AND in_flight=0 AND uncertain=0 AND neurons<?",day,maxDailyNeurons);
       if(!lock.meta.changes){await run(env,"DELETE FROM memory_visual_index WHERE file_id=? AND state='processing'",f.id);break;}
       locked=true;
+      stage='provider';
       const result=await describeImage(env,bytes,async neurons=>{
+        stage='usage_receipt';
         await run(env,"UPDATE memory_ai_usage SET neurons=neurons+?,uncertain=uncertain+?,in_flight=0 WHERE day=?",neurons??0,neurons===null?1:0,day);
-        settled=true;
+        settled=true;stage='response_format';
       });
+      stage='save_description';
       await run(env,"UPDATE memory_visual_index SET description=?,tags_json=?,state='complete',updated=? WHERE file_id=? AND state='processing'",result.description,JSON.stringify(result.tags),now(),f.id);processed++;
     }catch{
+      await run(env,"INSERT INTO memory_ai_failures(version,stage,count) VALUES(?,?,1) ON CONFLICT(version,stage) DO UPDATE SET count=count+1",INDEX_VERSION,stage);
       if(locked&&!settled){await run(env,"UPDATE memory_ai_usage SET uncertain=uncertain+1,in_flight=0 WHERE day=?",day);await run(env,"DELETE FROM memory_visual_index WHERE file_id=? AND state='processing'",f.id);break;}
       await run(env,"UPDATE memory_visual_index SET state='failed',updated=? WHERE file_id=? AND state='processing'",now(),f.id);
     }
