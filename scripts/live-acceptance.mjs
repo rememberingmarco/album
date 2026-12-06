@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const origin='https://marcoforever.com';
-const marker='AUTOMATED QA '+process.env.GITHUB_RUN_ID;
+const marker='AUTOMATED QA '+process.env.GITHUB_RUN_ID+' '+process.env.GITHUB_RUN_ATTEMPT;
 const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API_TOKEN;
 const base='https://api.cloudflare.com/client/v4/accounts/'+account;
 async function api(path,method='GET',body){
@@ -39,7 +39,7 @@ try{
  await page.locator('#record').click();
  await page.waitForFunction(()=>document.querySelectorAll('#files li').length===4,{},{timeout:10000});
  console.log('PASS: browser microphone recording produces an audio file');
- // Production anti-abuse remains enabled. Do not bypass or use test keys on the public portal.
+ // Production first-party admission remains enabled.
  await page.waitForFunction(()=>!document.querySelector('#submit').disabled,{},{timeout:25000});
  await page.locator('#submit').click();
  await page.locator('#thankYou').waitFor({state:'visible',timeout:60000});
