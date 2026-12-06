@@ -131,6 +131,16 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await req('/api/family/media/'+file.id,'GET',undefined,familyAuth)).status,404);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM family_album_files WHERE file_id=?').get(file.id).n,0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM montage_notes WHERE file_id=?').get(file.id).n,0);
+  assert.equal((await req('/api/family/duplicates')).status,401);
+  const duplicates=await (await req('/api/family/duplicates','GET',undefined,familyAuth)).json();
+  assert.deepEqual(duplicates.groups,[]);
+  assert.ok(duplicates.pending.some(f=>f.id==='oldfile'));
+  assert.ok(duplicates.pending.some(f=>f.id===current.files.find(f=>f.name==='voice.m4a').id));
+  const voice=current.files.find(f=>f.name==='voice.m4a');
+  sqlite.prepare('INSERT INTO memory_fingerprints VALUES (?,?)').run('oldfile','same-fixture-digest');
+  sqlite.prepare('INSERT INTO memory_fingerprints VALUES (?,?)').run(voice.id,'same-fixture-digest');
+  const grouped=await (await req('/api/family/duplicates','GET',undefined,familyAuth)).json();
+  assert.equal(grouped.groups.length,1);assert.equal(grouped.groups[0].length,2);assert.equal(grouped.pending.length,0);
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);
 });

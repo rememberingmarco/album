@@ -40,6 +40,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS file_context (file_id TEXT PRIMARY KEY, approximate_date TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', occasion TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admission (id TEXT PRIMARY KEY, network TEXT NOT NULL, created INTEGER NOT NULL, bytes INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_fingerprints (file_id TEXT PRIMARY KEY, digest TEXT NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_daily (day TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_visual_index (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'pending', updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_people (file_id TEXT PRIMARY KEY, contributed TEXT NOT NULL DEFAULT '', family_override TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
@@ -268,6 +269,7 @@ async function permanentlyDelete(req,env,url){
     db(env,'DELETE FROM montage_notes WHERE file_id=?',f.id),
     db(env,'DELETE FROM montage_order WHERE item_id=?','f:'+f.id),
     db(env,'DELETE FROM memory_visual_index WHERE file_id=?',f.id),
+    db(env,'DELETE FROM memory_fingerprints WHERE file_id=?',f.id),
     db(env,'DELETE FROM memory_people WHERE file_id=?',f.id),
     db(env,'DELETE FROM file_context WHERE file_id=?',f.id),
     db(env,'DELETE FROM parts WHERE file_id=?',f.id),
@@ -275,6 +277,29 @@ async function permanentlyDelete(req,env,url){
     db(env,"UPDATE submissions SET reserved=MAX(0,reserved-?) WHERE id=? AND EXISTS(SELECT 1 FROM files WHERE id=? AND state='deleting')",f.size,f.submission_id,f.id),
     db(env,"UPDATE files SET state='deleted',upload_id=NULL WHERE id=? AND state='deleting'",f.id)
   ]);
+  return json({ok:true});
+}
+// Hash only same-size candidates. Never infer duplicates from names or metadata.
+async function duplicateReview(req,env,url){
+  if(req.method==='GET'){
+    const candidates=await all(env,"SELECT f.id,f.name,f.size,f.mime,s.name AS contributor,COALESCE(m.trashed,0) AS trashed,p.digest FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_fingerprints p ON p.file_id=f.id WHERE f.state='complete' AND f.size IN (SELECT size FROM files WHERE state='complete' GROUP BY size HAVING COUNT(*)>1) ORDER BY f.size,f.id");
+    const groups=new Map();
+    for(const f of candidates){if(!f.digest)continue;const key=f.size+':'+f.digest;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(f);}
+    return json({groups:[...groups.values()].filter(g=>g.length>1),pending:candidates.filter(f=>!f.digest).map(f=>({id:f.id,size:f.size}))});
+  }
+  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  const data=await readJson(req);
+  requireThat(typeof data.file_id==='string','invalid_request');
+  const f=await first(env,"SELECT f.id,f.size,f.object_key FROM files f WHERE f.id=? AND f.state='complete' AND EXISTS(SELECT 1 FROM files other WHERE other.id!=f.id AND other.state='complete' AND other.size=f.size)",data.file_id);
+  requireThat(f,'not_found',404);
+  if(await first(env,'SELECT digest FROM memory_fingerprints WHERE file_id=?',f.id))return json({ok:true});
+  const object=await env.MEDIA.get(f.object_key);
+  requireThat(object&&object.size===f.size,'not_found',404);
+  // Workers native streaming SHA-256 avoids buffering large original videos.
+  const stream=new crypto.DigestStream('SHA-256');
+  await new Response(object.body).body.pipeTo(stream);
+  const digest=Array.from(new Uint8Array(await stream.digest),n=>n.toString(16).padStart(2,'0')).join('');
+  await run(env,"INSERT OR IGNORE INTO memory_fingerprints(file_id,digest) SELECT ?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=? AND state='complete')",f.id,digest,f.id);
   return json({ok:true});
 }
 async function storageStatus(env){
@@ -547,6 +572,7 @@ export default {
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
         if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:productionIndexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:productionIndexingEnabled(env),productionDailyBudget:productionBudget(env),acceptancePassed:env.MEMORY_AI_ACCEPTANCE_PASSED==='true'});
         if(p==='/api/family/delete')return await permanentlyDelete(req,env,url);
+        if(p==='/api/family/duplicates')return await duplicateReview(req,env,url);
         if(p==='/api/family/storage'&&req.method==='GET')return await storageStatus(env);
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);

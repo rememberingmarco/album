@@ -84,7 +84,7 @@ console.log('Approved full-resolution preview, original-image circular hero and 
 const home=await fetch(origin);
 assert.equal(home.status,200);
 assert.match(await home.text(),/Marco Arango/);
-for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/storage','/api/family/delete','/api/family/album-export','/api/family/montage','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
+for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status','/api/family/storage','/api/family/delete','/api/family/duplicates','/api/family/album-export','/api/family/montage','/api/family/montage-export','/family-dates.js','/family-search.js','/api/family/export','/api/family/export?scope=tribute','/api/family/media/test']){
   const r=await fetch(origin+path,{redirect:'manual'});
   assert.equal(r.status,401,'Private route must reject anonymous access: '+path);
 }
@@ -106,3 +106,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release trigger: owner-approved storage allowance and explicit trash cleanup.
 
 // Recheck corrected storage settings syntax.
+
+// Release exact duplicate review; no automatic cleanup.
