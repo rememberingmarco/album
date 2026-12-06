@@ -452,7 +452,7 @@ $('export').onclick=async()=>{
   try{
     let start=0,more=true;const list=[];
     while(more){const page=await getPage(start);list.push(...page.submissions);start+=page.submissions.length;more=page.more&&page.submissions.length>0;}
-    const blob=new Blob([JSON.stringify({archive:t("Remembering Marco"),exported:new Date().toISOString(),submissions:list},null,2)],{type:'application/json'});
+    const blob=new Blob([JSON.stringify({archive:'Remembering Marco',exported:new Date().toISOString(),submissions:list},null,2)],{type:'application/json'});
     const url=URL.createObjectURL(blob);const a=node('a');a.href=url;a.download='marco-memory-index.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
   }catch{$('archiveStatus').textContent='Export failed';}finally{button.disabled=false;}
 };
