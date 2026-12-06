@@ -1,0 +1,40 @@
+name: Verify received contributions
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-received.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify recent received media without revealing private details
+        env:
+          CF_ACCOUNT: b81ed8b063b15c576be2f89f50c305d8
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const base='https://api.cloudflare.com/client/v4/accounts/'+process.env.CF_ACCOUNT;
+          const headers={Authorization:'Bearer '+process.env.CF_TOKEN};
+          async function query(path,body){
+            const r=await fetch(base+path,{method:body?'POST':'GET',headers:{...headers,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+            const j=await r.json();assert.ok(r.ok&&j.success,'Cloudflare request failed');return j.result;
+          }
+          const db=(await query('/d1/database?name=remembering-marco-archive')).find(d=>d.name==='remembering-marco-archive');
+          assert.ok(db);
+          const sql="SELECT f.mime,f.size,f.object_key,s.status FROM files f JOIN submissions s ON s.id=f.submission_id WHERE s.status='submitted' AND f.state='complete' AND s.name NOT LIKE 'AUTOMATED QA %' ORDER BY s.created DESC LIMIT 5";
+          const rows=(await query('/d1/database/'+db.uuid+'/query',{sql}))[0].results;
+          console.log('Recent completed non-automated media count: '+rows.length);
+          for(const row of rows){
+            const r=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+row.object_key,{headers});
+            assert.equal(r.status,200);
+            const bytes=await r.arrayBuffer();assert.equal(bytes.byteLength,row.size);
+            console.log('Stored media verified: '+row.mime+'; bytes='+row.size);
+          }
+          JS
