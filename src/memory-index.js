@@ -43,6 +43,10 @@ export function parseVisualResponse(raw){
 }
 // Plain captions avoid relying on a vision model's structured-output compliance.
 const visualTopics=new Set('beach, sand, ocean, water, lake, river, pool, swimming, outdoors, forest, park, mountains, snow, camping, hiking, trail, garden, flowers, trees, sunset, sunrise, picnic, portrait, group, gathering, reunion, celebration, party, birthday, cake, candles, wedding, graduation, holiday, christmas, halloween, decorations, sports, baseball, basketball, soccer, football, bicycle, playground, dog, cat, pets, kitchen, food, dinner, barbecue, restaurant, road, travel, car, boat, train, plane, concert, music, band, guitar, drums, piano, dancing, singing, stage, building, street, city, indoors, classroom, school, uniform, hat, costumes, sign, poster, newspaper, handwriting, letter, document'.split(', '));
+export function captionTopics(description){
+ const words=String(description||'').toLowerCase().match(/[a-z]+/g)||[];
+ return [...new Set(words.filter(word=>visualTopics.has(word)))].slice(0,6);
+}
 export function parseCaption(raw){
  if(typeof raw==='object'&&raw!==null)return normalizeVisualResult(raw);
  if(typeof raw!=='string'||!raw.trim())throw Error('Missing caption');
@@ -51,8 +55,11 @@ export function parseCaption(raw){
  const lines=text.split(/\r?\n/);
  const caption=lines.find(line=>/^CAPTION:/i.test(line))?.replace(/^CAPTION:\s*/i,'')||'';
  const topics=lines.find(line=>/^TAGS:/i.test(line))?.replace(/^TAGS:\s*/i,'')||'';
- if(caption)return normalizeVisualResult({description:caption,tags:topics.split(/[|,]/).map(tag=>tag.trim().toLowerCase()).filter(tag=>visualTopics.has(tag))});
- return normalizeVisualResult({description:text,tags:[]});
+ if(caption){
+  const tags=topics.split(/[|,]/).map(tag=>tag.trim().toLowerCase()).filter(tag=>visualTopics.has(tag));
+  return normalizeVisualResult({description:caption,tags:tags.length?tags:captionTopics(caption)});
+ }
+ return normalizeVisualResult({description:text,tags:captionTopics(text)});
 }
 export async function describeImage(env,bytes,onUsage=async()=>{}){
   if(!indexingEnabled(env))throw Error('AI disabled');

@@ -3,7 +3,11 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/isolated-acceptance.yml', 'scripts/isolated-acceptance.mjs']
+    paths:
+      - '.github/workflows/isolated-acceptance.yml'
+      - 'scripts/isolated-acceptance.mjs'
+      - 'scripts/isolated-portal.mjs'
+      - 'scripts/prepare-photo-editor.mjs'
 permissions:
   contents: read
 jobs:
@@ -16,5 +20,6 @@ jobs:
         with:
           node-version: '22'
       - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
-      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
-      - run: node scripts/isolated-acceptance.mjs
+      - run: npm install --no-save playwright@1.65.2 && npx playwright install --with-deps chromium
+      - run: node scripts/prepare-photo-editor.mjs
+      - run: node scripts/isolated-acceptance.mjs --photo-editor

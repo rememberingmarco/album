@@ -1,7 +1,8 @@
 import './prepare-transcription-assets.mjs';
 import './prepare-ocr-assets.mjs';
 import './prepare-photo-decoder.mjs';
-import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import './prepare-photo-editor.mjs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 
@@ -50,14 +51,6 @@ if(widget){
 assert.ok(widget.sitekey&&widget.secret,'Turnstile credentials missing.');
 console.log('::add-mask::'+widget.secret);
 console.log('Turnstile configured for the intended hostname.');
-// Download the pinned upstream MIT browser bundle at build time, never on a family device.
-const editorBundle=await fetch('https://scaleflex.cloudimg.io/v7/plugins/filerobot-image-editor/4.8.1/filerobot-image-editor.min.js');
-assert.ok(editorBundle.ok,'Pinned photo editor bundle unavailable');
-const editorBytes=Buffer.from(await editorBundle.arrayBuffer());
-assert.ok(editorBytes.length>100000&&editorBytes.toString('utf8',0,1000).includes('<html')===false,'Invalid editor bundle');
-mkdirSync('public/vendor',{recursive:true});writeFileSync('public/vendor/filerobot-image-editor.min.js',editorBytes);
-const license=await fetch('https://raw.githubusercontent.com/scaleflex/filerobot-image-editor/v4.8.1/LICENSE');
-assert.ok(license.ok,'Editor license unavailable');writeFileSync('public/vendor/FILEROBOT-LICENSE.txt',await license.text());
 execFileSync('npx',['--no-install','wrangler','deploy'],{stdio:'inherit',env:{...process.env,WRANGLER_SEND_METRICS:'false'}});
 if(!previouslyReady){try{await api('/workers/scripts/'+worker+'/secrets-bulk','PATCH',{secrets:{
   TURNSTILE_SITE_KEY:{name:'TURNSTILE_SITE_KEY',type:'secret_text',text:widget.sitekey},
@@ -142,7 +135,7 @@ for(const endpoint of ['semantic-search','photo-date']){
 console.log('Live checks passed: landing page, configured upload API, anonymous archive and AI denial, and invalid ticket rejection.');
 console.log('Portal URL: '+origin);
 console.log('Family collection: '+origin+'/family');
-if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY,'## Remembering Marco deployment\n\n- Portal: '+origin+'\n- Family archive: '+origin+'/family\n- Private R2 and D1 configured\n- Live security smoke checks passed\n- Real-device upload acceptance still required\n',{flag:'a'});
+if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY,'## Remembering Marco deployment\n\n- Portal: '+origin+'\n- Family archive: '+origin+'/family\n- Private R2 and D1 configured\n- Live security smoke checks passed\n- Production Gather mode, approved banner and private route checks passed\n',{flag:'a'});
 
 // Release: compact family gallery and safe album organization.
 

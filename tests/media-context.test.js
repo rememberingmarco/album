@@ -538,18 +538,29 @@ test('optional per-file context survives upload, completion and authorized expor
     const original=await req('/api/family/media/'+audio.id+'?download=1','GET',undefined,familyAuth);
     assert.deepEqual(new Uint8Array(await original.arrayBuffer()),new Uint8Array([3]));
   });
-  await t.test('montage ordering handles more than a thousand items in one D1 write',async()=>{
+  await t.test('montage orders and exports more than a thousand chapters',async()=>{
     const scale=(await (await albumPost({action:'create',name:'Scale test',parent_id:montageId})).json()).id;
     const items=Array.from({length:1100},(_,i)=>'scale-'+i);
     const insert=sqlite.prepare("INSERT INTO family_albums(id,name,parent_id,created) VALUES(?,?,?,?)");
     sqlite.exec('BEGIN');
-    for(const id of items)insert.run(id,id,scale,Date.now());
+    const link=sqlite.prepare("INSERT INTO family_album_files(album_id,file_id) VALUES(?,'oldfile')");
+    for(const id of items){
+      insert.run(id,id,scale,Date.now());
+      link.run(id);
+    }
     sqlite.exec('COMMIT');
     const desired=items.slice().reverse().map(id=>'a:'+id);
     const save=await req('/api/family/montage','POST',JSON.stringify({action:'order',album_id:scale,items:desired}),familyAuth);
     assert.equal(save.status,200,await save.clone().text());
     const rows=sqlite.prepare("SELECT item_id FROM montage_order WHERE album_id=? ORDER BY position").all(scale);
     assert.deepEqual(rows.map(row=>row.item_id),desired);
+    const archive=await req('/api/family/montage-export?id='+scale,'GET',undefined,familyAuth);
+    assert.equal(archive.status,200);
+    const exported=Buffer.from(await archive.arrayBuffer()).toString('utf8');
+    assert.ok(exported.indexOf('scale-1099')<exported.indexOf('scale-0"'));
+    assert.match(exported,/originals\/0001_old\.jpg/);
+    assert.match(exported,/originals\/1100_old\.jpg/);
+    assert.doesNotMatch(exported,/originals\/1101_old\.jpg/);
   });
   const config=await req('/api/config');
   assert.equal((await config.json()).mediaContext,true);

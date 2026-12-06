@@ -119,6 +119,32 @@ try{
   assert.ok(ledger.neurons>0||ledger.uncertain>0);
   console.log('PASS: real vision dating produced '+(date.estimate?'an evidence-based estimate':'a safe abstention')+' without changing the contributor date. Usage outcome recorded.');
 
+  const reference=sqlite.prepare('SELECT vector FROM memory_embeddings WHERE file_id=?').get(photo).vector;
+  const makeSubmission=sqlite.prepare("INSERT INTO submissions VALUES (?,'synthetic','','',0,'en','submitted',?,?,?)");
+  const makeFile=sqlite.prepare("INSERT INTO files (id,submission_id,name,mime,size,object_key,state) VALUES (?,?,'synthetic-archive-item.png','image/png',?,?,'complete')");
+  const makeContext=sqlite.prepare("INSERT INTO file_context(file_id,description) VALUES (?,'Birthday gathering with cake and candles')");
+  const makeEmbedding=sqlite.prepare('INSERT INTO memory_embeddings VALUES(?,?,0,?)');
+  const now=Date.now();
+  sqlite.exec('BEGIN');
+  for(let i=0;i<60;i++){
+    const id='scale-'+i;
+    makeSubmission.run(id,png.length,now+i,now+i);
+    makeFile.run(id,id,png.length,'synthetic-object');
+    makeContext.run(id);
+    makeEmbedding.run(id,EMBEDDING_VERSION,reference);
+  }
+  sqlite.exec('COMMIT');
+  const firstPage=await json(await post(semantic,{query}),'First semantic results page');
+  const secondPage=await json(await post(semantic,{query,offset:50}),'Second semantic results page');
+  assert.equal(firstPage.submissions.length,50);
+  assert.equal(firstPage.more,true);
+  assert.ok(secondPage.submissions.length>=11);
+  assert.equal(secondPage.more,false);
+  const resultIds=[...firstPage.submissions,...secondPage.submissions].map(submission=>submission.id);
+  assert.equal(new Set(resultIds).size,resultIds.length);
+  assert.equal(resultIds.filter(id=>id.startsWith('scale-')).length,60);
+  console.log('PASS: sixty seeded memories and the original related photo appeared once across two ranked result pages.');
+
   unavailable=true;
   const fallback=await json(await post(semantic,{query:'mineral samples'}),'Keyword fallback during simulated provider failure');
   assert.ok(files(fallback).some(file=>file.id===other));

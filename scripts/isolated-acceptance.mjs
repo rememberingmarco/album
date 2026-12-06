@@ -255,6 +255,20 @@ try{
    await editorPage.getByRole('button',{name:'Edit photo',exact:true}).click();
    await editorPage.waitForURL('**/family-photo-editor.html?file=*');
    await editorPage.getByText('Changes are saved as a separate copy.',{exact:false}).waitFor();
+   await editorPage.locator('.FIE_rotate-tool-button').click();
+   const slider=editorPage.locator('.FIE_rotate-slider input[type=range]');
+   const undo=editorPage.locator('button[title="Undo last operation"]');
+   const redo=editorPage.locator('button[title="Redo last operation"]');
+   const initial=await slider.inputValue();
+   await slider.press('ArrowRight');
+   await editorPage.waitForFunction(()=>!document.querySelector('button[title="Undo last operation"]')?.disabled);
+   const editedAngle=await slider.inputValue();
+   assert.notEqual(editedAngle,initial);
+   await undo.click();
+   await editorPage.waitForFunction(()=>!document.querySelector('button[title="Redo last operation"]')?.disabled);
+   assert.equal(await slider.inputValue(),initial);
+   await redo.click();
+   assert.equal(await slider.inputValue(),editedAngle);
    const saveButtons=editorPage.getByRole('button',{name:'Save',exact:true});
    await saveButtons.first().click();
    if(await saveButtons.count()>1)await saveButtons.last().click();
@@ -265,7 +279,14 @@ try{
    assert.equal(versions.length,2);
    const original=await fetch(origin+'/api/family/media/'+file.id+'?download=1',{headers:auth});
    assert.deepEqual(Buffer.from(await original.arrayBuffer()),readFileSync(source));
-   console.log('PASS: the photo editor saved a separate linked copy and preserved every original byte');
+   await editorPage.getByRole('button',{name:'Open '+file.name,exact:true}).click();
+   await editorPage.locator('.memory-viewer[open] .memory-menu summary').click();
+   await editorPage.getByRole('button',{name:'Photo versions',exact:true}).click();
+   const versionDialog=editorPage.getByRole('dialog').filter({has:editorPage.getByRole('heading',{name:'Photo versions',exact:true})});
+   await versionDialog.getByRole('link',{name:'View original',exact:true}).waitFor();
+   await versionDialog.getByRole('link',{name:'View edited copy',exact:true}).waitFor();
+   assert.equal(await versionDialog.getByRole('link',{name:'Download file',exact:true}).count(),2);
+   console.log('PASS: rotate, undo, redo, save a separate linked copy, navigate both photo versions and preserve every original byte');
  }
 }finally{
  await browser?.close();

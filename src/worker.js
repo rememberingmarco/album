@@ -5,7 +5,7 @@ import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, ORIGINAL_AI_BYTES, needsCompatibl
 import {originalPhotoEvidence,quickTimeCaptureEvidence} from './photo-metadata.js';
 import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors,serializeVector} from './semantic-search.js';
 import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial} from './memorial.js';
-import {eligibleImage,describeImage,suggestPhotoDate,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
+import {eligibleImage,describeImage,suggestPhotoDate,captionTopics,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories,searchWords} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
 const CAP = 250_000_000_000; // owner-approved storage allowance
@@ -345,7 +345,7 @@ async function familyList(env,url,semanticScores=null){
   for(const {submission_id,approximate_date,camera_date,location,people,occasion,description,visual_description,visual_tags,...f} of media){
     const file={...f,camera_date:camera_date||'',context:{approximate_date,location,people,occasion,description}};
     let tags=[];try{tags=JSON.parse(visual_tags);if(!Array.isArray(tags))tags=[];}catch{};
-    file.visual={description:visual_description,tags:tags.filter(x=>typeof x==='string')};
+    file.visual={description:visual_description,tags:tags.length?tags.filter(x=>typeof x==='string'):captionTopics(visual_description)};
     file.categories=discoverCategories(file);
     if(!grouped.has(submission_id))grouped.set(submission_id,[]);
     grouped.get(submission_id).push(file);
@@ -1153,14 +1153,16 @@ async function montageExport(env,url){
   const root=url.searchParams.get('id')||MONTAGE;requireThat((await montageMembers(env,MONTAGE)).some(a=>a.id===root),'not_found',404);
   const folders=await all(env,"WITH RECURSIVE tree(id,parent_id,name) AS (SELECT id,parent_id,name FROM family_albums WHERE id=? UNION ALL SELECT a.id,a.parent_id,a.name FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT * FROM tree",root);
   const files=await all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT af.album_id,f.id,f.name,f.mime,f.size,f.object_key,s.created,s.name AS contributor,"+EXPORT_DATE_SQL+",COALESCE(m.description,c.description,'') AS description FROM tree JOIN family_album_files af ON af.album_id=tree.id JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id WHERE f.state='complete' AND "+TRIBUTE_SQL+" AND COALESCE(m.trashed,0)=0 ORDER BY s.created,f.id",root);
-  const order=await all(env,'SELECT album_id,item_id,position FROM montage_order');
+  const children=Map.groupBy(folders,folder=>folder.parent_id);
+  const originals=Map.groupBy(files,file=>file.album_id);
+  const order=Map.groupBy(await all(env,'SELECT album_id,item_id,position FROM montage_order'),row=>row.album_id);
   function* walk(id,chapter=[]){
-    const items=[...folders.filter(a=>a.parent_id===id).map(a=>({key:'a:'+a.id,folder:a})),...files.filter(f=>f.album_id===id).map(f=>({key:'f:'+f.id,file:f}))];
-    const positions=new Map(order.filter(o=>o.album_id===id).map(o=>[o.item_id,o.position]));
+    const items=[...(children.get(id)||[]).map(a=>({key:'a:'+a.id,folder:a})),...(originals.get(id)||[]).map(f=>({key:'f:'+f.id,file:f}))];
+    const positions=new Map((order.get(id)||[]).map(o=>[o.item_id,o.position]));
     items.sort((a,b)=>(positions.get(a.key)??1e9)-(positions.get(b.key)??1e9));
     for(const item of items)if(item.folder)yield* walk(item.folder.id,[...chapter,item.folder.name]);else yield {...item.file,chapter};
   }
-  const notes=await all(env,'SELECT album_id,file_id,caption,note FROM montage_notes');
+  const notes=new Map((await all(env,'SELECT album_id,file_id,caption,note FROM montage_notes')).map(row=>[row.album_id+':'+row.file_id,row]));
   const soundtrack=await all(env,'SELECT album_id,note FROM montage_soundtrack');
   const folderById=new Map(folders.map(folder=>[folder.id,folder]));
   const soundtrackPlan=soundtrack.filter(row=>folderById.has(row.album_id)).map(row=>{
@@ -1168,7 +1170,10 @@ async function montageExport(env,url){
     for(let folder=folderById.get(row.album_id);folder&&folder.id!==root;folder=folderById.get(folder.parent_id))chapter.unshift(folder.name);
     return {chapter,note:row.note};
   });
-  const sequence=[...walk(root)].map((f,i)=>({...f,caption:notes.find(n=>n.album_id===f.album_id&&n.file_id===f.id)?.caption||'',editing_note:notes.find(n=>n.album_id===f.album_id&&n.file_id===f.id)?.note||'',path:String(i+1).padStart(4,'0')+'_'+safeSegment(f.name)}));
+  const sequence=[...walk(root)].map((f,i)=>{
+    const note=notes.get(f.album_id+':'+f.id);
+    return {...f,caption:note?.caption||'',editing_note:note?.note||'',path:String(i+1).padStart(4,'0')+'_'+safeSegment(f.name)};
+  });
   async function* entries(){
     yield textEntry('README.txt','Montage materials for external editing. Original media is unchanged. Only tribute-permitted memories are included. See sequence.json for chapter names, captions and notes, and soundtrack.json for music planning.');
     yield textEntry('soundtrack.json',JSON.stringify(soundtrackPlan,null,2));
@@ -1185,14 +1190,16 @@ async function albumExport(env,url){
   const paths=new Map();
   for(const a of folders)paths.set(a.id,(a.depth?paths.get(a.parent_id)+'/':'')+safeSegment(a.name)+'_'+a.id.slice(0,8));
   const rows=await all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT af.album_id,f.id,f.name,f.mime,f.size,f.object_key,s.name AS contributor,CASE WHEN ?='all' OR s.consent=1 THEN s.story ELSE '' END AS story,s.created,s.consent,"+TRIBUTE_SQL+" AS tribute_permission,"+EXPORT_DATE_SQL+",COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description FROM tree JOIN family_album_files af ON af.album_id=tree.id JOIN files f ON f.id=af.file_id JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0 AND (?='all' OR "+TRIBUTE_SQL+") ORDER BY af.album_id,s.created,f.id",id,scope,scope);
-  const storedOrder=await all(env,'SELECT album_id,item_id,position FROM montage_order ORDER BY position');
+  const originals=Map.groupBy(rows,file=>file.album_id);
+  const children=Map.groupBy(folders,folder=>folder.parent_id);
+  const storedOrder=Map.groupBy(await all(env,'SELECT album_id,item_id,position FROM montage_order ORDER BY position'),row=>row.album_id);
   async function* entries(){
     yield textEntry('README.txt','Private Marco Forever album export. Original files are unchanged. Copies in multiple exported folders reflect album memberships. Tribute permission is not permission for public web publishing.');
     for(const a of folders){
-      const dir=paths.get(a.id),files=rows.filter(f=>f.album_id===a.id);
-      const positions=new Map(storedOrder.filter(row=>row.album_id===a.id).map(row=>[row.item_id,row.position]));
+      const dir=paths.get(a.id),files=originals.get(a.id)||[];
+      const positions=new Map((storedOrder.get(a.id)||[]).map(row=>[row.item_id,row.position]));
       files.sort((left,right)=>(positions.get('f:'+left.id)??Infinity)-(positions.get('f:'+right.id)??Infinity));
-      const entries=[...folders.filter(folder=>folder.parent_id===a.id).map(folder=>'a:'+folder.id),...files.map(file=>'f:'+file.id)];
+      const entries=[...(children.get(a.id)||[]).map(folder=>'a:'+folder.id),...files.map(file=>'f:'+file.id)];
       entries.sort((left,right)=>(positions.get(left)??Infinity)-(positions.get(right)??Infinity));
       yield textEntry(dir+'/album.json',JSON.stringify({name:a.name,order:entries,files:files.map(({object_key,...f})=>({...f,archivePath:'originals/'+f.id+'_'+safeSegment(f.name)}))},null,2));
       for(const f of files)yield {name:dir+'/originals/'+f.id+'_'+safeSegment(f.name),size:f.size,time:f.created,open:async()=>{const object=await env.MEDIA.get(f.object_key);if(!object||object.size!==f.size)throw Error('Original unavailable');return object.body;}};
