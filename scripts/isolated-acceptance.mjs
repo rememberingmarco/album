@@ -81,6 +81,11 @@ try{
  await gallery.getByRole('button',{name:'Edit details',exact:true}).click();
  const editor=gallery.locator('.album-dialog[open]');
  const dateField=editor.getByLabel('When was this taken?');
+ const peopleField=editor.getByLabel('Who is in this photo?');
+ await peopleField.fill('Synth');
+ await editor.getByRole('button',{name:'Synthetic Person',exact:true}).click();
+ assert.match(await peopleField.inputValue(),/Synthetic Person/);
+ await peopleField.fill('Synthetic Person');
  await editor.getByRole('button',{name:'Ask AI',exact:true}).click();
  await editor.getByText('No reliable estimate',{exact:true}).waitFor();
  await editor.getByRole('button',{name:'Decline',exact:true}).click();
@@ -158,6 +163,13 @@ try{
 
  const organization=await family.newPage();
  await organization.goto(origin+'/family');
+ await organization.getByRole('button',{name:'Open qa.png',exact:true}).waitFor();
+ await organization.getByRole('button',{name:'Stories',exact:true}).click();
+ await organization.getByText('Synthetic memory',{exact:true}).waitFor();
+ await organization.getByRole('button',{name:'Timeline',exact:true}).click();
+ await organization.locator('#memories').getByRole('heading',{name:/^2012.2014$/}).waitFor();
+ await organization.locator('#memories').getByRole('heading',{name:'Undated memories',exact:true}).waitFor();
+ await organization.getByRole('button',{name:'All Memories',exact:true}).click();
  await organization.getByRole('button',{name:'Open qa.png',exact:true}).click();
  await organization.getByRole('button',{name:'♡ Favorite',exact:true}).click();
  await organization.getByRole('button',{name:'♥ Favorited',exact:true}).waitFor();
@@ -228,23 +240,36 @@ try{
 
  const montage=await family.newPage();
  await montage.goto(origin+'/family');
- await montage.getByRole('button',{name:'Open qa.wav',exact:true}).click();
- await montage.getByRole('button',{name:'Add to montage',exact:true}).click();
- await montage.getByRole('button',{name:'Add memory',exact:true}).click();
- await montage.getByText('Added to montage.',{exact:true}).waitFor();
- await montage.getByRole('button',{name:'Close',exact:true}).click();
+ for(const name of ['qa.wav','qa.mp4','qa.png']){
+   await montage.getByRole('button',{name:'Open '+name,exact:true}).click();
+   await montage.getByRole('button',{name:'Add to montage',exact:true}).click();
+   await montage.getByRole('button',{name:'Add memory',exact:true}).click();
+   await montage.getByText('Added to montage.',{exact:true}).waitFor();
+   await montage.getByRole('button',{name:'Close',exact:true}).click();
+ }
  await montage.getByRole('button',{name:'Montage',exact:true}).click();
  await montage.getByRole('button',{name:'Soundtrack plan',exact:true}).click();
  await montage.getByRole('textbox',{name:'Songs, links and timing notes'}).fill('Synthetic opening voice cue');
  await montage.getByRole('button',{name:'Save soundtrack notes'}).click();
  await montage.getByRole('button',{name:'Arrange memories by date'}).click();
+ await montage.locator('#montageOrder').getByText('1. qa.png',{exact:true}).waitFor();
+ const videoOrder=montage.locator('#montageOrder .archive-actions').filter({hasText:'qa.mp4'});
+ await videoOrder.getByRole('button',{name:'Notes',exact:true}).click();
+ const notes=montage.locator('.album-dialog[open]');
+ await notes.getByLabel('Caption (optional)').fill('Synthetic video caption');
+ await notes.getByLabel('Editing notes (optional)').fill('Synthetic video edit cue');
+ await notes.getByRole('button',{name:'Save',exact:true}).click();
+ await notes.waitFor({state:'detached'});
  await montage.getByRole('button',{name:'Open qa.wav',exact:true}).waitFor();
  const montageResponse=await fetch(origin+'/api/family/montage-export',{headers:auth});
  assert.equal(montageResponse.status,200);
  const montageZip=Buffer.from(await montageResponse.arrayBuffer());
  assert.ok(montageZip.includes(readFileSync(audio)));
  assert.ok(montageZip.includes('Synthetic opening voice cue'));
- console.log('PASS: montage retained the voice clip byte for byte with its soundtrack note');
+ assert.ok(montageZip.includes(readFileSync(video)));
+ assert.ok(montageZip.includes('Synthetic video caption'));
+ assert.ok(montageZip.includes('Synthetic video edit cue'));
+ console.log('PASS: montage chronological order, unchanged voice and video originals, captions, edit notes and soundtrack cue');
 
  if(safari||process.argv.includes('--photo-editor')){
    const source=safari?heic:photo;
@@ -287,6 +312,21 @@ try{
    await versionDialog.getByRole('link',{name:'View edited copy',exact:true}).waitFor();
    assert.equal(await versionDialog.getByRole('link',{name:'Download file',exact:true}).count(),2);
    console.log('PASS: rotate, undo, redo, save a separate linked copy, navigate both photo versions and preserve every original byte');
+ }
+ if(process.argv.includes('--backup')){
+   const currentDraft=await (await fetch(origin+'/api/family/memorial',{headers:auth})).json();
+   const savedDraft=await fetch(origin+'/api/family/memorial',{
+     method:'POST',headers:{...auth,Origin:origin,'Content-Type':'application/json'},
+     body:JSON.stringify({revision:currentDraft.revision,draft:{...currentDraft.draft,title:'Synthetic backup verification'}})
+   });
+   assert.equal(savedDraft.status,200);
+   const archivePath=join(temp,'synthetic-family-backup.zip');
+   const recovered=join(temp,'synthetic-family-restore');
+   const exported=await fetch(origin+'/api/family/export?scope=all',{headers:auth});
+   assert.equal(exported.status,200);
+   writeFileSync(archivePath,Buffer.from(await exported.arrayBuffer()));
+   execFileSync('python3',['scripts/verify-family-backup.py',archivePath,'--recover-to',recovered],{stdio:'inherit',timeout:60000});
+   execFileSync(process.execPath,['scripts/verify-isolated-restore.mjs',recovered],{stdio:'inherit',timeout:60000});
  }
 }finally{
  await browser?.close();

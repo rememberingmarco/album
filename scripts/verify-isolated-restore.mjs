@@ -111,8 +111,23 @@ try{
   assert.equal(publication.versions.length,manifest.memorial.versions.length);
   for(const id of displayKeys.keys())assert.equal((await request('/memorial-photo/'+encodeURIComponent(id),null)).status,404);
   const restoredAlbums=await (await request('/api/family/albums')).json();
-  assert.equal(restoredAlbums.memberships.length,manifest.memberships.length);
-  console.log('Restored and byte-verified '+originals.size+' originals in fresh isolated D1 and R2. Public display stayed disabled.');
+  const albumById=new Map(restoredAlbums.albums.map(album=>[album.id,album]));
+  for(const album of manifest.albums){
+    const restored=albumById.get(album.id);
+    assert.deepEqual([restored?.name,restored?.parent_id],[album.name,album.parent_id]);
+  }
+  const pairs=rows=>rows.map(row=>JSON.stringify([row.album_id,row.file_id])).sort();
+  assert.deepEqual(pairs(restoredAlbums.memberships),pairs(manifest.memberships));
+  const keyed=rows=>rows.map(row=>JSON.stringify(Object.entries(row).sort(([a],[b])=>a.localeCompare(b)))).sort();
+  assert.deepEqual(keyed(restoredAlbums.order),keyed(manifest.order));
+  assert.deepEqual(keyed(restoredAlbums.notes),keyed(manifest.montage.notes));
+  assert.deepEqual(keyed(restoredAlbums.soundtrack),keyed(manifest.montage.soundtrack));
+  if(draft){
+    const saved=await (await request('/api/family/memorial')).json();
+    assert.equal(saved.revision,draft.revision);
+    assert.deepEqual(saved.draft,draft.content);
+  }
+  console.log('Restored and byte-verified '+originals.size+' originals in fresh isolated D1 and R2, including album and montage structure. Public display stayed disabled.');
 }finally{
   await platform?.dispose();
   rmSync(synthetic,{recursive:true,force:true});

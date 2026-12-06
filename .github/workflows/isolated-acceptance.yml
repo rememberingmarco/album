@@ -8,6 +8,8 @@ on:
       - 'scripts/isolated-acceptance.mjs'
       - 'scripts/isolated-portal.mjs'
       - 'scripts/prepare-photo-editor.mjs'
+      - 'scripts/verify-family-backup.py'
+      - 'scripts/verify-isolated-restore.mjs'
 permissions:
   contents: read
 jobs:
@@ -22,4 +24,4 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
       - run: npm install --no-save playwright@1.65.2 && npx playwright install --with-deps chromium
       - run: node scripts/prepare-photo-editor.mjs
-      - run: node scripts/isolated-acceptance.mjs --photo-editor
+      - run: node scripts/isolated-acceptance.mjs --photo-editor --backup

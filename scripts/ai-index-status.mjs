@@ -64,6 +64,16 @@ if(expanded[0].present===4){
  console.log('Aggregate OCR, transcript and expanded embedding coverage: '+JSON.stringify(coverage[0]));
  console.log('Aggregate archive storage: '+JSON.stringify(storage[0]));
  console.log('Aggregate speech recognition usage: '+JSON.stringify(speech));
+ const disposition=await read(`SELECT
+   COUNT(*) AS completed,
+   COUNT(CASE WHEN COALESCE(m.trashed,0)=1 THEN 1 END) AS in_trash,
+   COUNT(CASE WHEN COALESCE(m.trashed,0)=0 AND f.mime LIKE 'image/%' AND p.file_id IS NULL
+     AND (f.mime NOT IN ('image/jpeg','image/png','image/webp') OR f.size>8388608) THEN 1 END) AS active_photos_needing_previews
+   FROM files f JOIN submissions s ON s.id=f.submission_id
+   LEFT JOIN family_memory_details m ON m.file_id=f.id
+   LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready'
+   WHERE f.state='complete' AND s.status IN ('submitted','partial')`);
+ console.log('Aggregate original disposition: '+JSON.stringify(disposition[0]));
 }
 try{
  const metrics=await api('/r2/metrics');
