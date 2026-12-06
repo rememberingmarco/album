@@ -98,3 +98,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release: compact family gallery and safe album organization.
 
 // Release: montage organizer only, bulk additions and chapter exports.
+
+// Guarded visual inference release; provider remains disabled.

@@ -1,4 +1,4 @@
-import {indexingEnabled} from './memory-index.js';
+import {indexingEnabled,eligibleImage,describeImage,INDEX_VERSION,MAX_DAILY_CALLS} from './memory-index.js';
 import {matchesMemory,discoverCategories} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
 const PART = 8 * 1024 * 1024;
@@ -40,6 +40,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS file_context (file_id TEXT PRIMARY KEY, approximate_date TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', occasion TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admission (id TEXT PRIMARY KEY, network TEXT NOT NULL, created INTEGER NOT NULL, bytes INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_ai_daily (day TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_visual_index (file_id TEXT PRIMARY KEY, version INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'pending', updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memory_people (file_id TEXT PRIMARY KEY, contributed TEXT NOT NULL DEFAULT '', family_override TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_albums (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, created INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES family_albums(id))"),
@@ -221,6 +222,30 @@ async function familyList(env,url){
     submissions.push({...s,files});
   }
   return json({submissions:searching?submissions.slice(offset,offset+50):submissions,more:searching?submissions.length>offset+50:rows.length>50});
+}
+async function runVisualIndex(env){
+  if(!indexingEnabled(env))return {processed:0,disabled:true};
+  await ready(env);
+  const day=new Date().toISOString().slice(0,10);
+  const files=await all(env,"SELECT f.id,f.mime,f.size,f.state,f.object_key,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id WHERE f.state='complete' AND f.mime IN ('image/jpeg','image/png','image/webp') AND f.size BETWEEN 1 AND 8388608 AND COALESCE(m.trashed,0)=0 AND v.file_id IS NULL ORDER BY f.id LIMIT 5");
+  let processed=0;
+  for(const f of files){
+    if(!eligibleImage(f))continue;
+    const claim=await run(env,"INSERT OR IGNORE INTO memory_visual_index(file_id,version,state,updated) VALUES(?,?,'processing',?)",f.id,INDEX_VERSION,now());
+    if(!claim.meta.changes)continue;
+    const budget=await run(env,"INSERT INTO memory_ai_daily(day,attempts) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET attempts=attempts+1 WHERE attempts<?",day,MAX_DAILY_CALLS);
+    if(!budget.meta.changes){await run(env,"DELETE FROM memory_visual_index WHERE file_id=? AND state='processing'",f.id);break;}
+    try{
+      const object=await env.MEDIA.get(f.object_key);
+      if(!object||object.size!==f.size)throw Error('Original unavailable');
+      const bytes=new Uint8Array(await new Response(object.body).arrayBuffer());
+      const active=await first(env,"SELECT f.state,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",f.id);
+      if(!active||active.state!=='complete'||active.trashed)throw Error('Memory unavailable');
+      const result=await describeImage(env,bytes);
+      await run(env,"UPDATE memory_visual_index SET description=?,tags_json=?,state='complete',updated=? WHERE file_id=? AND state='processing'",result.description,JSON.stringify(result.tags),now(),f.id);processed++;
+    }catch{await run(env,"UPDATE memory_visual_index SET state='failed',updated=? WHERE file_id=? AND state='processing'",now(),f.id);}
+  }
+  return {processed};
 }
 async function peopleSuggestions(env){
   const rows=await all(env,"SELECT DISTINCT COALESCE(p.family_override,p.contributed,'') AS people FROM memory_people p JOIN files f ON f.id=p.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0");
@@ -482,7 +507,7 @@ export default {
         if(p==='/api/complete-file'&&req.method==='POST')return await completeFile(req,env,url);
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
-        if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:indexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:false});
+        if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:indexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:indexingEnabled(env)});
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
         if(p==='/api/family/album-export'&&req.method==='GET')return await albumExport(env,url);
@@ -500,5 +525,5 @@ export default {
       return new Response(asset.body,{status:asset.status,headers});
     }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
   },
-  async scheduled(controller,env,ctx){ctx.waitUntil(cleanup(env));}
+  async scheduled(controller,env,ctx){ctx.waitUntil(cleanup(env));if(indexingEnabled(env))ctx.waitUntil(runVisualIndex(env));}
 };
