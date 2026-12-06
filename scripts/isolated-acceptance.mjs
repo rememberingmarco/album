@@ -155,6 +155,28 @@ try{
  const originalResponse=await fetch(origin+'/api/family/media/'+importedPhoto.id+'?download=1',{headers:auth});
  assert.deepEqual(Buffer.from(await originalResponse.arrayBuffer()),readFileSync(photo));
  console.log('PASS: directory selection, interrupted finish, reload and reselect resume, nested album and exact original bytes');
+
+ if(safari||process.argv.includes('--photo-editor')){
+   const source=safari?heic:photo;
+   const file=s.files.find(file=>file.name===(safari?'qa.heic':'qa.png'));
+   const editorPage=await family.newPage();
+   await editorPage.goto(origin+'/family');
+   await editorPage.getByRole('button',{name:'Open '+file.name,exact:true}).click();
+   await editorPage.getByRole('button',{name:'Edit photo',exact:true}).click();
+   await editorPage.waitForURL('**/family-photo-editor.html?file=*');
+   await editorPage.getByText('Changes are saved as a separate copy.',{exact:false}).waitFor();
+   const saveButtons=editorPage.getByRole('button',{name:'Save',exact:true});
+   await saveButtons.first().click();
+   if(await saveButtons.count()>1)await saveButtons.last().click();
+   await editorPage.waitForURL('**/family',{timeout:30000});
+   const versionsResponse=await fetch(origin+'/api/family/photo-versions?file='+file.id,{headers:auth});
+   assert.equal(versionsResponse.status,200);
+   const {versions}=await versionsResponse.json();
+   assert.equal(versions.length,2);
+   const original=await fetch(origin+'/api/family/media/'+file.id+'?download=1',{headers:auth});
+   assert.deepEqual(Buffer.from(await original.arrayBuffer()),readFileSync(source));
+   console.log('PASS: the photo editor saved a separate linked copy and preserved every original byte');
+ }
 }finally{
  await browser?.close();
  await stop();

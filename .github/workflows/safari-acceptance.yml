@@ -30,6 +30,10 @@ jobs:
       - run: command -v ffmpeg || brew install ffmpeg
       - run: npm install --no-save --no-audit --no-fund playwright@1.65.2 && npx playwright install webkit
       - run: node scripts/prepare-photo-decoder.mjs
+      - name: Load the deployed editor bundle
+        run: |
+          curl --fail --silent --show-error 'https://scaleflex.cloudimg.io/v7/plugins/filerobot-image-editor/4.8.1/filerobot-image-editor.min.js' --output public/vendor/filerobot-image-editor.min.js
+          echo '6fcd7c93ecfca5e31f82c1b0f999ca55815af97763028d3fe822479d36bf2b2c  public/vendor/filerobot-image-editor.min.js' | shasum -a 256 --check
       - run: node scripts/isolated-acceptance.mjs --webkit
   ios-simulator:
     name: Safari on the Apple iPhone Simulator
