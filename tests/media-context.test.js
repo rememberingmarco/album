@@ -40,14 +40,12 @@ test('optional per-file context survives upload, completion and authorized expor
   t.after(()=>sqlite.close());
   sqlite.exec("PRAGMA foreign_keys=ON; CREATE TABLE submissions (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, name TEXT NOT NULL, story TEXT NOT NULL, consent INTEGER NOT NULL, lang TEXT NOT NULL, status TEXT NOT NULL, reserved INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL); CREATE TABLE files (id TEXT PRIMARY KEY, submission_id TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, object_key TEXT NOT NULL, upload_id TEXT, state TEXT NOT NULL, FOREIGN KEY(submission_id) REFERENCES submissions(id)); INSERT INTO submissions VALUES ('old','hash','Earlier contributor','Earlier story',1,'en','submitted',1,1,1); INSERT INTO files VALUES ('oldfile','old','old.jpg','image/jpeg',1,'oldkey',NULL,'complete');");
   const env={DB:makeD1(sqlite),MEDIA:makeMedia(),FAMILY_PASSWORD:password,TURNSTILE_SITE_KEY:'test',TURNSTILE_SECRET:'test'};
-  t.mock.method(globalThis,'fetch',async url=>{
-    assert.equal(String(url),'https://challenges.cloudflare.com/turnstile/v0/siteverify');
-    return Response.json({success:true,hostname:'remembering-marco.example'});
-  });
   const req=(path,method='GET',body,auth)=>worker.fetch(new Request(origin+path,{method,body,headers:{Origin:origin,...(auth?{Authorization:auth}:{}),...(typeof body==='string'?{'Content-Type':'application/json'}:{})}}),env);
   const context={approximate_date:'  Summer 2015 ',location:'Oakland, CA',occasion:'Family BBQ',description:'Marco con sus amigos ♡'};
-  const start=await req('/api/start','POST',JSON.stringify({name:'Test contributor',story:'',lang:'es',consent:true,challenge:'fake',files:[{name:'photo.jpg',type:'image/jpeg',size:3,context},{name:'video.mov',type:'video/quicktime',size:2,context:{approximate_date:'2019',location:'México',occasion:'Vacation',description:'Another memory'}},{name:'voice.m4a',type:'audio/mp4',size:1}]}));
+  const ticket=await req('/api/ticket','POST','{}');assert.equal(ticket.status,200);const challenge=(await ticket.json()).ticket;
+  const start=await req('/api/start','POST',JSON.stringify({name:'Test contributor',story:'',lang:'es',consent:true,challenge,files:[{name:'photo.jpg',type:'image/jpeg',size:3,context},{name:'video.mov',type:'video/quicktime',size:2,context:{approximate_date:'2019',location:'México',occasion:'Vacation',description:'Another memory'}},{name:'voice.m4a',type:'audio/mp4',size:1}]}));
   assert.equal(start.status,200,await start.clone().text());
+  const replay=await req('/api/start','POST',JSON.stringify({story:'Replay',challenge,files:[]}));assert.equal(replay.status,429);
   const session=await start.json(),auth='Bearer '+session.token;
   for(let i=0;i<session.files.length;i++){
     const id=session.files[i].id;
