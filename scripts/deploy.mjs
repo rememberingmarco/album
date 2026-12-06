@@ -57,7 +57,7 @@ for(let attempt=0;attempt<12;attempt++){
   await new Promise(r=>setTimeout(r,3000));
 }
 assert.equal(status?.enabled,true,'Live configuration did not become ready.');
-assert.equal(status.siteKey,widget.sitekey,'Unexpected site key.');
+assert.equal(status.verification,'first-party','First-party admission missing.');
 assert.equal(status.mediaContext,true,'Live backend does not support memory context.');
 const client=await fetch(origin+'/app.js');
 assert.equal(client.status,200);
@@ -78,8 +78,8 @@ for(const path of ['/family','/family/','/family.html','/family.js','/api/family
   assert.equal(r.status,401,'Private route must reject anonymous access: '+path);
 }
 const invalid=await fetch(origin+'/api/start',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({name:'',story:'Synthetic security check, not a real memory',files:[],challenge:'invalid-smoke-test-token'})});
-assert.equal(invalid.status,403,'Invalid Turnstile challenge must be denied.');
-console.log('Live checks passed: landing page, configured upload API, anonymous archive denial, and invalid CAPTCHA rejection.');
+assert.equal(invalid.status,403,'Invalid admission ticket must be denied.');
+console.log('Live checks passed: landing page, configured upload API, anonymous archive denial, and invalid ticket rejection.');
 console.log('Portal URL: '+origin);
 console.log('Family collection: '+origin+'/family');
 if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY,'## Remembering Marco deployment\n\n- Portal: '+origin+'\n- Family archive: '+origin+'/family\n- Private R2 and D1 configured\n- Live security smoke checks passed\n- Real-device upload acceptance still required\n',{flag:'a'});
