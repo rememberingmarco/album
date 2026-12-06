@@ -220,7 +220,7 @@ function fileCard(f){
   const item=visibleMedia.find(x=>x.f.id===f.id);
   const thumb=node('button',undefined,'memory-tile');thumb.type='button';thumb.dataset.memoryId=f.id;thumb.setAttribute('aria-label',t("Open ")+f.name);
   if(f.mime.startsWith('image/')){
-    const img=node('img'),placeholder=node('span',t("Photo"),'tile-placeholder');placeholder.hidden=true;img.loading='lazy';img.alt=f.name;img.className='memory-thumb';img.onerror=()=>{img.hidden=true;placeholder.hidden=false;};img.onload=()=>{img.hidden=false;placeholder.hidden=true;};thumb.append(img,placeholder);previewImage(img,f.id,{onlyPrepared:needsCompatiblePreview(f)&&!f.trashed});
+    const img=node('img'),placeholder=node('span',t("Photo"),'tile-placeholder');img.hidden=true;img.loading='lazy';img.alt=f.name;img.className='memory-thumb';img.onerror=()=>{img.hidden=true;placeholder.hidden=false;};img.onload=()=>{img.hidden=false;placeholder.hidden=true;};thumb.append(img,placeholder);previewImage(img,f.id,{onlyPrepared:needsCompatiblePreview(f)&&!f.trashed});
   }else if(f.mime.startsWith('video/')){
     const image=node('img',undefined,'memory-thumb');
     const placeholder=node('span',t('▶ Video'),'tile-placeholder');

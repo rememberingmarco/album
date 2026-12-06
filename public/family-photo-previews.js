@@ -130,17 +130,127 @@ async function prepareVideo(file) {
   if (saved.ok) document.dispatchEvent(new CustomEvent('photo-preview-ready', {detail: file.id}));
 }
 
-export function previewImage(image, id, {onlyPrepared = false} = {}) {
+// Load previews through the signed-in page. Native lazy images on some mobile
+// browsers can stall while hidden or fail to reuse the page's credentials.
+const previewJobs = new WeakMap();
+const waiting = new Map();
+const queue = [];
+const recentImages = new Map();
+const cachedImages = new Map();
+const CACHE_BYTES = 8 * 1024 * 1024;
+let cacheSize = 0;
+let inFlight = 0;
+
+const nearViewport = typeof IntersectionObserver === 'function'
+  ? new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const job = waiting.get(entry.target);
+        waiting.delete(entry.target);
+        nearViewport.unobserve(entry.target);
+        if (job) queuePreview(job);
+      }
+    }, {rootMargin: '320px 0px'})
+  : null;
+
+if (nearViewport) {
+  const removeDisconnected = new MutationObserver(() => {
+    for (const target of waiting.keys()) {
+      if (!target.isConnected) {
+        waiting.delete(target);
+        nearViewport.unobserve(target);
+      }
+    }
+  });
+  removeDisconnected.observe(document.body, {childList: true, subtree: true});
+}
+
+function queuePreview(job) {
+  queue.push(job);
+  pumpPreviews();
+}
+
+function pumpPreviews() {
+  while (inFlight < 4 && queue.length) {
+    const next = queue.shift();
+    if (!next.image.isConnected || previewJobs.get(next.image) !== next) continue;
+    inFlight++;
+    void deliverPreview(next).finally(() => {
+      inFlight--;
+      pumpPreviews();
+    });
+  }
+}
+
+async function readPreview(url) {
+  const cached = cachedImages.get(url);
+  if (cached) {
+    cachedImages.delete(url);
+    cachedImages.set(url, cached);
+    return cached;
+  }
+  if (recentImages.has(url)) return recentImages.get(url);
+  const task = (async () => {
+    const response = await fetch(url, {credentials: 'same-origin', signal: AbortSignal.timeout(20000)});
+    if (!response.ok || !response.headers.get('Content-Type')?.startsWith('image/')) {
+      await response.body?.cancel();
+      throw Error('Preview unavailable');
+    }
+    const image = await response.blob();
+    if (image.size <= CACHE_BYTES) {
+      while (cacheSize + image.size > CACHE_BYTES && cachedImages.size) {
+        const [oldest, previous] = cachedImages.entries().next().value;
+        cachedImages.delete(oldest);
+        cacheSize -= previous.size;
+      }
+      cachedImages.set(url, image);
+      cacheSize += image.size;
+    }
+    return image;
+  })().finally(() => recentImages.delete(url));
+  recentImages.set(url, task);
+  return task;
+}
+
+async function deliverPreview(job) {
+  const {image, url} = job;
+  try {
+    const blob = await readPreview(url);
+    if (!image.isConnected || previewJobs.get(image) !== job) return;
+    const local = URL.createObjectURL(blob);
+    try {
+      image.loading = 'eager';
+      image.src = local;
+      await image.decode();
+    } finally {
+      URL.revokeObjectURL(local);
+    }
+  } catch {
+    if (image.isConnected && previewJobs.get(image) === job) image.dispatchEvent(new Event('error'));
+  }
+}
+
+export function previewImage(image, id, {onlyPrepared = false, ready = false} = {}) {
   image.dataset.previewFile = id;
-  if (onlyPrepared) image.dataset.onlyPrepared = '1';
-  image.src = photoUrl(id) + (onlyPrepared ? '&only=1' : '');
+  image.dataset.onlyPrepared = onlyPrepared ? '1' : '';
+  const job = {
+    image,
+    url: photoUrl(id) + (onlyPrepared ? '&only=1' : '') + (ready ? '&ready=1' : '')
+  };
+  previewJobs.set(image, job);
+  const parent = image.parentElement;
+  if (image.loading === 'lazy' && parent && nearViewport) {
+    waiting.set(parent, job);
+    nearViewport.observe(parent);
+  } else {
+    queueMicrotask(() => queuePreview(job));
+  }
 }
 
 if (typeof document !== 'undefined') document.addEventListener('photo-preview-ready', ({detail: id}) => {
   for (const image of document.querySelectorAll('img[data-preview-file]')) {
     if (image.dataset.previewFile === id) {
-      image.hidden = false;
-      image.src = photoUrl(id) + (image.dataset.onlyPrepared ? '&only=1' : '') + '&ready=1';
+      previewImage(image, id, {onlyPrepared: image.dataset.onlyPrepared === '1', ready: true});
     }
   }
 });
@@ -151,7 +261,7 @@ export async function prepareArchivePreviews() {
   if (backfillRunning || document.visibilityState !== 'visible') return;
   backfillRunning = true;
   try {
-    for (const [kind, create] of [['video', prepareVideo], ['photo', prepare]]) {
+    for (const [kind, create] of [['photo', prepare], ['video', prepareVideo]]) {
       let cursor = '';
       while (document.visibilityState === 'visible') {
         const response = await fetch(service + '?kind=' + kind + '&after=' + encodeURIComponent(cursor));

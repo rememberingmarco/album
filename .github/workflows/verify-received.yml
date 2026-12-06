@@ -54,6 +54,33 @@ jobs:
             await r.body?.cancel();
             assert.ok(stored,'Could not verify the stored original');
           }
+          const {results: gallery}=(await query('/d1/database/'+db.uuid+'/query',{sql:`
+            SELECT CASE WHEN f.mime LIKE 'image/%' THEN 'photo' ELSE 'video' END AS kind,
+            f.size, f.mime, f.object_key, p.object_key AS preview_key, p.size AS preview_size
+            FROM files f JOIN submissions s ON s.id=f.submission_id
+            LEFT JOIN family_memory_details m ON m.file_id=f.id
+            LEFT JOIN photo_previews p ON p.file_id=f.id AND p.state='ready'
+            WHERE f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0
+            AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%')
+            ORDER BY s.created DESC LIMIT 12`}))[0];
+          const galleryReport=[];
+          for(const row of gallery){
+            const result={kind:row.kind,previewStored:false};
+            const original=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+row.object_key,{headers:{...headers,Range:'bytes=0-1'}});
+            result.originalStored=original.status===206
+              ? original.headers.get('content-range')==='bytes 0-1/'+row.size
+              : original.ok&&Number(original.headers.get('content-length'))===row.size;
+            await original.body?.cancel();
+            if(row.preview_key){
+              const preview=await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+row.preview_key,{headers:{...headers,Range:'bytes=0-1'}});
+              result.previewStored=preview.status===206
+                ? preview.headers.get('content-range')==='bytes 0-1/'+row.preview_size
+                : preview.ok&&Number(preview.headers.get('content-length'))===row.preview_size;
+              await preview.body?.cancel();
+            }
+            galleryReport.push(result);
+          }
+          console.log(JSON.stringify({gallery:galleryReport}));
           const video=rows.find(row=>row.location==='collection'&&row.kind==='video'&&row.marker==='no_known_test_marker');
           if(video){
             const target=base+'/r2/buckets/remembering-marco-media/objects/'+video.object_key;

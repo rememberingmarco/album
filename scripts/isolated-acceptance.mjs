@@ -66,11 +66,29 @@ try{
  }
  console.log('PASS: authenticated archive, original-byte downloads, metadata and anonymous denial');
  const family=await browser.newContext({...iphone,httpCredentials:{username:'family',password,origin}});
- const gallery=await family.newPage();await gallery.goto(origin+'/family?lang=en');
+ if(safari){
+   const jpg=execFileSync('ffmpeg',['-v','error','-i',photo,'-frames:v','1','-f','image2pipe','-c:v','mjpeg','pipe:1']);
+   const clip=s.files.find(file=>file.name==='qa.mp4');
+   const saved=await fetch(origin+'/api/family/photo-preview?kind=video&file='+clip.id,{
+     method:'PUT',headers:{...auth,Origin:origin,'Content-Type':'image/jpeg'},body:jpg
+   });
+   assert.equal(saved.status,201);
+ }
+ const gallery=await family.newPage();
+ await gallery.route('**/api/family/media/**',route=>{
+   if(route.request().resourceType()==='image')return route.fulfill({status:401,body:''});
+   return route.continue();
+ });
+ await gallery.goto(origin+'/family?lang=en');
  await gallery.getByRole('heading',{name:'Remembering Marco',exact:true}).waitFor();
- if(!safari){
+ const photoTile=gallery.getByRole('button',{name:'Open qa.png',exact:true});
+ await photoTile.scrollIntoViewIfNeeded();
+ await gallery.waitForFunction(()=>Array.from(document.querySelectorAll('.memory-tile img')).some(image=>image.alt==='qa.png'&&!image.hidden&&image.naturalWidth>0&&image.src.startsWith('blob:')));
+ console.log('PASS: photo tile loads through signed-in fetch even with native image requests denied');
+ {
    const clip=s.files.find(file=>file.name==='qa.mp4');
    const tile=gallery.getByRole('button',{name:'Open qa.mp4',exact:true});
+   await tile.scrollIntoViewIfNeeded();
    await tile.locator('.video-thumb-play').waitFor({state:'visible',timeout:35000});
    const preview=origin+'/api/family/media/'+clip.id+'?preview=1&only=1';
    assert.equal((await fetch(preview)).status,401);
