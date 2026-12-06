@@ -1,3 +1,4 @@
+import {encodePreview} from '/family-photo-previews.js';
 import {photoUrl} from '/photo-preview-policy.js';
 const $=id=>document.getElementById(id),node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 let liveVersion=null,revision=0,dirty=false,photos=[],gallery=[];
@@ -6,6 +7,34 @@ const api=async(path,options={})=>{const res=await fetch('/api/family/'+path,{ca
 function musicRow(item={label:'',url:''}){const row=node('div');row.className='memorial-music';const name=node('input'),url=node('input'),remove=node('button','Remove');name.placeholder='Song or playlist name';name.setAttribute('aria-label','Song or playlist name');name.value=item.label;url.type='url';url.placeholder='https://...';url.setAttribute('aria-label','Music link');url.value=item.url;remove.type='button';remove.className='small-button';remove.onclick=()=>{row.remove();dirty=true;};row.append(name,url,remove);$('music').append(row);}
 function read(){return {gallery:[...gallery],...Object.fromEntries(keys.map(k=>[k,$(k).value])),music:[...$('music').children].map(row=>({label:row.children[0].value,url:row.children[1].value})).filter(x=>x.label||x.url)};}
 function safeLink(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null;}catch{return null;}}
+async function prepareDisplay(f){
+  if(f.display_ready)return;
+  const source=await fetch(photoUrl(f.id));
+  if(!source.ok)throw Error('Unable to load this photograph.');
+  const blob=await encodePreview(await source.blob());
+  const response=await fetch('/api/family/memorial-display-asset?file='+encodeURIComponent(f.id),{
+    method:'PUT',headers:{'Content-Type':'image/jpeg'},body:blob
+  });
+  if(!response.ok)throw Error('Unable to prepare a compatible display copy. The original is still available.');
+  f.display_ready=1;
+}
+
+function inspectDisplay(f){
+  return new Promise(resolve=>{
+    const dialog=node('dialog'),image=node('img'),title=node('h2','Confirm this public display photo');
+    dialog.className='album-dialog';
+    image.src='/api/family/memorial-display-asset?file='+encodeURIComponent(f.id);
+    image.alt=f.name;image.className='share-preview-image';
+    const yes=node('button','Confirm photo'),no=node('button','Cancel');
+    yes.className=no.className='small-button';yes.disabled=true;
+    image.onload=()=>{yes.disabled=false;};
+    let approved=false;
+    yes.onclick=()=>{approved=true;dialog.close();};no.onclick=()=>dialog.close();
+    dialog.onclose=()=>{dialog.remove();resolve(approved);};
+    dialog.append(title,image,node('p','Confirm that you have permission to display this exact photograph publicly.'),yes,no);
+    document.body.append(dialog);dialog.showModal();
+  });
+}
 function renderPermissions(){
  sharePreview();
  const box=$('publicPermissions');box.replaceChildren();
@@ -14,19 +43,30 @@ function renderPermissions(){
  for(const id of ids){
    const f=photos.find(x=>x.id===id);if(!f)continue;
    const row=node('div');row.className='storage-row';const info=node('div');
-   info.append(node('strong',f.name),node('p',f.public_permission?'Public permission recorded':'Private only'));
-   const button=node('button',f.public_permission?'Revoke public permission':'Record public permission');button.type='button';button.className='small-button';
-   button.onclick=async()=>{
-     const granted=!f.public_permission;let evidence='';
-     if(granted){
-       evidence=prompt('Record how permission to display this exact photo publicly was obtained, including any relevant rights-holder permission. Tribute permission alone is not enough.','');
-       if(!evidence?.trim())return;
-       if(!confirm('Confirm that you have authorization to display this photograph on the public memorial website. This records permission only and does not publish the photo.'))return;
-     }else if(!confirm('Revoke public display permission for this photograph?'))return;
-     button.disabled=true;
-     try{await api('memorial-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_id:id,granted,evidence,confirmed:granted})});f.public_permission=granted?1:0;f.permission_evidence=evidence;renderPermissions();}catch(e){$('status').textContent=e.message;button.disabled=false;}
+   info.append(node('strong',f.name),node('p',f.display_authorized?'Public display copy authorized':f.public_permission?'Permission recorded. Confirm the display copy.':'Private only'));
+   const record=node('button',f.public_permission?'Confirm display copy':'Record public permission');
+   record.type='button';record.className='small-button';record.hidden=Boolean(f.display_authorized);
+   record.onclick=async()=>{
+     const evidence=prompt('Who gave permission to display this photograph on the public memorial website?',f.permission_evidence||'');
+     if(!evidence?.trim())return;
+     record.disabled=true;
+     try{
+       await prepareDisplay(f);
+       if(!await inspectDisplay(f))return;
+       await api('memorial-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_id:id,granted:true,evidence,confirmed:true})});
+       f.public_permission=1;f.display_authorized=1;f.permission_evidence=evidence;renderPermissions();
+     }catch(e){$('status').textContent=e.message;}finally{record.disabled=false;}
    };
-   row.append(info,button);box.append(row);
+   const revoke=node('button','Revoke public permission');revoke.type='button';revoke.className='small-button';revoke.hidden=!f.public_permission;
+   revoke.onclick=async()=>{
+     if(!confirm('Revoke public display permission for this photograph?'))return;
+     revoke.disabled=true;
+     try{
+       await api('memorial-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_id:id,granted:false})});
+       f.public_permission=0;f.display_authorized=0;f.permission_evidence='';renderPermissions();
+     }catch(e){$('status').textContent=e.message;}finally{revoke.disabled=false;}
+   };
+   row.append(info,record,revoke);box.append(row);
  }
 }
 function renderGallery(){
@@ -39,7 +79,7 @@ function sharePreview(){
  const d=read(),box=$('sharePreview');box.replaceChildren();
  const image=node('img');image.src=d.shareImage?photoUrl(d.shareImage):'/marco-preview.jpg';image.alt='Sharing preview image';image.className='share-preview-image';
  box.append(image,node('strong',d.shareTitle||d.title||'Marco Arango'),node('p',d.shareDescription||d.subtitle),node('small','marcoforever.com'));
- if(d.shareImage&&!photos.find(f=>f.id===d.shareImage)?.public_permission)box.append(node('p','This photograph requires public permission before publication.'));
+ if(d.shareImage&&!photos.find(f=>f.id===d.shareImage)?.display_authorized)box.append(node('p','This photograph requires public permission before publication.'));
 }
 function preview(){const d=read(),out=$('previewContent');out.replaceChildren();for(const [key,cls] of [['cover','memorial-cover'],['portrait','memorial-portrait']]){if(d[key]){const image=node('img');image.src=photoUrl(d[key]);image.alt=key==='cover'?'Selected family cover':'Selected portrait';image.className=cls+' crop-'+d[key+'Position'];out.append(image);}}out.append(node('h1',d.title||'Marco Arango'),node('p',d.subtitle));const bio=node('p',d.biography);bio.className='memorial-bio';out.append(bio);if(d.gallery.length){out.append(node('h2','Memories'));const grid=node('div');grid.className='memorial-gallery-preview';for(const id of d.gallery){const img=node('img');img.src=photoUrl(id);img.alt='Selected memory';img.loading='lazy';grid.append(img);}out.append(grid);}if(d.music.length)out.append(node('h2','Music'));for(const item of d.music){const href=safeLink(item.url);if(!href)continue;const link=node('a',item.label);link.href=href;link.target='_blank';link.rel='noopener noreferrer';out.append(link);}if(d.youtube){const href=safeLink(d.youtube);if(href){const link=node('a','Watch memorial montage');link.href=href;link.target='_blank';link.rel='noopener noreferrer';out.append(node('h2','Memorial montage'),link);}}$('preview').hidden=false;$('preview').scrollIntoView({block:'start'});}
 for(const key of ['portrait','cover','shareImage'])$(key).addEventListener('change',renderPermissions);

@@ -1,3 +1,4 @@
+import {stripJpegMetadata} from './display-jpeg.js';
 import {AUDIO_RATE, MAX_AUDIO_CHUNK, validMonoWav} from '../public/audio-chunks.js';
 import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, ORIGINAL_AI_BYTES, needsCompatiblePreview} from '../public/photo-preview-policy.js';
 import {cameraDate} from './camera-date.js';
@@ -13,7 +14,7 @@ const MAX_SESSION = CAP;
 const MAX_FILES = 20; // internal manifest batch, not a contributor selection limit
 const PREVIEW_TYPES_SQL = DIRECT_IMAGE_TYPES.map(type => "'"+type+"'").join(',');
 const PREVIEW_CANDIDATE = "f.mime LIKE 'image/%' AND f.size>0 AND (f.mime NOT IN ("+PREVIEW_TYPES_SQL+") OR f.size>"+ORIGINAL_AI_BYTES+")";
-const RESERVED_BYTES = "(SELECT COALESCE(SUM(reserved),0) FROM submissions)+(SELECT COALESCE(SUM(size),0) FROM photo_previews)+(SELECT COALESCE(SUM(size),0) FROM photo_edit_transfers)";
+const RESERVED_BYTES = "(SELECT COALESCE(SUM(reserved),0) FROM submissions)+(SELECT COALESCE(SUM(size),0) FROM photo_previews)+(SELECT COALESCE(SUM(size),0) FROM photo_edit_transfers)+(SELECT COALESCE(SUM(size),0) FROM memorial_display_assets)";
 const IMPORTED_SQL = "(EXISTS(SELECT 1 FROM family_import_sources i WHERE i.submission_id=f.submission_id) OR EXISTS(SELECT 1 FROM import_batches b WHERE b.submission_id=f.submission_id))";
 const TRIBUTE_SQL = "(s.consent=1 OR EXISTS(SELECT 1 FROM montage_permissions mp WHERE mp.file_id=f.id AND mp.granted=1))";
 const CAMERA_DATE_SQL = "(SELECT capture_date FROM memory_camera_dates WHERE file_id=f.id)";
@@ -64,6 +65,9 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_date_provenance (file_id TEXT PRIMARY KEY, source TEXT NOT NULL CHECK(source='ai_estimate'), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_memory_details (file_id TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0, approximate_date TEXT, location TEXT, occasion TEXT, description TEXT, FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_photo_permission (file_id TEXT PRIMARY KEY, granted INTEGER NOT NULL CHECK(granted IN (0,1)), evidence TEXT NOT NULL, updated INTEGER NOT NULL, FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_display_assets (file_id TEXT PRIMARY KEY REFERENCES files(id), object_key TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, created INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('writing','ready','cleaning')))"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS memorial_display_cleanup ON memorial_display_assets(state,created)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_display_permission (file_id TEXT PRIMARY KEY REFERENCES files(id), object_key TEXT NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_versions (id TEXT PRIMARY KEY,content TEXT NOT NULL,created INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_live (id INTEGER PRIMARY KEY CHECK(id=1),version_id TEXT NOT NULL,FOREIGN KEY(version_id) REFERENCES memorial_versions(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_draft (id INTEGER PRIMARY KEY CHECK(id=1),content TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL)"),
@@ -376,34 +380,33 @@ async function photoPreview(req,env,url){
   requireThat(req.headers.get('Content-Type')==='image/jpeg','unsupported');
   const bytes=await bounded(req,MAX_PREVIEW_BYTES);
   requireThat(bytes.length>12&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255&&bytes.at(-2)===255&&bytes.at(-1)===217,'unsupported');
-  const key='private-previews/'+crypto.randomUUID();
-  const claim=await run(env,"INSERT INTO photo_previews(file_id,object_key,size,created,state) SELECT f.id,?,?,?,'writing' FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND "+RESERVED_BYTES+"+?<=? ON CONFLICT(file_id) DO NOTHING",key,bytes.length,now(),id,bytes.length,CAP);
+  return savePreparedJpeg(env,id,bytes,'photo_previews');
+}
+async function savePreparedJpeg(env,id,bytes,table){
+  const key='prepared-photos/'+crypto.randomUUID();
+  const claim=await run(env,"INSERT INTO "+table+"(file_id,object_key,size,created,state) SELECT f.id,?,?,?,'writing' FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND "+RESERVED_BYTES+"+?<=? ON CONFLICT(file_id) DO NOTHING",key,bytes.length,now(),id,bytes.length,CAP);
   requireThat(claim.meta.changes===1,'preview_unavailable',409);
-  // If a response is lost, recovery can adopt the complete object using the reservation.
   await env.MEDIA.put(key,bytes,{httpMetadata:{contentType:'image/jpeg'}});
-  const ready=await run(env,"UPDATE photo_previews SET state='ready' WHERE file_id=? AND object_key=? AND state='writing'",id,key);
-  if(!ready.meta.changes){
-    await env.MEDIA.delete(key);
-    throw new Problem('try_again',409);
-  }
+  const saved=await run(env,"UPDATE "+table+" SET state='ready' WHERE file_id=? AND object_key=? AND state='writing'",id,key);
+  if(!saved.meta.changes){await env.MEDIA.delete(key);throw new Problem('try_again',409);}
   return json({ok:true},201);
 }
-async function recoverPhotoPreviews(env){
+async function recoverPhotoPreviews(env,table='photo_previews'){
   await ready(env);
-  const stale=await all(env,"SELECT file_id,object_key,size,state FROM photo_previews WHERE state='cleaning' OR (state='writing' AND created<?) ORDER BY created LIMIT 10",now()-15*60*1000);
+  const stale=await all(env,"SELECT file_id,object_key,size,state FROM "+table+" WHERE state='cleaning' OR (state='writing' AND created<?) ORDER BY created LIMIT 10",now()-15*60*1000);
   for(const row of stale){
     try{
       if(row.state==='writing'){
         const object=await env.MEDIA.head(row.object_key);
         if(object?.size===row.size){
-          await run(env,"UPDATE photo_previews SET state='ready' WHERE object_key=? AND state='writing'",row.object_key);
+          await run(env,"UPDATE "+table+" SET state='ready' WHERE object_key=? AND state='writing'",row.object_key);
           continue;
         }
-        const claim=await run(env,"UPDATE photo_previews SET state='cleaning' WHERE object_key=? AND state='writing'",row.object_key);
+        const claim=await run(env,"UPDATE "+table+" SET state='cleaning' WHERE object_key=? AND state='writing'",row.object_key);
         if(!claim.meta.changes)continue;
       }
       await env.MEDIA.delete(row.object_key);
-      await run(env,"DELETE FROM photo_previews WHERE object_key=? AND state='cleaning'",row.object_key);
+      await run(env,"DELETE FROM "+table+" WHERE object_key=? AND state='cleaning'",row.object_key);
     }catch{/* A later run retries the durable reservation. */}
   }
 }
@@ -568,15 +571,17 @@ async function permanentlyDelete(req,env,url){
   if(f.state==='deleted')return json({ok:true});
   requireThat(f.trashed&&['complete','deleting'].includes(f.state)&&['submitted','partial'].includes(f.submission_status),'not_in_trash',409);
   if(f.state==='complete'){
-    const claimed=await run(env,"UPDATE files SET state='deleting' WHERE id=? AND state='complete' AND EXISTS(SELECT 1 FROM family_memory_details WHERE file_id=? AND trashed=1) AND EXISTS(SELECT 1 FROM submissions WHERE id=? AND status IN ('submitted','partial')) AND NOT EXISTS(SELECT 1 FROM photo_previews WHERE file_id=? AND state<>'ready')",f.id,f.id,f.submission_id,f.id);
+    const claimed=await run(env,"UPDATE files SET state='deleting' WHERE id=? AND state='complete' AND EXISTS(SELECT 1 FROM family_memory_details WHERE file_id=? AND trashed=1) AND EXISTS(SELECT 1 FROM submissions WHERE id=? AND status IN ('submitted','partial')) AND NOT EXISTS(SELECT 1 FROM photo_previews WHERE file_id=? AND state<>'ready') AND NOT EXISTS(SELECT 1 FROM memorial_display_assets WHERE file_id=? AND state<>'ready')",f.id,f.id,f.submission_id,f.id,f.id);
     requireThat(claimed.meta.changes===1,'try_again',409);
   }
   // Only an explicitly requested deletion enters this state. Retrying is idempotent.
-  const preview=await first(env,"SELECT object_key FROM photo_previews WHERE file_id=?",f.id);
-  if(preview)await env.MEDIA.delete(preview.object_key);
+  const derivatives=await all(env,"SELECT object_key FROM photo_previews WHERE file_id=? UNION ALL SELECT object_key FROM memorial_display_assets WHERE file_id=?",f.id,f.id);
+  for(const asset of derivatives)await env.MEDIA.delete(asset.object_key);
   await env.MEDIA.delete(f.object_key);
   await env.DB.batch([
     db(env,'DELETE FROM photo_previews WHERE file_id=?',f.id),
+    db(env,'DELETE FROM memorial_display_assets WHERE file_id=?',f.id),
+    db(env,'DELETE FROM memorial_display_permission WHERE file_id=?',f.id),
     db(env,'DELETE FROM montage_permissions WHERE file_id=?',f.id),
     db(env,'DELETE FROM family_album_covers WHERE file_id=?',f.id),
     db(env,'DELETE FROM family_album_files WHERE file_id=?',f.id),
@@ -639,7 +644,7 @@ async function similarityReview(req,env,url){
 async function storageStatus(env){
   const totals=await all(env,"SELECT CASE WHEN COALESCE(m.trashed,0)=1 THEN 'trash' WHEN f.mime LIKE 'image/%' THEN 'photos' WHEN f.mime LIKE 'video/%' THEN 'videos' ELSE 'recordings' END AS category,COUNT(*) AS count,COALESCE(SUM(f.size),0) AS bytes FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state IN ('complete','deleting') GROUP BY 1");
   const reserved=await first(env,'SELECT '+RESERVED_BYTES+' AS bytes');
-  const previews=await first(env,"SELECT COALESCE(SUM(size),0) AS bytes FROM photo_previews WHERE state='ready'");
+  const previews=await first(env,"SELECT (SELECT COALESCE(SUM(size),0) FROM photo_previews WHERE state='ready')+(SELECT COALESCE(SUM(size),0) FROM memorial_display_assets WHERE state='ready') AS bytes");
   const largest=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.state,COALESCE(m.trashed,0) AS trashed,s.name AS contributor FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state IN ('complete','deleting') ORDER BY f.size DESC,f.id LIMIT 50");
   const trash=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.state,1 AS trashed,s.name AS contributor FROM files f JOIN submissions s ON s.id=f.submission_id JOIN family_memory_details m ON m.file_id=f.id WHERE f.state IN ('complete','deleting') AND m.trashed=1 ORDER BY f.size DESC,f.id");
   const used=totals.reduce((sum,row)=>sum+row.bytes,previews.bytes);
@@ -783,13 +788,31 @@ async function liveMemorial(env){
  const row=await first(env,'SELECT v.content,v.id FROM memorial_live l JOIN memorial_versions v ON v.id=l.version_id WHERE l.id=1');
  return row?{id:row.id,draft:normalizeMemorial(JSON.parse(row.content))}:null;
 }
+const PUBLIC_PHOTO_SOURCE=" FROM files f JOIN memorial_photo_permission p ON p.file_id=f.id AND p.granted=1 JOIN memorial_display_assets d ON d.file_id=f.id AND d.state='ready' JOIN memorial_display_permission x ON x.file_id=f.id AND x.object_key=d.object_key LEFT JOIN family_memory_details m ON m.file_id=f.id";
+const PUBLIC_PHOTO_FILTER=" f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0";
 async function allowedMemorialPhotos(env,draft){
- const allowed=new Set();
- for(const id of memorialIds(draft)){
-  const f=await first(env,"SELECT f.id FROM files f JOIN memorial_photo_permission p ON p.file_id=f.id AND p.granted=1 LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0",id);
-  if(f)allowed.add(id);
- }
- return allowed;
+  const ids=memorialIds(draft);
+  if(!ids.length)return new Set();
+  const images=await all(env,"SELECT f.id"+PUBLIC_PHOTO_SOURCE+" WHERE "+PUBLIC_PHOTO_FILTER+" AND f.id IN (SELECT value FROM json_each(?))",JSON.stringify(ids));
+  return new Set(images.map(row=>row.id));
+}
+async function memorialDisplayAsset(req,env,url){
+  const id=url.searchParams.get('file'),photo=await editablePhoto(env,id);
+  requireThat(photo,'not_found',404);
+  const current=await first(env,'SELECT state,object_key,size FROM memorial_display_assets WHERE file_id=?',id);
+  if(req.method==='GET'){
+    requireThat(current?.state==='ready','not_found',404);
+    const object=await env.MEDIA.get(current.object_key);
+    requireThat(object?.size===current.size,'not_found',404);
+    return response(object.body,200,{'Content-Type':'image/jpeg','Content-Length':String(current.size)});
+  }
+  requireThat(req.method==='PUT'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
+  requireThat(req.headers.get('Content-Type')==='image/jpeg','unsupported');
+  if(current?.state==='ready')return json({ok:true});
+  requireThat(!current,'try_again',409);
+  const bytes=stripJpegMetadata(await bounded(req,MAX_PREVIEW_BYTES));
+  requireThat(bytes,'unsupported');
+  return savePreparedJpeg(env,id,bytes,'memorial_display_assets');
 }
 async function memorialPublish(req,env,url){
  const live=await liveMemorial(env);
@@ -823,13 +846,15 @@ async function memorialPublish(req,env,url){
  requireThat(result[1].meta.changes===1,'revision_conflict',409);
  return json({ok:true,live:id,mode:draft.mode});
 }
-async function publicMemorialPhoto(env,id){
- const live=await liveMemorial(env);
- requireThat(live&&live.draft.mode!=='gathering'&&memorialIds(live.draft).includes(id),'not_found',404);
- const f=await first(env,"SELECT f.object_key,f.mime,f.size FROM files f JOIN memorial_photo_permission p ON p.file_id=f.id AND p.granted=1 LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0",id);
- requireThat(f,'not_found',404);
- const o=await env.MEDIA.get(f.object_key);requireThat(o,'not_found',404);
- return response(o.body,200,{'Content-Type':f.mime,'Content-Length':String(f.size)});
+async function publicMemorialPhoto(req,env,id){
+  const live=await liveMemorial(env);
+  requireThat(live&&live.draft.mode!=='gathering'&&memorialIds(live.draft).includes(id),'not_found',404);
+  const query="SELECT d.object_key,d.size"+PUBLIC_PHOTO_SOURCE+" WHERE "+PUBLIC_PHOTO_FILTER+" AND f.id=? AND EXISTS(SELECT 1 FROM memorial_live WHERE version_id=?)";
+  const f=await first(env,query,id,live.id);
+  requireThat(f,'not_found',404);
+  const object=req.method==='HEAD'?await env.MEDIA.head(f.object_key):await env.MEDIA.get(f.object_key);
+  requireThat(object?.size===f.size&&await first(env,query,id,live.id),'not_found',404);
+  return response(req.method==='HEAD'?null:object.body,200,{'Content-Type':'image/jpeg','Content-Length':String(f.size)});
 }
 async function memorialDraft(req,env,url){
   const row=await first(env,'SELECT content,revision,updated FROM memorial_draft WHERE id=1');
@@ -853,11 +878,14 @@ async function memorialPermission(req,env,url){
   requireThat(!data.granted||(data.confirmed===true&&evidence.length>0&&evidence.length<=2000),'permission_required',400);
   const f=await first(env,"SELECT f.id,f.state,f.mime,COALESCE(m.trashed,0) AS trashed FROM files f LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",data.file_id);
   requireThat(f&&f.mime.startsWith('image/')&&(!data.granted||(f.state==='complete'&&!f.trashed)),'not_found',404);
-  await run(env,"INSERT INTO memorial_photo_permission(file_id,granted,evidence,updated) VALUES(?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET granted=excluded.granted,evidence=excluded.evidence,updated=excluded.updated",f.id,data.granted?1:0,data.granted?evidence:'',now());
+  const changes=[db(env,"INSERT INTO memorial_photo_permission(file_id,granted,evidence,updated) VALUES(?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET granted=excluded.granted,evidence=excluded.evidence,updated=excluded.updated",f.id,data.granted?1:0,data.granted?evidence:'',now())];
+  if(data.granted)changes.push(db(env,"INSERT INTO memorial_display_permission(file_id,object_key) SELECT file_id,object_key FROM memorial_display_assets WHERE file_id=? AND state='ready' ON CONFLICT(file_id) DO UPDATE SET object_key=excluded.object_key",f.id));
+  else changes.push(db(env,'DELETE FROM memorial_display_permission WHERE file_id=?',f.id));
+  await env.DB.batch(changes);
   return json({ok:true,granted:data.granted});
 }
 async function memorialPhotos(env){
-  const photos=await all(env,"SELECT f.id,f.name,s.name AS contributor,COALESCE(p.granted,0) AS public_permission,COALESCE(p.evidence,'') AS permission_evidence FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memorial_photo_permission p ON p.file_id=f.id WHERE f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id");
+  const photos=await all(env,"SELECT f.id,f.name,s.name AS contributor,COALESCE(p.granted,0) AS public_permission,COALESCE(p.evidence,'') AS permission_evidence,CASE WHEN d.state='ready' THEN 1 ELSE 0 END AS display_ready,CASE WHEN p.granted=1 AND x.object_key=d.object_key THEN 1 ELSE 0 END AS display_authorized FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memorial_photo_permission p ON p.file_id=f.id LEFT JOIN memorial_display_assets d ON d.file_id=f.id LEFT JOIN memorial_display_permission x ON x.file_id=f.id WHERE f.state='complete' AND f.mime LIKE 'image/%' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id");
   return json({photos});
 }
 async function peopleSuggestions(env){
@@ -1234,8 +1262,8 @@ export default {
     try{
       const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/photo-preview-policy.js'||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
-      if(p.startsWith('/memorial-photo/')&&req.method==='GET'){await ready(env);return await publicMemorialPhoto(env,p.split('/').pop());}
-      if(p==='/'&&req.method==='GET'){let live=null;try{await ready(env);live=await liveMemorial(env);}catch{/* Keep the gathering page available if the publication database is unavailable. Never expose private records. */}if(live&&live.draft.mode!=='gathering'){const allowed=await allowedMemorialPhotos(env,live.draft);return response(renderMemorial(live.draft,allowed),200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy'].replace("frame-src 'none'","frame-src https://www.youtube-nocookie.com")});}}
+      if(p.startsWith('/memorial-photo/')&&['GET','HEAD'].includes(req.method)){await ready(env);return await publicMemorialPhoto(req,env,p.split('/').pop());}
+      if(p==='/'&&['GET','HEAD'].includes(req.method)){let live=null;try{await ready(env);live=await liveMemorial(env);}catch{/* Keep the gathering page available if the publication database is unavailable. Never expose private records. */}if(live&&live.draft.mode!=='gathering'){const allowed=await allowedMemorialPhotos(env,live.draft);return response(req.method==='HEAD'?null:renderMemorial(live.draft,allowed),200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy'].replace("frame-src 'none'","frame-src https://www.youtube-nocookie.com")});}}
       if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,storageBudgetBytes:CAP,manifestBatchSize:MAX_FILES,mediaContext:true,peopleContext:true});
       if(p.startsWith('/api/')){
         if(!family){
@@ -1264,6 +1292,7 @@ export default {
         if(p==='/api/family/photo-edit-transfer')return await photoEditTransfer(req,env,url);
         if(p==='/api/family/photo-edit')return await photoEdit(req,env,url);
         if(p==='/api/family/memorial-publish')return await memorialPublish(req,env,url);
+        if(p==='/api/family/memorial-display-asset')return await memorialDisplayAsset(req,env,url);
         if(p==='/api/family/memorial-permission')return await memorialPermission(req,env,url);
         if(p==='/api/family/memorial')return await memorialDraft(req,env,url);
         if(p==='/api/family/memorial-photos'&&req.method==='GET')return await memorialPhotos(env);
@@ -1283,11 +1312,11 @@ export default {
       const path=p==='/'||p==='/contribute'?'/index.html':p==='/family'||p==='/family/'?'/family.html':p;
       const asset=await env.ASSETS.fetch(new Request(new URL(path,url.origin),{method:req.method}));
       const headers=new Headers(asset.headers);for(const [k,v] of Object.entries(security))headers.set(k,v);
-      if(path==='/family.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"));
+      if(path==='/family.html'||path==='/family-memorial.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"));
       if(path==='/vendor/ocr/worker.min.js')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"));
       if(path==='/family-photo-editor.html')headers.set('Content-Security-Policy',headers.get('Content-Security-Policy').replace("style-src 'self'","style-src 'self' 'unsafe-inline'"));
       return new Response(asset.body,{status:asset.status,headers});
     }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
   },
-  async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));ctx.waitUntil(recoverPhotoPreviews(env));ctx.waitUntil(indexCameraDates(env));ctx.waitUntil((async()=>{await scheduledVisualIndex(env);await indexSemanticCaptions(env);})());}
+  async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));ctx.waitUntil(recoverPhotoPreviews(env));ctx.waitUntil(recoverPhotoPreviews(env,'memorial_display_assets'));ctx.waitUntil(indexCameraDates(env));ctx.waitUntil((async()=>{await scheduledVisualIndex(env);await indexSemanticCaptions(env);})());}
 };
