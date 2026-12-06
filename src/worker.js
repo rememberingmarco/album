@@ -1,3 +1,4 @@
+import {zipStream,textEntry,safeSegment} from './zip.js';
 const PART = 8 * 1024 * 1024;
 const CAP = 9_000_000_000;
 const MAX_FILE = 1_000_000_000;
@@ -185,6 +186,24 @@ async function familyList(env,url){
   for(const s of submissions)s.files=media.filter(f=>f.submission_id===s.id).map(({submission_id,approximate_date,location,occasion,description,...f})=>({...f,context:{approximate_date,location,occasion,description}}));
   return json({submissions,more});
 }
+async function familyExport(env,url){
+  const scope=url.searchParams.get('scope')||'all';
+  requireThat(['all','tribute'].includes(scope),'invalid_request');
+  // Snapshot the visible contribution IDs, then read only completed originals.
+  const rows=await all(env,"SELECT id,name,story,consent,lang,status,created FROM submissions WHERE (status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete')) AND (?='all' OR consent=1) ORDER BY created,id",scope);
+  async function* entries(){
+    yield textEntry('README.txt','Marco Forever private collection\nScope: '+scope+'\nOriginals are unchanged. Each contribution folder contains its written memory and recorded permission. Keep private-only memories out of any shared tribute.\n');
+    for(const s of rows){
+      const dir=new Date(s.created).toISOString().slice(0,10)+'_'+safeSegment(s.name||'Anonymous')+'_'+s.id;
+      const files=await all(env,"SELECT f.id,f.name,f.mime,f.size,f.object_key,c.approximate_date,c.location,c.occasion,c.description FROM files f LEFT JOIN file_context c ON c.file_id=f.id WHERE f.submission_id=? AND f.state='complete' ORDER BY f.id",s.id);
+      const manifest={...s,files:files.map(({object_key,...f})=>({...f,archivePath:'originals/'+f.id+'_'+safeSegment(f.name)}))};
+      yield textEntry(dir+'/memory.json',JSON.stringify(manifest,null,2),s.created);
+      if(s.story)yield textEntry(dir+'/story.txt',s.story,s.created);
+      for(const f of files)yield {name:dir+'/originals/'+f.id+'_'+safeSegment(f.name),size:f.size,time:s.created,open:async()=>{const object=await env.MEDIA.get(f.object_key);if(!object||object.size!==f.size)throw Error('Original unavailable');return object.body;}};
+    }
+  }
+  return response(zipStream(entries()),200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="marco-'+scope+'-'+new Date().toISOString().slice(0,10)+'.zip"'});
+}
 async function media(req,env,url){
   const id=url.pathname.split('/').pop();
   const f=await first(env,"SELECT * FROM files WHERE id=? AND state='complete'",id);
@@ -242,6 +261,7 @@ export default {
         if(p==='/api/complete-file'&&req.method==='POST')return await completeFile(req,env,url);
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
         if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
+        if(p==='/api/family/export'&&req.method==='GET')return await familyExport(env,url);
         if(p.startsWith('/api/family/media/')&&req.method==='GET')return await media(req,env,url);
         return json({error:'not_found'},404);
       }
