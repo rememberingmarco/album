@@ -268,4 +268,12 @@ for(const [id,action] of [['liveMontage','montage'],['liveMusic','music']]){
     finally{button.disabled=false;}
   };
 }
+function openLinkedCollection(){
+  if(location.hash!=='#homepage-memories')return;
+  const collection=$('homepage-memories');
+  collection.open=true;
+  collection.scrollIntoView();
+}
+window.addEventListener('hashchange',openLinkedCollection);
+openLinkedCollection();
 load();

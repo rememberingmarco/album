@@ -469,7 +469,7 @@ function openMemory(id){
     };actions.append(editPhotoButton);if(f.original_id){const original=node('a',t("View original"),'small-button');original.href='/api/family/media/'+encodeURIComponent(f.photo_root_id||f.original_id);original.target='_blank';original.rel='noopener';actions.append(original);}}
     if(['albums','montage'].includes(view)&&activeAlbum&&!f.trashed&&f.mime.startsWith('image/')){const cover=node('button',t("Use as album cover"),'small-button');cover.onclick=async()=>{try{await albumAction({action:'cover',album_id:activeAlbum,file_id:f.id});dialog.close();}catch{error.textContent=t("Unable to set cover.");}};actions.append(cover);}
     if(activeAlbum==='marco-memories'&&view==='albums'){
-      const curate=node('a',t('Manage homepage gallery'),'small-button');curate.href='/family-memorial.html#homepage';actions.append(curate);
+      const curate=node('a',t('Manage Homepage Memories'),'small-button');curate.href='/family-memorial.html#homepage-memories';actions.append(curate);
     }
     if(['albums','montage'].includes(view)&&activeAlbum&&activeAlbum!=='marco-memories'){
       const inMontage=view==='montage';
@@ -558,7 +558,8 @@ async function albumAction(data){
   await refreshAlbums();
   return result;
 }
-function albumPath(a){const names=[a.name],seen=new Set([a.id]);while(a.parent_id){a=albumData.albums.find(x=>x.id===a.parent_id);if(!a||seen.has(a.id))break;seen.add(a.id);names.unshift(a.name);}return names.join(' / ');}
+const albumLabel=album=>album.id==='marco-memories'?t('Homepage Memories'):album.name;
+function albumPath(a){const names=[albumLabel(a)],seen=new Set([a.id]);while(a.parent_id){a=albumData.albums.find(x=>x.id===a.parent_id);if(!a||seen.has(a.id))break;seen.add(a.id);names.unshift(albumLabel(a));}return names.join(' / ');}
 async function chooseAlbum(f){
   try{await refreshAlbums();const dialog=node('dialog',undefined,'album-dialog'),title=node('h2',t("Add to album"));dialog.append(title);
   for(const a of albumData.albums.filter(a=>!isMontageAlbum(a.id)&&a.id!=='marco-memories')){const label=node('label',undefined,'album-choice'),cb=node('input');cb.type='checkbox';cb.checked=albumData.memberships.some(m=>m.album_id===a.id&&m.file_id===f.id);cb.onchange=async()=>{cb.disabled=true;try{await albumAction({action:cb.checked?'add':'remove',album_id:a.id,file_id:f.id});}catch{cb.checked=!cb.checked;$('archiveStatus').textContent=t("Unable to save album change.");}finally{cb.disabled=false;}};label.append(cb,document.createTextNode(albumPath(a)));dialog.append(label);}
@@ -574,13 +575,13 @@ function albumPositions(id){
 }
 function renderAlbums(){
   $('albumTools').hidden=!['albums','montage'].includes(view);$('montageTools').hidden=view!=='montage';if(!['albums','montage'].includes(view))return;
-  const current=albumData.albums.find(a=>a.id===activeAlbum);$('albumTitle').textContent=current?current.name:t("Your albums");$('albumBack').hidden=!current||current.id===MONTAGE;
+  const current=albumData.albums.find(a=>a.id===activeAlbum);$('albumTitle').textContent=current?albumLabel(current):t("Your albums");$('albumBack').hidden=!current||current.id===MONTAGE;
   const parent=albumData.albums.find(a=>a.id===current?.parent_id);
   $('albumBack').textContent=parent?t("Back to ")+parent.name:t("Back to albums");$('manageAlbum').hidden=!current||current.id===MONTAGE;$('newAlbum').textContent=view==='montage'?t("Add chapter"):t("New album");$('downloadAlbum').hidden=!current;if(current){$('downloadAlbum').href=(view==='montage'?'/api/family/montage-export?id=':'/api/family/album-export?id=')+encodeURIComponent(current.id);$('downloadAlbum').textContent=view==='montage'?t("Download this chapter"):t("Download album");}
   const positions=albumPositions(activeAlbum);
   const folders=albumData.albums.filter(a=>a.id!==MONTAGE&&(a.parent_id||null)===activeAlbum);
   folders.sort((a,b)=>(positions.get('a:'+a.id)??Infinity)-(positions.get('a:'+b.id)??Infinity));
-  $('albumFolders').replaceChildren(...folders.map(a=>{const button=node('button',undefined,'album-tile');button.type='button';const cover=node('div',undefined,'album-cover');if(a.cover_id){const img=node('img');img.alt='';img.loading='lazy';img.hidden=true;img.addEventListener('preview-loaded',()=>{img.hidden=false;});cover.append(img);previewImage(img,a.cover_id,{thumbnail:true});}else cover.append(node('span','📁'));button.append(cover,node('span',a.name));button.onclick=()=>{resetSelection();activeAlbum=a.id;renderArchive();};return button;}));
+  $('albumFolders').replaceChildren(...folders.map(a=>{const button=node('button',undefined,'album-tile');button.type='button';const cover=node('div',undefined,'album-cover');if(a.cover_id){const img=node('img');img.alt='';img.loading='lazy';img.hidden=true;img.addEventListener('preview-loaded',()=>{img.hidden=false;});cover.append(img);previewImage(img,a.cover_id,{thumbnail:true});}else cover.append(node('span','📁'));button.append(cover,node('span',albumLabel(a)));button.onclick=()=>{resetSelection();activeAlbum=a.id;renderArchive();};return button;}));
 }
 function renderMontageOrder(){
   if(view!=='montage')return;
@@ -731,7 +732,7 @@ async function arrangeAlbum(albumId){
 }
 $('manageAlbum').onclick=async()=>{
   try{await refreshAlbums();const current=albumData.albums.find(a=>a.id===activeAlbum);if(!current)return;
-    if(['marco-memories','marco-art'].includes(current.id)){location.href='/family-memorial.html#homepage';return;}
+    if(['marco-memories','marco-art'].includes(current.id)){location.href='/family-memorial.html'+(current.id==='marco-memories'?'#homepage-memories':'#homepage');return;}
     const dialog=node('dialog',undefined,'album-dialog'),name=node('input'),parent=node('select'),error=node('p','','meta');name.value=current.name;const root=node('option',t("Main albums"));root.value='';parent.append(root);
     for(const a of albumData.albums.filter(a=>isMontageAlbum(a.id)===isMontageAlbum(current.id))){let p=a,seen=new Set();while(p&&p.id!==current.id&&!seen.has(p.id)){seen.add(p.id);p=albumData.albums.find(x=>x.id===p.parent_id);}if(p?.id===current.id)continue;const opt=node('option',albumPath(a));opt.value=a.id;parent.append(opt);}
     parent.value=current.parent_id||'';const nameLabel=node('label',t("Album name"),'memory-edit-label'),parentLabel=node('label',t("Inside album"),'memory-edit-label');nameLabel.append(name);parentLabel.append(parent);
