@@ -1088,11 +1088,16 @@ async function memorialCuration(req,env,url){
   }
   if(data.action==='arrange'){
     const memories=(await memorialCollectionItems(env,draft,MEMORIES)).filter(visibleMemory);
-    const current=memories.map(item=>item.id),items=data.items;
-    requireThat(JSON.stringify(data.expected)===JSON.stringify(current),'revision_conflict',409);
-    requireThat(Array.isArray(items)&&new Set(items).size===current.length&&items.length===current.length&&
-      items.every(id=>current.includes(id)),'invalid_request');
+    const {expected,items}=data;
+    requireThat(Array.isArray(expected)&&Array.isArray(items)&&expected.length>0&&expected.length===items.length,'invalid_request');
+    const known=new Set(expected);
+    requireThat(known.size===expected.length&&new Set(items).size===items.length&&items.every(id=>known.has(id)),'invalid_request');
+    // New unpinned uploads were never part of the arrangement being edited.
+    // Leave them outside the saved positions while checking for other edits.
     const pinned=new Set(memories.filter(item=>item.pin!==null).map(item=>item.id));
+    const current=memories.filter(item=>known.has(item.id)).map(item=>item.id);
+    requireThat(JSON.stringify(expected)===JSON.stringify(current)&&[...pinned].every(id=>known.has(id)),
+      'revision_conflict',409);
     requireThat(items.slice(0,pinned.size).every(id=>pinned.has(id)),'invalid_request');
     await saveAlbumOrder(env,MEMORIES,items.map(id=>'f:'+id),[
       db(env,`UPDATE memorial_curation SET pin=1+(SELECT CAST(key AS INTEGER) FROM json_each(?) WHERE value=file_id)
