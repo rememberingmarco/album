@@ -878,7 +878,9 @@ const COLLECTION_VISIBLE="COALESCE(h.hidden,0)=0 AND d.file_id IS NOT NULL AND "
 const STORY_FROM=" FROM memorial_contributions c JOIN submissions s ON s.id=c.submission_id WHERE c.kind='story' AND s.status='submitted' AND s.story<>''";
 
 async function memorialCollections(env,draft){
-  const rows=await all(env,"SELECT f.id,f.mime,af.album_id AS album,h.pin,x.file_id IS NOT NULL AND p.granted=1 AS permitted"+COLLECTION_FROM+
+  const rows=await all(env,`SELECT f.id,f.mime,af.album_id AS album,h.pin,x.file_id IS NOT NULL AND p.granted=1 AS permitted,
+    CASE WHEN af.album_id='marco-memories' THEN COALESCE(m.description,context.description,'') ELSE '' END AS description`+COLLECTION_FROM+
+    ' LEFT JOIN file_context context ON context.file_id=f.id'+
     " WHERE af.album_id IN (?,?) AND "+COLLECTION_CANDIDATE+" AND "+COLLECTION_VISIBLE+
     " ORDER BY h.pin IS NULL,h.pin,s.created DESC,f.id",MEMORIES,ARTWORK,MEMORIES,MEMORIES,ARTWORK,JSON.stringify(draft.gallery));
   const memories=rows.filter(row=>row.album===MEMORIES);

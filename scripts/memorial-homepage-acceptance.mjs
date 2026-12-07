@@ -63,6 +63,10 @@ try{
 
   await page.locator('#contribute > summary').click();
   await page.locator('#photos').setInputFiles([image,video]);
+  await page.locator('#files .file-context textarea').first().fill('Marco at the picnic <3');
+  const videoContext=page.locator('#files .file-context').nth(1);
+  await videoContext.locator('summary').click();
+  await videoContext.locator('textarea').fill('A little video from the picnic.');
   await page.locator('#submit').click();
   await page.locator('#thankYou').waitFor({state:'visible',timeout:90000});
   assert.equal(await page.locator('#mediaPending').isVisible(),false);
@@ -81,6 +85,7 @@ try{
   assert.equal((await range.arrayBuffer()).byteLength,20);
   await page.locator('#memories [data-view=image]').click();
   await page.locator('dialog[open] img').waitFor({state:'visible'});
+  assert.equal(await page.locator('dialog[open] .viewer-caption').innerText(),'Marco at the picnic <3');
   await page.getByRole('button',{name:'Close'}).click();
   assert.equal(await page.locator('dialog[open]').count(),0);
   console.log('PASS: photo and video display copies, decoded gallery image, lightbox and video range');
@@ -152,6 +157,44 @@ try{
   await page.reload();
   assert.match(await page.locator('#playlist iframe').getAttribute('src'),/youtube-nocookie\.com\/embed\/videoseries\?list=PL1234567890/);
   assert.equal(await page.locator('#playlist a').count(),1);
+  await page.locator('#contribute > summary').click();
+  await page.locator('#photos').setInputFiles(Array.from({length:8},(_,i)=>({
+    name:'more-memory-'+i+'.png',mimeType:'image/png',buffer:png()
+  })));
+  await page.locator('#submit').click();
+  await page.locator('#thankYou').waitFor({state:'visible',timeout:90000});
+  const preview=page.locator('#memories .gallery-preview');
+  await preview.locator('[data-view]').nth(7).waitFor({state:'attached'});
+  assert.equal(await preview.locator('[data-view]:visible').count(),mobile?6:8);
+
+  const seeAll=page.locator('#memories').getByRole('button',{name:'See all',exact:true});
+  await seeAll.click();
+  const gallery=page.locator('.public-gallery-dialog[open]');
+  assert.equal(await gallery.locator('[data-view]:visible').count(),10);
+  await gallery.getByRole('button',{name:'Photos',exact:true}).click();
+  assert.equal(await gallery.locator('[data-view=image]:visible').count(),9);
+  assert.equal(await gallery.locator('[data-view=video]:visible').count(),0);
+  await gallery.getByRole('button',{name:'Videos',exact:true}).click();
+  assert.equal(await gallery.locator('[data-view]:visible').count(),1);
+  const videoTile=gallery.locator('[data-view=video]:visible');
+  await videoTile.click();
+  const viewer=page.locator('.memorial-gallery-dialog[open]');
+  await viewer.locator('video').waitFor({state:'visible'});
+  assert.equal(await viewer.locator('.viewer-caption').innerText(),'A little video from the picnic.');
+  assert.equal(await viewer.getByRole('button',{name:'Next',exact:true}).isDisabled(),true);
+  await viewer.getByRole('button',{name:'Back to gallery',exact:true}).click();
+  await gallery.getByRole('button',{name:'Videos',exact:true}).waitFor();
+  assert.equal(await gallery.getByRole('button',{name:'Videos',exact:true}).getAttribute('aria-pressed'),'true');
+  await gallery.getByRole('button',{name:'All',exact:true}).click();
+  assert.equal(await gallery.locator('[data-view]:visible').count(),10);
+  await gallery.getByRole('button',{name:'Close',exact:true}).click();
+  assert.equal(await page.locator('dialog[open]').count(),0);
+  await page.waitForFunction(()=>document.activeElement?.matches('#memories [data-open-gallery]'));
+  await page.locator('#es').click();
+  await page.locator('#memories').getByRole('button',{name:'Ver todo',exact:true}).click();
+  await gallery.getByRole('button',{name:'Fotos',exact:true}).waitFor();
+  await gallery.getByRole('button',{name:'Cerrar',exact:true}).click();
+  console.log('PASS: responsive gallery limits, See all window, Photos and Videos filters, captions and return focus');
   assert.deepEqual(failures,[]);
   console.log('PASS: private artwork stays off the homepage until authorized, playlist embeds and fallback links');
 }finally{

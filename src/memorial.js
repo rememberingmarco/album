@@ -68,17 +68,16 @@ function galleryTile(item){
     photo(new Set([item.id]),item.id,'memorial-gallery-frame','',item.frame):
     '<img loading="lazy" decoding="async" src="'+url+'" alt="">';
   return '<a class="public-tile" href="'+url+'" data-view="'+(video?'video':'image')+
-    '" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
+    '" data-description="'+esc(item.description||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
     (video?'<video src="'+url+'#t=0.001" preload="metadata" muted playsinline aria-hidden="true"></video><span aria-hidden="true">▶</span>':image)+'</a>';
 }
 
 function gallery(id,key,label,items){
   if(!items.length)return '';
-  const visible=items.slice(0,9),remaining=items.slice(9);
   return '<section class="memorial-section" id="'+id+'"><h2 data-t="'+key+'">'+label+'</h2>'+
-    '<div class="public-gallery">'+visible.map(galleryTile).join('')+'</div>'+
-    (remaining.length?'<details class="gallery-more"><summary data-t="viewAll">View all</summary><div class="public-gallery">'+remaining.map(galleryTile).join('')+'</div></details>':'')+
-    '</section>';
+    '<div class="public-gallery gallery-preview">'+items.slice(0,8).map(galleryTile).join('')+'</div>'+
+    '<button class="small-button gallery-more" type="button" data-open-gallery="'+key+'" data-t="viewAll">See all</button>'+
+    '<template data-gallery-items>'+items.map(galleryTile).join('')+'</template></section>';
 }
 
 export function storyCard({story,name}){
