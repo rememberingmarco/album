@@ -26,21 +26,31 @@ try {
   assert.equal((await response).status(),200);
   await page.evaluate(async()=>{
     const canvas=document.createElement('canvas');
-    canvas.width=320;
-    canvas.height=240;
+    canvas.width=3200;
+    canvas.height=2400;
     const context=canvas.getContext('2d');
-    context.fillStyle='#3060a0';
-    context.fillRect(0,0,320,240);
-    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg'));
+    context.fillStyle='#505050';
+    context.fillRect(0,0,3200,2400);
+    context.fillStyle='#b0b0b0';
+    for(let x=1;x<3200;x+=2)context.fillRect(x,0,1,2400);
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
     const editor=new window.FilerobotImageEditor(document.getElementById('editor'),{
       source:URL.createObjectURL(blob),
       defaultTabId:window.FilerobotImageEditor.TABS.ADJUST
     });
     editor.render();
+    window.syntheticEditor=editor;
   });
   await page.locator('.FIE_rotate-tool-button').waitFor({state:'visible'});
+  const native=await page.evaluate(()=>{
+    const {imageCanvas:canvas}=window.syntheticEditor.getCurrentImgData({extension:'png'},1).imageData;
+    const pixels=canvas.getContext('2d').getImageData(1600,1200,2,1).data;
+    return {width:canvas.width,height:canvas.height,contrast:Math.abs(pixels[0]-pixels[4])};
+  });
+  assert.deepEqual([native.width,native.height],[3200,2400]);
+  assert.ok(native.contrast>80,'The production editor must export actual one-pixel detail at full resolution');
   assert.equal((await page.request.get(origin+'/family-photo-editor.html')).status(),401);
-  console.log('PASS: iPhone-profile WebKit loaded the real production script and rendered editing tools with a synthetic photograph in '+Math.round(performance.now()-started)+' ms.');
+  console.log('PASS: iPhone-profile WebKit loaded the real production script and rendered editing tools and verified a 3200 × 2400 native-detail export from a synthetic photograph in '+Math.round(performance.now()-started)+' ms.');
 } finally {
   await browser.close();
 }

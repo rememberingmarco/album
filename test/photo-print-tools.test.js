@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {printGeometry, sharpenPixels} from '../public/family-photo-tools.js';
+import {printGeometry} from '../public/family-photo-tools.js';
+import {sharpenPixels} from '../public/photo-unsharp-mask.js';
 
 test('straightening maps each corner of a skewed print and rejects crossing handles',()=>{
   const corners=[[.05,.2],[.9,.1],[.95,.95],[.15,.8]];
@@ -22,7 +23,7 @@ test('sharpen strengthens an edge and keeps flat areas and alpha intact',async()
     const i=(y*width+x)*4,value=x<3?80:160;
     data.set([value,value,value,255],i);
   }
-  const nearDark=(width+2)*4,nearLight=nearDark+4,flat=nearLight+4;
+  const nearDark=(width+2)*4,nearLight=nearDark+4,flat=nearLight+8;
   await sharpenPixels({width,height,data},.8);
   assert.ok(data[nearDark]<80);
   assert.ok(data[nearLight]>160);

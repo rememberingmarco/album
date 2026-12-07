@@ -1,4 +1,5 @@
 import {t} from './family-language.js';
+import {sharpenPixels,sharpenRadius} from './photo-unsharp-mask.js';
 
 const defaultCorners = () => [[0, 0], [1, 0], [1, 1], [0, 1]];
 const clamp = (value, maximum) => Math.max(0, Math.min(maximum, value));
@@ -68,37 +69,32 @@ async function straighten(canvas, geometry) {
   return output;
 }
 
-export async function sharpenPixels(image, strength) {
-  const {data,width,height}=image;
-  if(width<3||height<3||strength===0)return;
-  const row=()=>new Float32Array(width);
-  let previous=row(),center=row(),next=row();
-  function luminance(y,target){
-    for(let x=0,i=y*width*4;x<width;x++,i+=4){
-      target[x]=.2126*data[i]+.7152*data[i+1]+.0722*data[i+2];
-    }
-  }
-  luminance(0,previous);
-  luminance(1,center);
-  for(let y=1;y<height-1;y++){
-    luminance(y+1,next);
-    for(let x=1,i=(y*width+1)*4;x<width-1;x++,i+=4){
-      if(data[i+3]!==255)continue;
-      const detail=center[x]-(previous[x]+next[x]+center[x-1]+center[x+1])/4;
-      const delta=Math.sign(detail)*Math.min(23,Math.max(0,Math.abs(detail)-2)*strength);
-      data[i]+=delta;data[i+1]+=delta;data[i+2]+=delta;
-    }
-    [previous,center,next]=[center,next,previous];
-    if(y%128===127)await yieldToPage();
-  }
+// Read enough adjacent pixels that the detail view and full-size strips use
+// exactly the same filter at shared coordinates.
+function drawSharpenedRegion(source,target,x,y,width,height,strength,destinationY=0){
+  const left=Math.max(0,x-sharpenRadius),top=Math.max(0,y-sharpenRadius);
+  const right=Math.min(source.canvas.width,x+width+sharpenRadius);
+  const bottom=Math.min(source.canvas.height,y+height+sharpenRadius);
+  const image=source.getImageData(left,top,right-left,bottom-top);
+  sharpenPixels(image,strength);
+  target.putImageData(image,left-x,destinationY+top-y,x-left,y-top,width,height);
 }
 
 async function sharpen(canvas,strength){
-  const context=canvas.getContext('2d');
-  const image=context.getImageData(0,0,canvas.width,canvas.height);
-  await sharpenPixels(image,strength);
-  context.putImageData(image,0,0);
-  return canvas;
+  const output=document.createElement('canvas');
+  output.width=canvas.width;
+  output.height=canvas.height;
+  const source=canvas.getContext('2d'),target=output.getContext('2d');
+  try{
+    for(let y=0;y<canvas.height;y+=128){
+      drawSharpenedRegion(source,target,0,y,canvas.width,Math.min(128,canvas.height-y),strength,y);
+      await yieldToPage();
+    }
+    return output;
+  }catch(error){
+    output.width=output.height=1;
+    throw error;
+  }
 }
 
 function element(tag, text, className){
@@ -167,6 +163,90 @@ function addCornerControls(body, source, apply, status){
   return ()=>straighten(source,geometry);
 }
 
+function addSharpenControls(body,source,apply,status){
+  const stage=element('div',null,'sharpen-stage');
+  const detail=element('canvas',null,'sharpen-detail');
+  const hint=element('p',"Drag the photo or use arrow keys to inspect detail.",'meta sharpen-hint');
+  hint.id='sharpen-hint';
+  detail.tabIndex=0;
+  detail.setAttribute('aria-label',t("Full-resolution detail"));
+  detail.setAttribute('aria-describedby',hint.id);
+  const label=element('label',null,'sharpen-amount');
+  label.htmlFor='sharpen-strength';
+  const readout=element('span');
+  readout.setAttribute('aria-hidden','true');
+  label.append(element('span','Sharpness'),readout);
+  const slider=element('input');
+  slider.id='sharpen-strength';
+  slider.type='range';slider.min='0';slider.max='100';slider.value='25';
+  slider.autofocus=true;
+  stage.append(detail);
+  body.append(stage,hint,label,slider);
+
+  const input=source.getContext('2d'),output=detail.getContext('2d');
+  let x=source.width/2,y=source.height/2,frame,drag;
+  const strength=()=>Number(slider.value)*.015;
+  function paint(){
+    frame=undefined;
+    const density=Math.min(2,window.devicePixelRatio||1);
+    const width=Math.min(source.width,Math.max(1,Math.floor(stage.clientWidth*density)));
+    const height=Math.min(source.height,Math.max(1,Math.floor(Math.min(380,window.innerHeight*.43)*density)));
+    const left=clamp(Math.round(x-width/2),source.width-width);
+    const top=clamp(Math.round(y-height/2),source.height-height);
+    x=left+width/2;y=top+height/2;
+    detail.width=width;detail.height=height;
+    detail.style.width=width/density+'px';
+    detail.style.height=height/density+'px';
+    try{
+      drawSharpenedRegion(input,output,left,top,width,height,strength());
+      apply.disabled=false;
+    }catch{
+      apply.disabled=true;
+      status.textContent=t("Couldn’t apply this edit. Try again.");
+    }
+  }
+  function schedule(){
+    if(frame===undefined)frame=requestAnimationFrame(paint);
+  }
+  function showStrength(){
+    readout.textContent=slider.value+'%';
+    slider.setAttribute('aria-valuetext',readout.textContent);
+    schedule();
+  }
+  slider.addEventListener('input',showStrength);
+  detail.addEventListener('pointerdown',event=>{
+    if(!event.isPrimary||event.button!==0)return;
+    detail.setPointerCapture(event.pointerId);
+    drag=[event.clientX,event.clientY];
+  });
+  detail.addEventListener('pointermove',event=>{
+    if(!drag||!detail.hasPointerCapture(event.pointerId))return;
+    const scale=detail.width/detail.getBoundingClientRect().width;
+    x+=(drag[0]-event.clientX)*scale;y+=(drag[1]-event.clientY)*scale;
+    drag=[event.clientX,event.clientY];
+    schedule();
+  });
+  detail.addEventListener('lostpointercapture',()=>{drag=null;});
+  detail.addEventListener('keydown',event=>{
+    const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+    if(!direction)return;
+    event.preventDefault();
+    x+=direction[0]*48;y+=direction[1]*48;
+    schedule();
+  });
+  const resize=new ResizeObserver(schedule);
+  resize.observe(stage);
+  showStrength();
+  return {
+    process:()=>sharpen(source,strength()),
+    stop:()=>{
+      resize.disconnect();
+      cancelAnimationFrame(frame);
+      detail.width=detail.height=1;
+    }
+  };
+}
+
 export function openPrintTool(mode, source, commit, reportFailure){
   const dialog=element('dialog',null,'album-dialog print-tool-dialog');
   const heading=element('h2',mode==='straighten'?'Straighten a print':'Sharpen');
@@ -177,22 +257,17 @@ export function openPrintTool(mode, source, commit, reportFailure){
   const actions=element('div',null,'print-tool-actions');
   const apply=element('button','Apply','small-button'),cancel=element('button','Cancel','small-button');
   apply.type=cancel.type='button';
-  let process;
+  let process,stopDetail;
   if(mode==='straighten'){
     process=addCornerControls(body,source,apply,status);
   }else{
-    const label=element('label','Sharpness','memory-edit-label');
-    const slider=element('input');
-    slider.type='range';slider.min='0';slider.max='100';slider.value='30';
-    label.append(slider);
-    body.append(label);
-    process=()=>sharpen(source,Number(slider.value)/100);
+    ({process,stop:stopDetail}=addSharpenControls(body,source,apply,status));
   }
   actions.append(cancel,apply);
   dialog.append(heading,body,status,actions);
   cancel.onclick=()=>dialog.close();
   dialog.oncancel=event=>{if(dialog.getAttribute('aria-busy')==='true')event.preventDefault();};
-  dialog.onclose=()=>{source.width=source.height=1;dialog.remove();};
+  dialog.onclose=()=>{stopDetail?.();source.width=source.height=1;dialog.remove();};
   apply.onclick=async()=>{
     dialog.setAttribute('aria-busy','true');
     apply.disabled=cancel.disabled=true;

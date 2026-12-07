@@ -1,5 +1,5 @@
 import {t, localizeFamilyPage} from './family-language.js';
-import {fullPhoto, prepareEditedPhotoPreview} from './family-photo-previews.js';
+import {originalPhotoForEditing, prepareEditedPhotoPreview} from './family-photo-previews.js';
 import {openPrintTool} from './family-photo-tools.js';
 
 import {editorAsset,editorIntegrity} from './editor-library-resource.js';
@@ -84,6 +84,7 @@ async function boot(){
   openRetry.type='button';openRetry.className='small-button';openRetry.textContent=t("Retry opening editor");
   openRetry.hidden=true;status.after(openRetry);
   const tools=document.getElementById('printTools'),undoPrint=document.getElementById('undoPrint');
+  const resolution=document.getElementById('editorResolution');
   let photo,Editor,instance,source,priorPrintEdit;
   tools.setAttribute('aria-label',t("Print tools"));
 
@@ -91,7 +92,7 @@ async function boot(){
     const url=URL.createObjectURL(file);
     instance?.terminate();
     try{
-      instance=new Editor(host,{source:url,observePluginContainerSize:true,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
+      instance=new Editor(host,{source:url,observePluginContainerSize:true,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,savingPixelRatio:1,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
         if(saving)return;
         try{const blob=await imageBlob(image);await send(blob,crypto.randomUUID(),prepareEditedPhotoPreview(blob).catch(()=>null));}
         catch{status.textContent=t("The editor could not prepare a copy. Your original is still available.");}
@@ -143,19 +144,22 @@ async function boot(){
     openRetry.hidden=true;
     status.textContent=t("Loading photo editor…");
     try{
-      const [EditorClass, file]=await Promise.all([
+      const [EditorClass, original]=await Promise.all([
         library().catch(()=>{throw Error(t("The editing tools couldn’t load."));}),
-        photo||=(fullPhoto(id,{originalFirst:true,timeout:60000}).catch(()=>{
+        photo||=(originalPhotoForEditing(id).catch(()=>{
           photo=null;
-          throw Error(t("This photograph couldn’t load for editing."));
+          throw Error(t("The full-size photo couldn’t load. Try again to edit it."));
         }))
       ]);
       Editor=EditorClass;
-      mount(file);
+      mount(original.file);
+      resolution.textContent=t("Full resolution · {width} × {height}",original);
+      resolution.hidden=false;
       tools.hidden=false;
       status.textContent=t("Changes are saved as a separate copy. Your original stays intact.");
     }catch(error){
       tools.hidden=true;
+      resolution.hidden=true;
       host.replaceChildren();
       status.textContent=Editor?t("This photograph could not be opened in the editor. The original is unchanged."):error.message;
       openRetry.hidden=false;

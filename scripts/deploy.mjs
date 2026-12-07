@@ -235,3 +235,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release private on-device straightening and sharpening tools.
 
 // Persist photo edit previews and reuse verified originals for full-size viewing.
+
+// Release live sharpening and native-detail photo editing.

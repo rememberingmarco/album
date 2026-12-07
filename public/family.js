@@ -104,6 +104,11 @@ async function showPhotoVersions(file){
         open.href=photoUrl(version.id);open.target='_blank';open.rel='noopener';
         const download=node('a',t("Download file"),'small-button');download.href='/api/family/media/'+encodeURIComponent(version.id)+'?download=1';
         row.append(open,download);
+        if(file.original_id&&!version.original_id&&!version.trashed){
+          const edit=node('a',t("Edit original"),'small-button');
+          edit.href='/family-photo-editor.html?file='+encodeURIComponent(version.id);
+          row.append(edit);
+        }
       }else row.append(node('span','Permanently deleted','meta'));
       body.append(row);
     }

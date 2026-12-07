@@ -19,7 +19,7 @@ async function decode(blob) {
     if (!['image/heic', 'image/heif'].includes(blob.type)) throw error;
     const {heicTo} = await import('/vendor/heic-to.js');
     const image = await heicTo({blob, type: 'bitmap'});
-    return {image, width: image.width, height: image.height, release: () => image.close()};
+    return {image, width: image.width, height: image.height, converted: true, release: () => image.close()};
   }
 }
 
@@ -82,6 +82,30 @@ async function readImage(url, timeout = 20000) {
     return await response.blob();
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// Editing accepts only the exact stored version. If the original HEIC/HEIF
+// needs a decoder, wrap its native pixels in a lossless, same-size PNG.
+export async function originalPhotoForEditing(id) {
+  const original = await readImage(originalUrl(id), 60000);
+  const {image, width, height, converted, release} = await decode(original);
+  try {
+    if (!width || !height) throw Error('Original dimensions unavailable');
+    if (!converted) return {file: original, width, height};
+    const canvas = document.createElement('canvas');
+    try {
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d').drawImage(image, 0, 0, width, height);
+      const file = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!file) throw Error('Full-resolution conversion unavailable');
+      return {file, width, height};
+    } finally {
+      canvas.width = canvas.height = 1;
+    }
+  } finally {
+    release();
   }
 }
 

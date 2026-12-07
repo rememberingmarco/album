@@ -134,3 +134,11 @@
 .print-corner:focus-visible::after{outline:2px solid #684638;outline-offset:3px}
 .print-tool-actions{display:flex;justify-content:flex-end;gap:6px}
 .print-tool-actions button{min-height:44px;margin:0}
+
+.sharpen-stage{display:grid;place-items:center;overflow:hidden;background:#231d19;border-radius:9px;margin-top:10px}
+.sharpen-detail{display:block;max-width:100%;touch-action:none;cursor:grab}
+.sharpen-detail:active{cursor:grabbing}
+.sharpen-detail:focus-visible{outline:3px solid #e7c99e;outline-offset:-3px}
+.sharpen-hint{margin:.5rem 0 1rem;font-size:.8rem}
+.sharpen-amount{display:flex;justify-content:space-between;gap:1rem;font-weight:600}
+#sharpen-strength{width:100%;margin:.5rem 0 1rem;accent-color:#684638}

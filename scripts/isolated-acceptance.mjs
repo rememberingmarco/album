@@ -531,6 +531,84 @@ try{
    const printOriginal=await fetch(origin+'/api/family/media/'+file.id+'?download=1',{headers:auth});
    assert.deepEqual(Buffer.from(await printOriginal.arrayBuffer()),readFileSync(source));
    console.log('PASS: four-corner straightening, undo, sharpening, and saving a linked copy while preserving original bytes.');
+
+   const fullRes=join(temp,'qa-detail.png');
+   execFileSync('ffmpeg',['-v','error','-f','lavfi','-i',
+     "nullsrc=s=3200x2400,geq=lum='80+96*mod(X,2)':cb=128:cr=128",
+     '-frames:v','1','-threads','1',fullRes]);
+   await editorPage.goto(origin+'/family-import.html');
+   await editorPage.locator('#files').setInputFiles(fullRes);
+   await editorPage.locator('#submit').click();
+   await editorPage.locator('#afterImport').waitFor({timeout:60000});
+   const imported=await (await fetch(origin+'/api/family',{headers:auth})).json();
+   const fine=imported.submissions.flatMap(group=>group.files).find(file=>file.name==='qa-detail.png');
+   assert.ok(fine);
+   const imageRoute='**/api/family/media/'+fine.id+'*';
+   let fullSourceUnavailable=true,previewRequests=0;
+   await editorPage.route(imageRoute,route=>{
+     if(new URL(route.request().url()).searchParams.has('preview')){
+       previewRequests++;
+       return route.fulfill({contentType:'image/png',body:readFileSync(photo)});
+     }
+     return fullSourceUnavailable?route.fulfill({status:503}):route.continue();
+   });
+   await editorPage.goto(origin+'/family-photo-editor.html?file='+fine.id);
+   await editorPage.getByText('The full-size photo couldn’t load. Try again to edit it.').waitFor();
+   assert.equal(previewRequests,0,'A working preview must never become the editor input');
+   await editorPage.getByRole('button',{name:'Sharpen',exact:true}).waitFor({state:'hidden'});
+   fullSourceUnavailable=false;
+   await editorPage.getByRole('button',{name:'Retry opening editor',exact:true}).click();
+   await editorPage.getByText('Full resolution · 3200 × 2400').waitFor();
+   await editorPage.locator('.FIE_rotate-tool-button').waitFor();
+   await editorPage.getByRole('button',{name:'Sharpen',exact:true}).click();
+   const detail=editorPage.getByLabel('Full-resolution detail');
+   const sharpness=editorPage.getByRole('slider',{name:'Sharpness'});
+   await sharpness.press('Home');
+   await editorPage.waitForFunction(()=>{
+     const canvas=document.querySelector('.sharpen-detail');
+     if(!canvas?.width)return false;
+     const pixels=canvas.getContext('2d').getImageData(0,0,2,1).data;
+     return pixels[3]===255&&Math.abs(pixels[0]-pixels[4])>70;
+   });
+   const contrast=await detail.evaluate(canvas=>{
+     const pixel=canvas.getContext('2d').getImageData(0,0,2,1).data;
+     return Math.abs(pixel[0]-pixel[4]);
+   });
+   await sharpness.press('End');
+   await editorPage.waitForFunction(baseline=>{
+     const canvas=document.querySelector('.sharpen-detail');
+     const pixel=canvas.getContext('2d').getImageData(0,0,2,1).data;
+     return Math.abs(pixel[0]-pixel[4])>baseline+20;
+   },contrast);
+   await editorPage.getByRole('dialog',{name:'Sharpen'}).getByRole('button',{name:'Apply'}).click();
+   await editorPage.getByText('Print edit applied. Save to keep an edited copy.').waitFor();
+   await saveButtons.first().click();
+   if(await saveButtons.count()>1)await saveButtons.last().click();
+   await editorPage.waitForURL('**/family');
+   const detailVersions=await (await fetch(origin+'/api/family/photo-versions?file='+fine.id,{headers:auth})).json();
+   const savedDetail=detailVersions.versions.find(version=>version.original_id===fine.id);
+   assert.ok(savedDetail);
+   const result=await editorPage.evaluate(async id=>{
+     const response=await fetch('/api/family/media/'+id);
+     const url=URL.createObjectURL(await response.blob());
+     try{
+       const image=new Image();
+       image.src=url;
+       await image.decode();
+       const strip=document.createElement('canvas');
+       strip.width=2;strip.height=1;
+       const ctx=strip.getContext('2d');
+       ctx.drawImage(image,1600,1200,2,1,0,0,2,1);
+       const pixel=ctx.getImageData(0,0,2,1).data;
+       return {width:image.naturalWidth,height:image.naturalHeight,contrast:Math.abs(pixel[0]-pixel[4])};
+     }finally{URL.revokeObjectURL(url);}
+   },savedDetail.id);
+   assert.deepEqual([result.width,result.height],[3200,2400]);
+   assert.ok(result.contrast>contrast+20,'The saved original-size image retains strengthened one-pixel detail');
+   const untouched=await fetch(origin+'/api/family/media/'+fine.id+'?download=1',{headers:auth});
+   assert.deepEqual(Buffer.from(await untouched.arrayBuffer()),readFileSync(fullRes));
+   console.log('PASS: the editor refuses thumbnail input, sharpens native pixels live, and saves verified 3200 × 2400 detail without rewriting the original.');
+
  }
  if(process.argv.includes('--backup')){
    const named=await fetch(origin+'/api/family/details',{
