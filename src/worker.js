@@ -53,6 +53,30 @@ const db=(env,sql,...args)=>env.DB.prepare(sql).bind(...args);
 const first=(env,sql,...args)=>db(env,sql,...args).first();
 const all=async(env,sql,...args)=>(await db(env,sql,...args).all()).results;
 const run=(env,sql,...args)=>db(env,sql,...args).run();
+// The media snapshot contains only authorization decisions and display keys.
+const visibilityTables={
+  files:'state,mime,submission_id',
+  submissions:'status,consent,token_hash,created',
+  family_memory_details:'trashed',
+  family_album_files:'',
+  memorial_display_assets:'',
+  memorial_photo_permission:'granted',
+  memorial_display_permission:'',
+  memorial_contributions:'kind,hidden',
+  memorial_curation:'hidden,listed,pin',
+  memorial_live:'',
+  photo_edits:'',
+  memory_fingerprints:'',
+  family_import_sources:'',
+  import_batches:''
+};
+function visibilityTriggers(env){
+  return Object.entries(visibilityTables).flatMap(([table,columns])=>['INSERT','UPDATE','DELETE'].map(action=>{
+    const event=action==='UPDATE'&&columns?'UPDATE OF '+columns:action;
+    return env.DB.prepare(`CREATE TRIGGER IF NOT EXISTS visibility_${table}_${action.toLowerCase()}
+      AFTER ${event} ON ${table} BEGIN UPDATE memorial_media_revision SET revision=revision+1 WHERE id=1; END`);
+  }));
+}
 let schema;
 async function ready(env){
   if(!schema) schema=env.DB.batch([
@@ -116,7 +140,10 @@ async function ready(env){
     env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_recent ON submissions(created DESC,id DESC)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS photo_edits_original ON photo_edits(original_id)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS memory_fingerprints_digest ON memory_fingerprints(digest)"),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_updated ON submissions(status,updated)")
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_updated ON submissions(status,updated)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_media_revision (id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL)"),
+    env.DB.prepare("INSERT OR IGNORE INTO memorial_media_revision VALUES (1,0)"),
+    ...visibilityTriggers(env)
   ]).catch(e=>{schema=undefined;throw e;});
   await schema;
 }
@@ -1020,20 +1047,46 @@ async function revalidatablePhoto(objectKey){
 function isCurrentPhoto(req,etag){
   return !req.headers.has('Range')&&(req.headers.get('If-None-Match')||'').split(',').some(tag=>tag.trim().replace(/^W\//,'')===etag);
 }
+const publicMediaSnapshots=new WeakMap();
+async function mediaRevision(env){
+  const row=await first(env,'SELECT revision FROM memorial_media_revision WHERE id=1');
+  return row.revision;
+}
+async function publicMediaSnapshot(env){
+  let revision=await mediaRevision(env);
+  for(let attempt=0;attempt<3;attempt++){
+    const cached=publicMediaSnapshots.get(env.DB);
+    if(cached?.revision===revision)return cached;
+    const live=await liveMemorial(env);
+    const assets=new Map();
+    for(const item of await memorialCollectionItems(env,live?.draft||emptyMemorial())){
+      if(visibleMemory(item)){
+        assets.set(item.album+'/'+item.id,{object_key:item.object_key,size:item.display_size,mime:item.mime});
+      }
+    }
+    const fresh=await mediaRevision(env);
+    if(revision===fresh){
+      const snapshot={revision,assets};
+      publicMediaSnapshots.set(env.DB,snapshot);
+      return snapshot;
+    }
+    revision=fresh;
+  }
+  throw new Problem('try_again',503);
+}
 async function publicMemorialMedia(req,env,album,id){
   requireThat([MEMORIES,ARTWORK].includes(album),'not_found',404);
-  async function readAsset(){
-    const live=await liveMemorial(env);
-    const rows=await memorialCollectionItems(env,live?.draft||emptyMemorial(),album);
-    const item=rows.find(item=>item.id===id&&visibleMemory(item));
-    return item?{object_key:item.object_key,size:item.display_size,mime:item.mime}:null;
-  }
-  const asset=await readAsset();
+  const key=album+'/'+id;
+  const snapshot=await publicMediaSnapshot(env);
+  const asset=snapshot.assets.get(key);
   requireThat(asset,'not_found',404);
   const mime=asset.mime.startsWith('video/')?'video/mp4':'image/jpeg';
   const headers=mime==='image/jpeg'?await revalidatablePhoto(asset.object_key):{};
   if(headers.ETag&&isCurrentPhoto(req,headers.ETag))return response(null,304,headers);
-  return serveStoredMedia(req,env,asset,mime,async()=>(await readAsset())?.object_key===asset.object_key,headers);
+  return serveStoredMedia(req,env,asset,mime,async()=>{
+    if(await mediaRevision(env)===snapshot.revision)return true;
+    return (await publicMediaSnapshot(env)).assets.get(key)?.object_key===asset.object_key;
+  },headers);
 }
 
 async function savePublicRendition(req,env,url,family=false){

@@ -171,7 +171,7 @@ const quotaBlocked=async response=>response.status===503&&response.headers.has('
 if(!await quotaBlocked(publicPreview))assert.equal(publicPreview.status,404);
 const invalid=await fetch(origin+'/api/start',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({name:'',story:'Synthetic security check, not a real memory',files:[],challenge:'invalid-smoke-test-token'})});
 if(await quotaBlocked(invalid)){
-  console.log('Cloudflare D1 is at its daily limit. The database-dependent admission check is deferred until reset.');
+  console.log('Cloudflare D1 is at its daily limit. Live database checks are deferred until access resumes.');
   try{
     const totals=JSON.parse(execFileSync('npx',['--no-install','wrangler','d1','insights','--sort-by','reads','--limit','8','--time-period','1d','--json'],
       {encoding:'utf8',timeout:15000,stdio:['ignore','pipe','pipe']}));
