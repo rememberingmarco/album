@@ -98,7 +98,8 @@ try{
   await editor.locator('#liveYoutube').fill('https://youtu.be/abcdefghijk');
   await editor.getByRole('button',{name:'Save montage'}).click();
   await editor.getByText('Homepage updated.',{exact:true}).waitFor();
-  await page.reload();
+  assert.equal((await parse(await curate())).youtube,'https://youtu.be/abcdefghijk');
+  await page.goto(origin+'/?lang=en&fixture=montage');
   await checkLayout(['hero','montage','memories','contribute','stories','add-story','FOOTER']);
   assert.match(await page.locator('#montage iframe').getAttribute('src'),/youtube-nocookie\.com\/embed\/abcdefghijk/);
 
