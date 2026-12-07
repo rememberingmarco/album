@@ -125,7 +125,8 @@ try{
   const albumById=new Map(restoredAlbums.albums.map(album=>[album.id,album]));
   for(const album of manifest.albums){
     const restored=albumById.get(album.id);
-    assert.deepEqual([restored?.name,restored?.parent_id],[album.name,album.parent_id]);
+    const name=album.id==='marco-memories'?'Homepage Memories':album.name;
+    assert.deepEqual([restored?.name,restored?.parent_id],[name,album.parent_id]);
   }
   const pairs=rows=>rows.map(row=>JSON.stringify([row.album_id,row.file_id])).sort();
   assert.deepEqual(pairs(restoredAlbums.memberships),pairs(manifest.memberships));

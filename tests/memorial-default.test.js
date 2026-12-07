@@ -18,7 +18,12 @@ test('older eligible media show automatically and private states still control p
   const family=(path,data)=>req('/api/family/'+path,data?
     {method:'POST',headers:{Authorization:authorization,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(data)}:
     {headers:{Authorization:authorization}});
+  sql.exec(`CREATE TABLE family_albums (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, created INTEGER NOT NULL,
+    FOREIGN KEY(parent_id) REFERENCES family_albums(id));
+    INSERT INTO family_albums VALUES ('marco-memories',NULL,'Memories',0)`);
   await family('memorial-curation');
+  const {albums}=await (await family('albums')).json();
+  assert.equal(albums.find(album=>album.id==='marco-memories').name,'Homepage Memories');
 
   const addSubmission=sql.prepare("INSERT INTO submissions VALUES (?,?,'','',?,'en','submitted',0,1,1)");
   const addFile=sql.prepare("INSERT INTO files VALUES (?,?,?||'.jpg',?,1,?,NULL,'complete')");

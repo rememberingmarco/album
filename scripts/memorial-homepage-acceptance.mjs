@@ -117,7 +117,10 @@ try{
   console.log('PASS: contributor photo name survives language changes, family can rename it, and the public photo shows the saved title');
   const editor=await familyContext.newPage();
   editor.on('pageerror',error=>failures.push(error.message));
-  await editor.goto(origin+'/family-memorial.html');
+  await editor.goto(origin+'/family');
+  await editor.getByRole('link',{name:'Homepage Memories',exact:true}).click();
+  assert.equal(new URL(editor.url()).hash,'#homepage-memories');
+  assert.equal(await editor.locator('#homepage-memories[open] > summary').innerText(),'Homepage Memories');
   await editor.getByText('Private draft ready.',{exact:true}).waitFor();
   await editor.getByText('Montage and playlist',{exact:true}).click();
   await editor.locator('#liveYoutube').fill('https://youtu.be/abcdefghijk');
@@ -128,7 +131,7 @@ try{
   await checkLayout(['hero','montage','memories','contribute','stories','add-story','FOOTER']);
   assert.match(await page.locator('#montage iframe').getAttribute('src'),/youtube-nocookie\.com\/embed\/abcdefghijk/);
 
-  await editor.getByText('Memories on the homepage',{exact:true}).click();
+  await editor.locator('#homepage-memories[open]').waitFor();
   const photoRow=editor.locator('#homepageMemories .homepage-curation-row').filter({hasText:'memory.png'});
   const videoRow=editor.locator('#homepageMemories .homepage-curation-row').filter({hasText:'memory.mp4'});
   await photoRow.getByRole('button',{name:'Pin',exact:true}).click();
