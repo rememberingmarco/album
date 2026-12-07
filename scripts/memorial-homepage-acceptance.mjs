@@ -72,12 +72,40 @@ try{
   const videoContext=page.locator('#files .file-context').nth(1);
   await videoContext.locator('summary').click();
   await videoContext.locator('textarea').fill('A little video from the picnic.');
-  await page.locator('#submit').click();
-  await page.locator('#thankYou').waitFor({state:'visible',timeout:90000});
-  assert.equal(await page.locator('#mediaPending').isVisible(),false);
+  const originalGate=Promise.withResolvers();
+  const previewGate=Promise.withResolvers();
+  const originalRequests=new Set();
+  let previewRequested=false;
+  await page.route('**/api/part?*',async route=>{
+    originalRequests.add(new URL(route.request().url()).searchParams.get('file'));
+    if(originalRequests.size===2)originalGate.resolve();
+    await originalGate.promise;
+    await route.continue();
+  });
+  await page.route('**/api/public-rendition?*',async route=>{
+    previewRequested=true;
+    await previewGate.promise;
+    await route.continue();
+  });
+  try{
+    await page.locator('#submit').click();
+    await page.locator('#thankYou').waitFor({state:'visible',timeout:20000});
+    assert.equal(originalRequests.size,2);
+    assert.match(await page.locator('#mediaPending').innerText(),/Your files are saved/);
+    const archive=await parse(await request('/api/family',{headers:auth}));
+    assert.ok(archive.submissions.some(row=>row.status==='submitted'&&row.files.some(file=>file.name==='memory.mp4')));
+    await page.waitForFunction(()=>document.querySelector('#mediaPending')?.dataset.t==='preparingMedia');
+  }finally{
+    originalGate.resolve();
+    previewGate.resolve();
+  }
   const galleryTiles=()=>page.locator('#memories template[data-gallery-items]').evaluate(template=>
     Array.from(template.content.querySelectorAll('[data-view]'),tile=>({kind:tile.dataset.view,href:tile.getAttribute('href')})));
   await page.waitForFunction(()=>document.querySelector('#memories template[data-gallery-items]')?.content.querySelectorAll('[data-view]').length===2);
+  assert.equal(previewRequested,true);
+  await page.unroute('**/api/part?*');
+  await page.unroute('**/api/public-rendition?*');
+  await page.locator('#mediaPending').waitFor({state:'hidden'});
   assert.equal(await page.locator('#memories .gallery-preview [data-view=video]').count(),0);
   assert.equal(await page.locator('#memories .gallery-preview [data-view=image]').count(),1);
   await page.waitForFunction(()=>document.querySelector('#memories img')?.naturalWidth>0);
@@ -338,24 +366,29 @@ try{
       verification:document.getElementById('verificationNotice')?.textContent
     })))+'; browser errors: '+failures.join(', '),{cause:error});
   }
-  await importer.locator('#photos').setInputFiles(['default-public.png','deselected-private.png'].map(name=>({
+  const familyFiles=['default-public.png','deselected-private.png',
+    ...Array.from({length:10},(_,i)=>'extra-family-'+i+'.png')];
+  await importer.locator('#photos').setInputFiles(familyFiles.map(name=>({
     name,mimeType:'image/png',buffer:png()
   })));
   const shareOptions=importer.getByRole('checkbox',{name:'Show on the homepage',exact:true});
   assert.equal(await shareOptions.first().isChecked(),true);
   assert.equal(await shareOptions.last().isChecked(),true);
-  await shareOptions.last().uncheck();
+  for(const checkbox of (await shareOptions.all()).slice(1))await checkbox.uncheck();
   await importer.getByRole('textbox',{name:'Photo name (optional)',exact:true}).first().fill('Family picnic');
   await importer.getByRole('textbox',{name:'Uploaded by (optional)',exact:true}).fill('Family test uploader');
-  let partFailures=0;
+  let partFailures=0,interruptedFile;
   await importer.route('**/api/part?*', async route=>{
-    if(partFailures++<3)await route.abort('failed');
+    const file=new URL(route.request().url()).searchParams.get('file');
+    interruptedFile??=file;
+    if(file===interruptedFile&&partFailures++<3)await route.abort('failed');
     else await route.continue();
   });
   await importer.locator('#submit').click();
   await importer.getByRole('button',{name:'Try again',exact:true}).click();
   await importer.getByText('Your memories are saved.',{exact:true}).waitFor();
   await importer.unroute('**/api/part?*');
+  await importer.locator('#mediaPending').waitFor({state:'hidden'});
   const imports=(await parse(await curate())).items;
   const publicPhoto=imports.find(item=>item.name==='default-public.png');
   const privatePhoto=imports.find(item=>item.name==='deselected-private.png');
@@ -364,7 +397,9 @@ try{
   assert.equal(imports.filter(item=>item.name==='default-public.png').length,1);
   assert.ok(privatePhoto&&!privatePhoto.eligible);
   const {submissions}=await parse(await request('/api/family',{headers:auth}));
-  assert.equal(submissions.find(submission=>submission.files.some(file=>file.id===publicPhoto.id))?.name,'Family test uploader');
+  const familySubmission=submissions.find(submission=>submission.files.some(file=>file.id===publicPhoto.id));
+  assert.equal(familySubmission?.name,'Family test uploader');
+  assert.equal(familySubmission?.files.length,12);
   const display=id=>'/memorial-media/'+memoryAlbum+'/'+id;
   assert.equal((await request(display(publicPhoto.id))).status,200);
   assert.equal((await request(display(privatePhoto.id))).status,404);
@@ -382,7 +417,7 @@ try{
   await importer.route('**/api/public-rendition?*',route=>route.abort('failed'));
   await importer.getByRole('button',{name:'Save memories',exact:true}).click();
   await importer.getByText('Your memories are saved.',{exact:true}).waitFor();
-  await importer.locator('#mediaPending').waitFor({state:'visible'});
+  await importer.getByText(/Some photos or videos still need a display copy/).waitFor();
   const savedOriginal=(await parse(await curate())).items.find(item=>item.name==='family-original-only.png');
   assert.ok(savedOriginal?.eligible&&!savedOriginal.ready);
   const original=await request('/api/family/media/'+savedOriginal.id,{headers:auth});

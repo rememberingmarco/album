@@ -28,7 +28,7 @@ Object.assign(copy.en,{
   artwork:'Marco’s art',playlist:'Playlist',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
   mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
   close:'Close',previous:'Previous',next:'Next',watchMontage:'Watch on YouTube',thanksSub:'Thank you for sharing a little piece of Marco.',
-  preparingMedia:'Getting your photos and videos ready…',mediaPending:'Your originals were received. Some photos or videos still need a display copy.'
+  preparingMedia:'Your files are saved. Keep this page open while we prepare them for the memorial.',mediaPending:'Your originals were received. Some photos or videos still need a display copy.'
 });
 Object.assign(copy.es,{
   photoName:'Nombre de la foto (opcional)',photoNameExample:'P. ej., Marco en la playa',
@@ -38,7 +38,7 @@ Object.assign(copy.es,{
   artwork:'El arte de Marco',playlist:'Lista de reproducción',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
   mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
   close:'Cerrar',previous:'Anterior',next:'Siguiente',watchMontage:'Ver en YouTube',thanksSub:'Gracias por compartir un pedacito de Marco.',
-  preparingMedia:'Preparando tus fotos y videos…',mediaPending:'Recibimos tus archivos originales. Algunas fotos o videos aún necesitan una copia para mostrarse.'
+  preparingMedia:'Tus archivos se guardaron. Deja esta página abierta mientras los preparamos para el memorial.',mediaPending:'Recibimos tus archivos originales. Algunas fotos o videos aún necesitan una copia para mostrarse.'
 });
 Object.assign(copy.en,{
   backToFamily:'Back to family memories',seeFamilyMemories:'See family memories',
@@ -110,7 +110,7 @@ undoRemoval.onclick=()=>{
   drawFiles();
   $('files').children[index]?.querySelector('button')?.focus();
 };
-let publicMediaPending=false;
+let renditionJobs=[],displayWork=Promise.resolve(),displayReceipt;
 let files=[],config=null,challenge='',busy=false,session=null,recording=null,statusKey='',doneBytes=0,batchOffset=0;
 const translate=k=>copy[lang][k]||copy[lang].try_again;
 function setStatus(k){statusKey=k;$('status').textContent=k?translate(k):'';}
@@ -280,6 +280,58 @@ async function makeFamilyPhotoRendition(file){
   }finally{clearTimeout(timeout);}
 }
 function showProgress(total){$('progress').hidden=false;$('progress').value=total?Math.round(100*doneBytes/total):0;}
+
+async function uploadOriginals(batch,upload,headers,total){
+  let nextFile=0,failure;
+  async function transfer(){
+    while(!failure&&nextFile<batch.length){
+      const index=nextFile++;
+      if(upload.completed[index])continue;
+      const file=batch[index],entry=upload.files[index];
+      const id=encodeURIComponent(entry.id),partSize=entry.partSize||upload.partSize;
+      try{
+        for(let partNumber=upload.next[index];partNumber<=entry.parts;partNumber++){
+          const part=file.slice((partNumber-1)*partSize,Math.min(partNumber*partSize,file.size));
+          await request('/api/part?file='+id+'&part='+partNumber,{method:'PUT',headers,body:part},2);
+          upload.next[index]=partNumber+1;
+          doneBytes+=part.size;
+          showProgress(total);
+          if(failure)return;
+        }
+        await request('/api/complete-file?file='+id,{method:'POST',headers},2);
+        upload.completed[index]=true;
+      }catch(error){failure??=error;}
+    }
+  }
+  await Promise.all([transfer(),transfer(),transfer()]);
+  if(failure)throw failure;
+}
+
+function displayStatus(key){
+  const notice=$('mediaPending');
+  notice.hidden=!key;
+  notice.dataset.t=key||'mediaPending';
+  notice.textContent=key?translate(key):'';
+}
+function prepareGalleryAfterSave(jobs){
+  const receipt={};
+  displayReceipt=receipt;
+  displayStatus(jobs.length?'preparingMedia':'');
+  if(!jobs.length)return;
+  displayWork=displayWork.then(async()=>{
+    let needsPreview=false;
+    for(const {file,id,headers} of jobs){
+      try{
+        const rendition=familyUpload?await makeFamilyPhotoRendition(file):await makeRendition(file);
+        await request('/api/public-rendition?file='+encodeURIComponent(id),{
+          method:'PUT',headers:{...headers,'Content-Type':rendition.type},body:rendition
+        },familyUpload?0:2);
+      }catch{needsPreview=true;}
+    }
+    if(displayReceipt===receipt)displayStatus(needsPreview?'mediaPending':'');
+    if(!familyUpload)await refreshHomepage();
+  });
+}
 $('memoryForm').addEventListener('submit',async e=>{
   e.preventDefault();if(busy||recording||requestingMic)return;
   if(!files.length){setStatus('empty');return;}
@@ -310,49 +362,27 @@ $('memoryForm').addEventListener('submit',async e=>{
       }
       showProgress(total);
       const headers={Authorization:'Bearer '+session.token};
-      for(let i=0;i<batch.length;i++){
-        const f=batch[i],id=session.files[i].id,partSize=session.files[i].partSize||session.partSize;
-        if(session.completed[i])continue;
-        for(let n=session.next[i];n<=session.files[i].parts;n++){
-          const part=f.slice((n-1)*partSize,Math.min(n*partSize,f.size));
-          await request('/api/part?file='+encodeURIComponent(id)+'&part='+n,{method:'PUT',headers,body:part},2);
-          session.next[i]=n+1;doneBytes+=part.size;showProgress(total);
-        }
-        await request('/api/complete-file?file='+encodeURIComponent(id),{method:'POST',headers},2);
-        session.completed[i]=true;
-        if(familyUpload)continue;
-        setStatus('preparingMedia');
-        try{
-          const rendition=displayKind(f)&&await makeRendition(f);
-          if(rendition)await request('/api/public-rendition?file='+encodeURIComponent(id),{
-            method:'PUT',headers:{...headers,'Content-Type':rendition.type},body:rendition
-          },2);
-        }catch{
-          publicMediaPending=true;
-        }
-        setStatus('sending');
-      }
-      if(familyUpload)setStatus('finishingUpload');
+      await uploadOriginals(batch,session,headers,total);
+      setStatus('finishingUpload');
       await request('/api/finish',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({id:session.id})},2);
-      if(familyUpload){
-        setStatus('preparingMedia');
-        for(const [index,file] of batch.entries()){
-          if(displayKind(file)!=='image'||contexts.get(file)?.show_on_homepage===false)continue;
-          try{
-            const rendition=await makeFamilyPhotoRendition(file);
-            await request('/api/public-rendition?file='+encodeURIComponent(session.files[index].id),{
-              method:'PUT',headers:{...headers,'Content-Type':rendition.type},body:rendition
-            });
-          }catch{publicMediaPending=true;}
+      for(const [index,file] of batch.entries()){
+        const kind=displayKind(file);
+        if(kind&&(!familyUpload||(kind==='image'&&contexts.get(file)?.show_on_homepage!==false))){
+          renditionJobs.push({file,id:session.files[index].id,headers});
         }
       }
       batchOffset+=batch.length;session=null;
     }while(batchOffset<files.length);
     batchOffset=0;doneBytes=0;familyBatchKey=undefined;
-    session=null;removedFile=null;$('mediaPending').hidden=!publicMediaPending;$('memoryForm').hidden=true;$('thankYou').hidden=false;$('thankYou').scrollIntoView({block:'center'});files=[];contexts.clear();expanded.clear();mediaFiles.clear();setStatus('');
+    session=null;removedFile=null;$('memoryForm').hidden=true;$('thankYou').hidden=false;$('thankYou').scrollIntoView({block:'center'});files=[];contexts.clear();expanded.clear();mediaFiles.clear();setStatus('');
     if(familyUpload)$('familyUploadDone').hidden=false;
-    else refreshHomepage();
+    prepareGalleryAfterSave(renditionJobs);
+    renditionJobs=[];
   }catch(e){
+    if(renditionJobs.length){
+      prepareGalleryAfterSave(renditionJobs);
+      renditionJobs=[];
+    }
     const key=Object.hasOwn(copy.en,e.message)?e.message:'try_again';
     setStatus(session&&!['expired','storage_full'].includes(key)?'try_again':key);
     if(familyUpload&&!session&&!batchOffset&&e.status>=400&&e.status<500&&e.status!==409)familyBatchKey=undefined;
@@ -361,7 +391,7 @@ $('memoryForm').addEventListener('submit',async e=>{
 });
 $('again').onclick=()=>{
   if(familyUpload)$('familyUploadDone').hidden=true;
-  session=null;batchOffset=0;removedFile=null;publicMediaPending=false;files=[];contexts.clear();expanded.clear();mediaFiles.clear();doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('progress').hidden=true;freeze(false);setStatus('');resetChallenge();$('contribute').querySelector('summary').focus();
+  session=null;batchOffset=0;removedFile=null;displayReceipt=null;renditionJobs=[];files=[];contexts.clear();expanded.clear();mediaFiles.clear();doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('progress').hidden=true;freeze(false);setStatus('');resetChallenge();$('contribute').querySelector('summary').focus();
 };
 window.addEventListener('beforeunload',e=>{if(busy||session||batchOffset||recording||files.length||storySending||storySession||$('story')?.value.trim()||$('storyName')?.value.trim()||$('name').value.trim()){e.preventDefault();e.returnValue='';}});
 function translateMemorial(root){
