@@ -222,3 +222,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release original photo zoom and explicit preview status.
 
 // Release unified language selection for the bilingual contribution form.
+
+// Recover private photo editor loading through the signed-in page.

@@ -396,12 +396,24 @@ try{
    const source=safari?heic:photo;
    const file=s.files.find(file=>file.name===(safari?'qa.heic':'qa.png'));
    const editorPage=await family.newPage();
+   let editorFetches=0;
+   await editorPage.route('**/vendor/filerobot-image-editor.min.js',route=>{
+     // Native script subresources can lose Basic credentials. Simulate that
+     // plus a transient failure of the signed-in fetch.
+     if(route.request().resourceType()==='script')return route.fulfill({status:401});
+     if(++editorFetches===1)return route.fulfill({status:503});
+     return route.continue();
+   });
    await editorPage.goto(origin+'/family');
    await editorPage.getByRole('button',{name:'Timeline',exact:true}).click();
    await editorPage.getByRole('button',{name:'Open '+file.name,exact:true}).click();
    await editorPage.getByRole('button',{name:'Edit photo',exact:true}).click();
    await editorPage.waitForURL('**/family-photo-editor.html?file=*');
+   await editorPage.getByText('The editing tools couldn’t load.',{exact:true}).waitFor();
+   await editorPage.getByRole('button',{name:'Retry opening editor',exact:true}).click();
    await editorPage.getByText('Changes are saved as a separate copy.',{exact:false}).waitFor();
+   assert.equal(editorFetches,2);
+   console.log('PASS: editor opens with a verified signed-in bundle after a transient failure, even when native script requests are denied.');
    await editorPage.locator('.FIE_rotate-tool-button').click();
    const slider=editorPage.locator('.FIE_rotate-slider input[type=range]');
    const undo=editorPage.locator('button[title="Undo last operation"]');

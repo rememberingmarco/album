@@ -64,7 +64,15 @@ try{
   const displayed=page.locator('.memory-viewer[open] img.viewer-media[data-photo-resolution="full"]');
   await displayed.waitFor({state:'visible',timeout:30000});
   assert.ok(await displayed.evaluate(image=>image.complete&&image.naturalWidth>0));
-  await page.getByRole('button',{name:'Close',exact:true}).click();
+  stage='photo editor opening';
+  await page.getByRole('button',{name:'Edit photo',exact:true}).click();
+  await page.waitForURL('**/family-photo-editor.html?file=*');
+  await page.locator('.FIE_rotate-tool-button').waitFor({state:'visible',timeout:70000});
+  await page.getByRole('link',{name:'Back to collection',exact:true}).click();
+  await page.waitForURL('**/family');
+  if(await page.locator('.memory-viewer[open]').count()){
+    await page.getByRole('button',{name:'Close',exact:true}).click();
+  }
   for(const view of ['Timeline','Favorites','Albums','Montage','All Memories']){
     stage=view+' view';
     const button=page.getByRole('button',{name:view,exact:true});

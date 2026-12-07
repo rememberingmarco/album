@@ -1404,7 +1404,9 @@ export default {
       const headers=new Headers(asset.headers);for(const [k,v] of Object.entries(security))headers.set(k,v);
       if(path==='/family.html'||path==='/family-memorial.html'||path==='/family-photo-editor.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"));
       if(path==='/vendor/ocr/worker.min.js')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"));
-      if(path==='/family-photo-editor.html')headers.set('Content-Security-Policy',headers.get('Content-Security-Policy').replace("style-src 'self'","style-src 'self' 'unsafe-inline'"));
+      if(path==='/family-photo-editor.html')headers.set('Content-Security-Policy',headers.get('Content-Security-Policy')
+        .replace("script-src 'self'","script-src 'self' blob:")
+        .replace("style-src 'self'","style-src 'self' 'unsafe-inline'"));
       return new Response(asset.body,{status:asset.status,headers});
     }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
   },

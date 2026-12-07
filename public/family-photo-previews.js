@@ -48,9 +48,9 @@ export async function encodePreview(blob, compact = false) {
 const originalUrl = id => '/api/family/media/' + encodeURIComponent(id);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function readImage(url) {
+async function readImage(url, timeout = 20000) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+  const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const response = await fetch(url, {credentials: 'same-origin', signal: controller.signal});
     if (!response.ok || !response.headers.get('Content-Type')?.startsWith('image/')) {
@@ -81,13 +81,13 @@ function prepare(id, repair = false) {
   return result;
 }
 
-export async function fullPhoto(id, {originalFirst = false} = {}) {
+export async function fullPhoto(id, {originalFirst = false, timeout} = {}) {
   const original = originalUrl(id);
   const paths = originalFirst ? [original, photoUrl(id)] : [photoUrl(id), original];
   let undecoded;
   for (const url of paths) {
     try {
-      const blob = await readImage(url);
+      const blob = await readImage(url, timeout);
       undecoded = blob;
       const local = URL.createObjectURL(blob);
       try {

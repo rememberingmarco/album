@@ -1,10 +1,44 @@
 import {t, localizeFamilyPage} from './family-language.js';
 import {fullPhoto} from './family-photo-previews.js';
 
+const editorAsset='/vendor/filerobot-image-editor.min.js';
+const editorDigest='6fcd7c93ecfca5e31f82c1b0f999ca55815af97763028d3fe822479d36bf2b2c';
 let loading;
+
+async function loadEditorLibrary(){
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),25000);
+  let bytes;
+  try{
+    const response=await fetch(editorAsset,{credentials:'same-origin',signal:controller.signal});
+    if(!response.ok)throw Error('Editor asset unavailable');
+    bytes=await response.arrayBuffer();
+  }finally{clearTimeout(timeout);}
+  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  const hex=Array.from(digest,byte=>byte.toString(16).padStart(2,'0')).join('');
+  if(hex!==editorDigest)throw Error('Editor asset integrity check failed');
+  // The signed-in fetch reuses the page credentials. The pinned bundle alone is executed.
+  const url=URL.createObjectURL(new Blob([bytes],{type:'text/javascript'}));
+  try{
+    return await new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src=url;
+      const scriptTimeout=setTimeout(finish,10000);
+      function finish(){
+        clearTimeout(scriptTimeout);
+        script.remove();
+        if(typeof window.FilerobotImageEditor==='function')resolve(window.FilerobotImageEditor);
+        else reject(Error('Editor library unavailable'));
+      }
+      script.onload=script.onerror=finish;
+      document.head.append(script);
+    });
+  }finally{URL.revokeObjectURL(url);}
+}
+
 function library(){
-  if(window.FilerobotImageEditor)return Promise.resolve(window.FilerobotImageEditor);
-  if(!loading)loading=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='/vendor/filerobot-image-editor.min.js';script.onload=()=>window.FilerobotImageEditor?resolve(window.FilerobotImageEditor):reject(Error('Editor unavailable'));script.onerror=()=>reject(Error('Editor unavailable'));document.head.append(script);}).catch(e=>{loading=null;throw e;});
+  if(typeof window.FilerobotImageEditor==='function')return Promise.resolve(window.FilerobotImageEditor);
+  if(!loading)loading=loadEditorLibrary().catch(error=>{loading=null;throw error;});
   return loading;
 }
 export function editPhoto(file){location.href='/family-photo-editor.html?file='+encodeURIComponent(file.id);}
@@ -43,7 +77,7 @@ export async function uploadEditedPhoto(originalId,blob,editId,progress){
 async function boot(){
   const host=document.getElementById('editorHost'),status=document.getElementById('editorStatus');
   const id=new URLSearchParams(location.search).get('file');if(!id){status.textContent=t("Choose a photo in the family collection first.");return;}
-  let saving=false,instance;
+  let saving=false;
   const retry=document.createElement('button');
   retry.type='button';retry.className='small-button';retry.textContent=t("Retry edited upload");retry.hidden=true;status.after(retry);
   async function send(blob,editId){
@@ -57,16 +91,39 @@ async function boot(){
     }finally{saving=false;}
   }
   window.addEventListener('beforeunload',e=>{if(saving){e.preventDefault();e.returnValue='';}});
-  try{
-    const Editor=await library();
-    const source=URL.createObjectURL(await fullPhoto(id,{originalFirst:true}));
-    window.addEventListener('pagehide',event=>{if(!event.persisted)URL.revokeObjectURL(source);});
-    instance=new Editor(host,{source,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
-      if(saving)return;
-      try{const blob=await imageBlob(image);await send(blob,crypto.randomUUID());}
-      catch{status.textContent=t("The editor could not prepare a copy. Your original is still available.");}
-    }});
-    instance.render({onClose:()=>{if(!saving)location.replace('/family?return=photo');}});status.textContent=t("Changes are saved as a separate copy. Your original stays intact.");
-  }catch{status.textContent=t("This photograph could not be opened in the editor. The original is unchanged.");}
+  const openRetry=document.createElement('button');
+  openRetry.type='button';openRetry.className='small-button';openRetry.textContent=t("Retry opening editor");
+  openRetry.hidden=true;status.after(openRetry);
+  let photo;
+  async function open(){
+    openRetry.hidden=true;
+    status.textContent=t("Loading photo editor…");
+    let source;
+    try{
+      const [Editor, file]=await Promise.all([
+        library().catch(()=>{throw Error(t("The editing tools couldn’t load."));}),
+        photo||=(fullPhoto(id,{originalFirst:true,timeout:60000}).catch(()=>{
+          photo=null;
+          throw Error(t("This photograph couldn’t load for editing."));
+        }))
+      ]);
+      source=URL.createObjectURL(file);
+      const instance=new Editor(host,{source,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
+        if(saving)return;
+        try{const blob=await imageBlob(image);await send(blob,crypto.randomUUID());}
+        catch{status.textContent=t("The editor could not prepare a copy. Your original is still available.");}
+      }});
+      instance.render({onClose:()=>{if(!saving)location.replace('/family?return=photo');}});
+      window.addEventListener('pagehide',event=>{if(!event.persisted)URL.revokeObjectURL(source);});
+      status.textContent=t("Changes are saved as a separate copy. Your original stays intact.");
+    }catch(error){
+      if(source)URL.revokeObjectURL(source);
+      host.replaceChildren();
+      status.textContent=source?t("This photograph could not be opened in the editor. The original is unchanged."):error.message;
+      openRetry.hidden=false;
+    }
+  }
+  openRetry.onclick=()=>void open();
+  await open();
 }
 if(typeof document!=='undefined'&&document.getElementById('editorHost')){localizeFamilyPage();boot();}
