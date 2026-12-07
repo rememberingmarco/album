@@ -1,9 +1,9 @@
 import {t, localizeFamilyPage} from './family-language.js';
-import {fullPhoto} from './family-photo-previews.js';
+import {fullPhoto, prepareEditedPhotoPreview} from './family-photo-previews.js';
 import {openPrintTool} from './family-photo-tools.js';
 
-const editorAsset='/vendor/filerobot-image-editor.min.js';
 const editorDigest='6fcd7c93ecfca5e31f82c1b0f999ca55815af97763028d3fe822479d36bf2b2c';
+const editorAsset='/vendor/filerobot-image-editor.min.js?v='+editorDigest;
 let loading;
 
 async function loadEditorLibrary(){
@@ -81,14 +81,15 @@ async function boot(){
   let saving=false;
   const retry=document.createElement('button');
   retry.type='button';retry.className='small-button';retry.textContent=t("Retry edited upload");retry.hidden=true;status.after(retry);
-  async function send(blob,editId){
+  async function send(blob,editId,preview){
     retry.hidden=true;saving=true;status.textContent=t("Saving edited copy…");
     try{
-      await uploadEditedPhoto(id,blob,editId,(part,total)=>{status.textContent=t("Saving edited copy… ")+Math.round(part/total*100)+'%';});
+      const edit=await uploadEditedPhoto(id,blob,editId,(part,total)=>{status.textContent=t("Saving edited copy… ")+Math.round(part/total*100)+'%';});
+      await (await preview)?.(edit.id);
       location.replace('/family?return=photo');
     }catch{
       status.textContent=t("The edited copy could not be saved. Your original is still available.");
-      retry.onclick=()=>send(blob,editId);retry.hidden=false;
+      retry.onclick=()=>send(blob,editId,preview);retry.hidden=false;
     }finally{saving=false;}
   }
   window.addEventListener('beforeunload',e=>{if(saving){e.preventDefault();e.returnValue='';}});
@@ -105,7 +106,7 @@ async function boot(){
     try{
       instance=new Editor(host,{source:url,observePluginContainerSize:true,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
         if(saving)return;
-        try{const blob=await imageBlob(image);await send(blob,crypto.randomUUID());}
+        try{const blob=await imageBlob(image);await send(blob,crypto.randomUUID(),prepareEditedPhotoPreview(blob).catch(()=>null));}
         catch{status.textContent=t("The editor could not prepare a copy. Your original is still available.");}
       }});
       instance.render({onClose:()=>{if(!saving)location.replace('/family?return=photo');}});

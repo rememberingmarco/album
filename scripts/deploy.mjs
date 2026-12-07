@@ -226,3 +226,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Recover private photo editor loading through the signed-in page.
 
 // Release private on-device straightening and sharpening tools.
+
+// Persist photo edit previews and reuse verified originals for full-size viewing.

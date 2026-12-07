@@ -446,6 +446,9 @@ function openMemory(id){
     if(tag==='img'){
       openFullSize=node('a',t("Open full size"),'small-button viewer-full-size');
       openFullSize.href=url;
+      media.addEventListener('preview-loaded',()=>{
+        openFullSize.href=media.dataset.originalReady==='1'?media.src:url;
+      });
       openFullSize.target='_blank';
       openFullSize.rel='noopener';
     }

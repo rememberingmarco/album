@@ -45,6 +45,28 @@ export async function encodePreview(blob, compact = false) {
   }
 }
 
+function putPhotoPreview(id, image, compact, {repair = false, signal} = {}) {
+  return fetch(service + '?file=' + encodeURIComponent(id) +
+    (compact ? '&kind=thumbnail' : '') + (repair ? '&repair=1' : ''), {
+    method: 'PUT', headers: {'Content-Type': 'image/jpeg'}, body: image, signal
+  });
+}
+
+// The editor already has the encoded pixels. Prepare from that exact file
+// rather than fetching its full-size copy over the network after navigation.
+export async function prepareEditedPhotoPreview(blob) {
+  const compact = !needsCompatiblePreview({mime: blob.type, size: blob.size});
+  const image = await encodePreview(blob, compact);
+  return async id => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await putPhotoPreview(id, image, compact, {signal: AbortSignal.timeout(4000)});
+        if (response.ok || (response.status < 500 && response.status !== 429)) return;
+      } catch { /* Retry a temporary connection failure once. */ }
+    }
+  };
+}
+
 const originalUrl = id => '/api/family/media/' + encodeURIComponent(id);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -70,16 +92,15 @@ function prepare(id, repair = false) {
     const compact = !needsCompatiblePreview({mime: original.type, size: original.size});
     const image = await encodePreview(original, compact);
     // A storage failure must never hide the preview already decoded on this device.
-    const saved = fetch(service + '?file=' + encodeURIComponent(id) +
-      (compact ? '&kind=thumbnail' : '') + (repair ? '&repair=1' : ''), {
-      method: 'PUT', headers: {'Content-Type': 'image/jpeg'}, body: image
-    }).catch(() => {});
+    const saved = putPhotoPreview(id, image, compact, {repair}).catch(() => {});
     if (!compact && !repair) await saved;
     return image;
   })().finally(() => preparing.delete(id));
   preparing.set(id, result);
   return result;
 }
+
+const verifiedOriginals = new WeakSet();
 
 export async function fullPhoto(id, {originalFirst = false, timeout} = {}) {
   const original = originalUrl(id);
@@ -94,6 +115,7 @@ export async function fullPhoto(id, {originalFirst = false, timeout} = {}) {
         const probe = new Image();
         probe.src = local;
         await probe.decode();
+        if (url === original) verifiedOriginals.add(blob);
         return blob;
       } finally { URL.revokeObjectURL(local); }
     } catch (error) {
@@ -285,6 +307,7 @@ async function displayImage(image, blob, current, resolution) {
     if (previous) URL.revokeObjectURL(previous);
     displayedImages.set(image, local);
     image.dataset.photoResolution = resolution;
+    image.dataset.originalReady = resolution === 'full' && verifiedOriginals.has(blob) ? '1' : '';
     image.dispatchEvent(new Event('preview-loaded'));
     return true;
   } catch (error) {

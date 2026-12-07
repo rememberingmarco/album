@@ -396,11 +396,28 @@ try{
    const source=safari?heic:photo;
    const file=s.files.find(file=>file.name===(safari?'qa.heic':'qa.png'));
    const editorPage=await family.newPage();
-   let editorFetches=0;
-   await editorPage.route('**/vendor/filerobot-image-editor.min.js',route=>{
+   const editedIds=new Set();
+   let blockEditedOriginals=false;
+   await editorPage.route('**/api/family/photo-edit-transfer?*',async route=>{
+     const response=await route.fetch();
+     if(new URL(route.request().url()).searchParams.get('action')==='finish'&&response.ok()){
+       editedIds.add((await response.json()).id);
+     }
+     await route.fulfill({response});
+   });
+   await editorPage.route('**/api/family/media/*',route=>{
+     const url=new URL(route.request().url());
+     if(blockEditedOriginals&&editedIds.has(url.pathname.split('/').pop())&&url.searchParams.get('only')!=='1'){
+       return route.fulfill({status:503});
+     }
+     return route.continue();
+   });
+   let editorFetches=0,vendorAsset;
+   await editorPage.route('**/vendor/filerobot-image-editor.min.js?*',route=>{
      // Native script subresources can lose Basic credentials. Simulate that
      // plus a transient failure of the signed-in fetch.
      if(route.request().resourceType()==='script')return route.fulfill({status:401});
+     vendorAsset=route.request().url();
      if(++editorFetches===1)return route.fulfill({status:503});
      return route.continue();
    });
@@ -413,6 +430,8 @@ try{
    await editorPage.getByRole('button',{name:'Retry opening editor',exact:true}).click();
    await editorPage.getByText('Changes are saved as a separate copy.',{exact:false}).waitFor();
    assert.equal(editorFetches,2);
+   assert.match((await fetch(vendorAsset,{headers:auth})).headers.get('Cache-Control'),/^private, max-age=86400/);
+   assert.equal((await fetch(vendorAsset)).status,401);
    console.log('PASS: editor opens with a verified signed-in bundle after a transient failure, even when native script requests are denied.');
    await editorPage.locator('.FIE_rotate-tool-button').click();
    const slider=editorPage.locator('.FIE_rotate-slider input[type=range]');
@@ -486,7 +505,30 @@ try{
    await editorPage.getByRole('button',{name:'All Memories',exact:true}).click();
    assert.equal(await editorPage.locator('[data-memory-id="'+file.id+'"]').count(),0);
    assert.equal(await editorPage.locator('[data-memory-id="'+firstEdit.id+'"]').count(),0);
-   await editorPage.locator('[data-memory-id="'+newest.id+'"]').waitFor();
+   assert.ok(editedIds.has(newest.id));
+   // Test a new document without a cached Blob and with the edited originals
+   // failing. The exact latest edit still has to visibly render from storage.
+   blockEditedOriginals=true;
+   await editorPage.goto(origin+'/family');
+   await editorPage.getByRole('button',{name:'All Memories',exact:true}).click();
+   const latestTile=editorPage.locator('[data-memory-id="'+newest.id+'"]');
+   await latestTile.scrollIntoViewIfNeeded();
+   await editorPage.waitForFunction(id=>{
+     const image=document.querySelector('[data-memory-id="'+id+'"] img');
+     if(!image?.naturalWidth||image.hidden||!image.getBoundingClientRect().width)return false;
+     const canvas=document.createElement('canvas');
+     canvas.width=canvas.height=1;
+     const context=canvas.getContext('2d');
+     context.drawImage(image,0,0,1,1);
+     return context.getImageData(0,0,1,1).data[3]===255;
+   },newest.id);
+   await latestTile.click();
+   await editorPage.locator('.memory-viewer[open] img[data-photo-resolution="thumbnail"]').waitFor({state:'visible'});
+   console.log('PASS: the latest saved edit visibly decodes in the gallery and viewer when full-size requests fail.');
+   blockEditedOriginals=false;
+   await editorPage.getByRole('button',{name:'Edit photo',exact:true}).click();
+   await editorPage.locator('.FIE_rotate-tool-button').waitFor();
+   assert.equal(new URL(editorPage.url()).searchParams.get('file'),newest.id);
    const search=await (await fetch(origin+'/api/family?q='+encodeURIComponent(file.name),{headers:auth})).json();
    assert.ok(search.submissions.flatMap(group=>group.files).some(item=>item.id===newest.id));
    const printOriginal=await fetch(origin+'/api/family/media/'+file.id+'?download=1',{headers:auth});

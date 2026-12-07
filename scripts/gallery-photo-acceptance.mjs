@@ -111,7 +111,13 @@ try{
   const viewer=page.locator('.memory-viewer[open]');
   const originalPath='/api/family/media/'+jpeg.id;
   const originalLink=viewer.getByRole('link',{name:'Open full size',exact:true});
-  assert.equal(await originalLink.getAttribute('href'),originalPath);
+  await page.waitForFunction(()=>document.querySelector('.memory-viewer[open] .viewer-full-size')?.href.startsWith('blob:'));
+  const originalTabPromise=context.waitForEvent('page');
+  await originalLink.click();
+  const originalTab=await originalTabPromise;
+  await originalTab.waitForFunction(()=>document.querySelector('img')?.naturalWidth===800);
+  assert.ok(originalTab.url().startsWith('blob:'));
+  await originalTab.close();
   assert.equal(await originalLink.getAttribute('target'),'_blank');
   const inlineOriginal=await fetch(origin+originalPath,{headers:auth});
   assert.equal(inlineOriginal.headers.get('Content-Type'),'image/jpeg');

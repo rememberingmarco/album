@@ -1427,6 +1427,8 @@ export default {
       const asset=await env.ASSETS.fetch(new Request(new URL(path,url.origin),{method:req.method}));
       const headers=new Headers(asset.headers);for(const [k,v] of Object.entries(security))headers.set(k,v);
       if(path==='/family.html'||path==='/family-memorial.html'||path==='/family-photo-editor.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"));
+      // Only the fingerprinted, open-source editor code is reusable in the browser.
+      if(path==='/vendor/filerobot-image-editor.min.js'&&asset.ok&&/^[a-f0-9]{64}$/.test(url.searchParams.get('v')||''))headers.set('Cache-Control','private, max-age=86400, immutable');
       if(path==='/vendor/ocr/worker.min.js')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"));
       if(path==='/family-photo-editor.html')headers.set('Content-Security-Policy',headers.get('Content-Security-Policy')
         .replace("script-src 'self'","script-src 'self' blob:")
