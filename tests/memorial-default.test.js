@@ -29,9 +29,9 @@ test('older eligible media show automatically and private states still control p
   const addFile=sql.prepare("INSERT INTO files VALUES (?,?,?||'.jpg',?,1,?,NULL,'complete')");
   const addMembership=sql.prepare("INSERT INTO family_album_files VALUES ('marco-memories',?)");
   const addRendition=sql.prepare("INSERT INTO memorial_display_assets VALUES (?,?,1,1,'ready')");
-  const files=['older-photo','older-video','private-import','no-consent','revoked','restored-backup','pending'];
+  const files=['older-photo','older-video','private-import','no-consent','revoked','restored-backup','pending','older-version','exact-copy'];
   for(const id of files){
-    addSubmission.run(id,id==='restored-backup'?'restored-closed':'synthetic',Number(id!=='no-consent'));
+    addSubmission.run(id,id==='restored-backup'?'restored-closed':'synthetic',Number(!['no-consent','older-version'].includes(id)));
     addFile.run(id,id,id,id==='older-video'?'video/mp4':'image/jpeg','private/'+id);
     addMembership.run(id);
     await env.MEDIA.put('private/'+id,Uint8Array.of(7));
@@ -48,6 +48,8 @@ test('older eligible media show automatically and private states still control p
     ('older-photo','School <portrait>'),
     ('private-import','Private photo name'),
     ('revoked','Revoked photo name')`);
+  sql.exec(`INSERT INTO photo_edits VALUES ('older-photo','older-version',100);
+    INSERT INTO memory_fingerprints VALUES ('older-photo','verified-hash'),('exact-copy','verified-hash')`);
   const display=id=>'/memorial-media/marco-memories/'+id;
   const homepage=async()=>(await req('/')).text();
   const html=await homepage();
@@ -55,12 +57,21 @@ test('older eligible media show automatically and private states still control p
   assert.match(html,/data-photo-name="School &lt;portrait&gt;"/);
   assert.doesNotMatch(html,/Family-only caption|Revoked caption|Internal location|Private photo name|Revoked photo name/);
   assert.match(html,/data-open-gallery="memories"/);
+  const current=await (await family('memorial-curation')).json();
+  assert.ok(current.items.some(item=>item.id==='older-photo'));
+  assert.ok(!current.items.some(item=>['older-version','exact-copy'].includes(item.id)));
+  const visible=current.items.filter(item=>item.eligible&&item.ready&&!item.hidden).map(item=>item.id);
+  const arranged=[...visible].reverse();
+  assert.equal((await family('memorial-curation',{action:'arrange',expected:visible,items:arranged})).status,200);
+  assert.equal((await family('memorial-curation',{action:'arrange',expected:visible,items:arranged})).status,409);
+  const afterArrangement=(await homepage()).split('<template data-gallery-items>')[1];
+  assert.ok(afterArrangement.indexOf(display(arranged[0]))<afterArrangement.indexOf(display(arranged[1])));
   for(const id of ['older-photo','older-video']){
     assert.ok(html.includes(display(id)));
     assert.deepEqual(new Uint8Array(await (await req(display(id))).arrayBuffer()),Uint8Array.of(9));
     assert.equal((await req('/api/family/media/'+id)).status,401);
   }
-  for(const id of ['private-import','no-consent','revoked','restored-backup','pending']){
+  for(const id of ['private-import','no-consent','revoked','restored-backup','pending','older-version','exact-copy']){
     assert.ok(!html.includes(display(id)));
     assert.equal((await req(display(id),{method:'HEAD'})).status,404);
   }
@@ -76,4 +87,21 @@ test('older eligible media show automatically and private states still control p
   assert.equal(renamed.status,200);
   assert.match(await homepage(),/data-photo-name="Family picnic"/);
   assert.equal(sql.prepare("SELECT name FROM files WHERE id='older-photo'").get().name,'older-photo.jpg');
+  const jpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAIAAgDAREAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAVAQEBAAAAAAAAAAAAAAAAAAAICf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AHhPom3/2Q==','base64');
+  assert.equal((await family('memorial-curation',{action:'restore',album:'marco-memories',id:'older-video'})).status,200);
+  const urls=async()=>Array.from((await homepage()).split('<template data-gallery-items>')[1].matchAll(/href="([^"]+)"/g),match=>match[1]);
+  const beforeEdit=await urls();
+  const edit=await req('/api/family/photo-edit?original=older-photo',{method:'POST',
+    headers:{Authorization:authorization,Origin:origin,'Content-Type':'image/jpeg'},body:jpeg});
+  assert.equal(edit.status,200,await edit.clone().text());
+  const latest=await edit.json();
+  assert.equal(latest.public_copy,true);
+  assert.ok((await homepage()).includes(display('older-photo')));
+  const rendition=await req('/api/family/public-rendition?file='+latest.id,{method:'PUT',
+    headers:{Authorization:authorization,Origin:origin,'Content-Type':'image/jpeg'},body:jpeg});
+  assert.equal(rendition.status,201,await rendition.clone().text());
+  assert.ok((await homepage()).includes(display(latest.id)));
+  assert.ok(!(await homepage()).includes(display('older-photo')));
+  assert.deepEqual(await urls(),beforeEdit.map(url=>url===display('older-photo')?display(latest.id):url));
+  assert.equal((await req(display('older-photo'))).status,404);
 });

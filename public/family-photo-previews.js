@@ -21,13 +21,20 @@ function putPhotoPreview(id, image, compact, {repair = false, signal} = {}) {
 export async function prepareEditedPhotoPreview(blob) {
   const compact = !needsCompatiblePreview({mime: blob.type, size: blob.size});
   const image = await encodePreview(blob, compact);
-  return async id => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const response = await putPhotoPreview(id, image, compact, {signal: AbortSignal.timeout(4000)});
-        if (response.ok || (response.status < 500 && response.status !== 429)) return;
-      } catch { /* Retry a temporary connection failure once. */ }
+  return async (id, publicCopy = false) => {
+    async function persist(write) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const response = await write(AbortSignal.timeout(4000));
+          if (response.ok || (response.status < 500 && response.status !== 429)) return;
+        } catch { /* A temporary connection failure can be retried. */ }
+      }
     }
+    const writes = [persist(signal => putPhotoPreview(id, image, compact, {signal}))];
+    if (publicCopy) writes.push(persist(signal => fetch('/api/family/public-rendition?file=' + encodeURIComponent(id), {
+      method:'PUT', headers:{'Content-Type':'image/jpeg'}, body:image, signal
+    })));
+    await Promise.all(writes);
   };
 }
 

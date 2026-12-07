@@ -700,6 +700,10 @@ async function duplicateReview(req,env,url){
   const f=await first(env,"SELECT f.id,f.size,f.object_key FROM files f WHERE f.id=? AND f.state='complete' AND EXISTS(SELECT 1 FROM files other WHERE other.id!=f.id AND other.state='complete' AND other.size=f.size)",data.file_id);
   requireThat(f,'not_found',404);
   if(await first(env,'SELECT digest FROM memory_fingerprints WHERE file_id=?',f.id))return json({ok:true});
+  await fingerprintOriginal(env,f);
+  return json({ok:true});
+}
+async function fingerprintOriginal(env,f){
   const object=await env.MEDIA.get(f.object_key);
   requireThat(object&&object.size===f.size,'not_found',404);
   // Workers native streaming SHA-256 avoids buffering large original videos.
@@ -707,7 +711,16 @@ async function duplicateReview(req,env,url){
   await new Response(object.body).body.pipeTo(stream);
   const digest=Array.from(new Uint8Array(await stream.digest),n=>n.toString(16).padStart(2,'0')).join('');
   await run(env,"INSERT OR IGNORE INTO memory_fingerprints(file_id,digest) SELECT ?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=? AND state='complete')",f.id,digest,f.id);
-  return json({ok:true});
+}
+async function indexDuplicatePhotos(env){
+  await ready(env);
+  const photos=await all(env,`SELECT f.id,f.size,f.object_key FROM family_album_files a JOIN files f ON f.id=a.file_id
+    WHERE a.album_id=? AND f.state='complete' AND f.mime LIKE 'image/%'
+      AND NOT EXISTS(SELECT 1 FROM memory_fingerprints fp WHERE fp.file_id=f.id)
+      AND EXISTS(SELECT 1 FROM files other JOIN family_album_files oa ON oa.file_id=other.id AND oa.album_id=a.album_id
+        WHERE other.state='complete' AND other.mime LIKE 'image/%' AND other.id<>f.id AND other.size=f.size)
+    ORDER BY f.id LIMIT 12`,MEMORIES);
+  for(const photo of photos){try{await fingerprintOriginal(env,photo);}catch{/* Retry when the original is available. */}}
 }
 async function similarityReview(req,env,url){
  if(req.method==='GET'){
@@ -741,10 +754,23 @@ function editedCopyStatements(env,parent,file,key,mime,bytes,transfer=false){
   const id=parent.id;
   const name=parent.name.replace(/\.[^.]+$/,'')+' (edited).'+EDIT_EXT[mime];
   const activeTransfer=transfer?" AND EXISTS(SELECT 1 FROM photo_edit_transfers WHERE id=? AND state='finalizing')":"";
+  const liveGallery=`COALESCE((SELECT json_extract(v.content,'$.gallery') FROM memorial_live l
+    JOIN memorial_versions v ON v.id=l.version_id WHERE l.id=1 AND json_extract(v.content,'$.mode')<>'gathering'),'[]')`;
+  const publicSource=COLLECTION_ALLOWED.replace('json_each(?)','json_each('+liveGallery+')');
   return [
       db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'complete' WHERE EXISTS(SELECT 1 FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND COALESCE(m.trashed,0)=0 AND s.status IN ('submitted','partial'))"+activeTransfer,file,parent.submission_id,name,mime,bytes,key,id,...(transfer?[file]:[])),
       db(env,'INSERT OR IGNORE INTO family_album_files(album_id,file_id) VALUES(?,?)',MEMORIES,file),
       db(env,'INSERT INTO photo_edits(file_id,original_id,created) VALUES(?,?,?)',file,id,now()),
+      db(env,`INSERT INTO family_public_photos(file_id) SELECT ?`+COLLECTION_FROM+
+        " WHERE af.album_id=? AND f.id=? AND "+COLLECTION_CANDIDATE+
+        " AND COALESCE(h.hidden,0)=0 AND "+publicSource,
+        file,MEMORIES,id,MEMORIES,MEMORIES,ARTWORK),
+      db(env,`INSERT INTO memorial_curation(album_id,file_id,pin) SELECT album_id,?,pin FROM memorial_curation
+        WHERE album_id=? AND file_id=? AND pin IS NOT NULL AND EXISTS(SELECT 1 FROM family_public_photos WHERE file_id=?)`,
+        file,MEMORIES,id,file),
+      db(env,`INSERT INTO montage_order(album_id,item_id,position) SELECT album_id,?,position FROM montage_order
+        WHERE album_id=? AND item_id=? AND EXISTS(SELECT 1 FROM family_public_photos WHERE file_id=?)`,
+        'f:'+file,MEMORIES,'f:'+id,file),
       db(env,'INSERT INTO family_photo_names(file_id,display_name) SELECT ?,display_name FROM family_photo_names WHERE file_id=?',file,id),
       db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,COALESCE(c.approximate_date,''),COALESCE(m.location,c.location,''),COALESCE(m.occasion,c.occasion,''),COALESCE(m.description,c.description,'') FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",file,id),
       db(env,"INSERT INTO family_memory_details(file_id,approximate_date) SELECT ?,approximate_date FROM family_memory_details WHERE file_id=? AND approximate_date IS NOT NULL",file,id),
@@ -769,14 +795,14 @@ async function photoEdit(req,env,url){
     await env.MEDIA.put(key,bytes,{httpMetadata:{contentType:mime}});
     await env.DB.batch(editedCopyStatements(env,parent,file,key,mime,bytes.length));
   }catch(e){try{await env.MEDIA.delete(key);}catch{}await run(env,'UPDATE submissions SET reserved=MAX(0,reserved-?) WHERE id=?',bytes.length,parent.submission_id);throw e;}
-  return json({ok:true,id:file,original_id:parent.id});
+  return photoEditReceipt(env,file,parent.id,false);
 }
 async function photoEditTransfer(req,env,url){
   requireThat(['POST','PUT'].includes(req.method)&&req.headers.get('Origin')===url.origin,'unauthorized',403);
   const id=url.searchParams.get('edit'),action=url.searchParams.get('action');
   requireThat(typeof id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id),'invalid_request');
   const saved=await first(env,"SELECT original_id FROM photo_edits JOIN files f ON f.id=photo_edits.file_id WHERE file_id=? AND f.state='complete'",id);
-  if(saved)return json({ok:true,id,original_id:saved.original_id,complete:true});
+  if(saved)return photoEditReceipt(env,id,saved.original_id);
   if(req.method==='POST'&&action==='start'){
     const data=await readJson(req);
     requireThat(Object.hasOwn(EDIT_EXT,data.mime)&&Number.isSafeInteger(data.size)&&data.size>12&&data.size<=MAX_FILE,'invalid_request');
@@ -838,8 +864,32 @@ async function photoEditTransfer(req,env,url){
     const completed=await first(env,'SELECT original_id FROM photo_edits WHERE file_id=?',id);
     if(completed?.original_id!==parent.id)throw error;
   }
-  return json({ok:true,id,original_id:parent.id,complete:true});
+  return photoEditReceipt(env,id,parent.id);
 }
+async function photoEditReceipt(env,id,original,complete=true){
+  const publicCopy=await first(env,'SELECT file_id FROM family_public_photos WHERE file_id=?',id);
+  return json({ok:true,id,original_id:original,...(complete?{complete}:{}),...(publicCopy?{public_copy:true}:{})});
+}
+
+async function preparePublicEditedPreviews(env){
+  await ready(env);
+  const photos=await all(env,`SELECT f.id,pp.object_key,pp.size FROM family_public_photos fp
+    JOIN photo_edits e ON e.file_id=fp.file_id JOIN files f ON f.id=e.file_id
+    JOIN photo_previews pp ON pp.file_id=f.id AND pp.state='ready'
+    LEFT JOIN family_memory_details m ON m.file_id=f.id
+    WHERE f.state='complete' AND COALESCE(m.trashed,0)=0
+      AND NOT EXISTS(SELECT 1 FROM memorial_display_assets d WHERE d.file_id=f.id)
+    ORDER BY e.created LIMIT 12`);
+  for(const photo of photos){
+    try{
+      const object=await env.MEDIA.get(photo.object_key);
+      if(object?.size!==photo.size)continue;
+      const safe=stripJpegMetadata(new Uint8Array(await new Response(object.body).arrayBuffer()));
+      if(safe)await savePreparedJpeg(env,photo.id,safe,'memorial_display_assets');
+    }catch{/* A later scheduled pass can retry a missing public display copy. */}
+  }
+}
+
 async function photoVersions(env,url){
   const id=url.searchParams.get('file');
   const current=await first(env,"SELECT id FROM files WHERE id=? AND state='complete' AND mime LIKE 'image/%'",id);
@@ -880,52 +930,96 @@ const COLLECTION_FROM=`
  LEFT JOIN memorial_display_permission x ON x.file_id=f.id AND x.object_key=d.object_key
  LEFT JOIN memorial_contributions c ON c.submission_id=s.id
  LEFT JOIN memorial_curation h ON h.album_id=af.album_id AND h.file_id=f.id
+ LEFT JOIN montage_order o ON o.album_id=af.album_id AND o.item_id='f:'||f.id
 `;
 const COLLECTION_CANDIDATE="f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND (f.mime LIKE 'image/%' OR (af.album_id=? AND f.mime LIKE 'video/%'))";
 const COLLECTION_ALLOWED=`(
   (af.album_id=? AND ${DEFAULT_PUBLIC_MEMORY})
   OR (p.granted=1 AND x.file_id IS NOT NULL AND (af.album_id=? OR h.listed=1 OR f.id IN (SELECT value FROM json_each(?))))
 )`;
-const COLLECTION_VISIBLE="COALESCE(h.hidden,0)=0 AND d.file_id IS NOT NULL AND "+COLLECTION_ALLOWED;
 const STORY_FROM=" FROM memorial_contributions c JOIN submissions s ON s.id=c.submission_id WHERE c.kind='story' AND s.status='submitted' AND s.story<>''";
 
-async function memorialCollections(env,draft){
-  const rows=await all(env,`SELECT f.id,f.mime,af.album_id AS album,h.pin,x.file_id IS NOT NULL AND p.granted=1 AS permitted,
-    CASE WHEN af.album_id='marco-memories' THEN COALESCE(m.description,context.description,'') ELSE '' END AS description,
-    CASE WHEN af.album_id='marco-memories' THEN COALESCE(photo_name.display_name,'') ELSE '' END AS display_name`+COLLECTION_FROM+
-    ' LEFT JOIN file_context context ON context.file_id=f.id LEFT JOIN family_photo_names photo_name ON photo_name.file_id=f.id'+
-    " WHERE af.album_id IN (?,?) AND "+COLLECTION_CANDIDATE+" AND "+COLLECTION_VISIBLE+
-    " ORDER BY h.pin IS NULL,h.pin,s.created DESC,f.id",MEMORIES,ARTWORK,MEMORIES,MEMORIES,ARTWORK,JSON.stringify(draft.gallery));
-  const memories=rows.filter(row=>row.album===MEMORIES);
-  const legacyOrder=new Map(draft.gallery.map((id,index)=>[id,index]));
-  // Keep the existing public gallery selections and framing, after any explicit pins.
-  for(const row of memories){
-    if(!row.permitted||!legacyOrder.has(row.id))continue;
-    row.legacy=true;
-    row.frame=draft.frames?.gallery?.find(frame=>frame.id===row.id);
+function sortHomepageItems(items,legacyOrder){
+  return items.sort((a,b)=>(a.pin??Infinity)-(b.pin??Infinity)||
+    (a.position??Infinity)-(b.position??Infinity)||
+    (legacyOrder.get(a.id)??Infinity)-(legacyOrder.get(b.id)??Infinity)||
+    b.created-a.created||(a.root_id||a.id).localeCompare(b.root_id||b.id));
+}
+
+function oneTilePerPhoto(items){
+  const photos=items.filter(item=>item.root_id);
+  const parents=new Map(),digests=new Map(),best=new Map();
+  function root(id){
+    let current=id;
+    while(parents.has(current))current=parents.get(current);
+    return current;
   }
-  memories.sort((a,b)=>(a.pin??Infinity)-(b.pin??Infinity)||
-    (legacyOrder.get(a.id)??Infinity)-(legacyOrder.get(b.id)??Infinity));
+  // A verified identical original can link two separate edit histories.
+  for(const photo of photos){
+    if(!photo.digest)continue;
+    const original=digests.get(photo.digest);
+    if(!original){digests.set(photo.digest,photo.root_id);continue;}
+    const current=root(photo.root_id),other=root(original);
+    if(current!==other)parents.set(current,other);
+  }
+  for(const photo of photos){
+    const id=root(photo.root_id),previous=best.get(id);
+    const rank=item=>item.hidden||item.revoked?2:item.eligible&&item.ready?1:0;
+    if(!previous||rank(photo)>rank(previous)||
+       (rank(photo)===rank(previous)&&(photo.edited??photo.created)>(previous.edited??previous.created)))best.set(id,photo);
+  }
+  const selected=new Set(best.values());
+  return items.filter(item=>!item.root_id||selected.has(item));
+}
+
+async function memorialCollectionItems(env,draft,album=null){
+  const selections=draft.mode!=='gathering'?draft.gallery:[];
+  const rows=await all(env,`WITH RECURSIVE versions(file_id,root_id) AS (
+      SELECT f.id,f.id FROM files f WHERE f.mime LIKE 'image/%' AND NOT EXISTS(SELECT 1 FROM photo_edits e WHERE e.file_id=f.id)
+      UNION ALL SELECT e.file_id,v.root_id FROM photo_edits e JOIN versions v ON v.file_id=e.original_id
+    )
+    SELECT f.id,f.name,f.mime,f.size,af.album_id AS album,h.pin,o.position,COALESCE(h.hidden,0) AS hidden,s.created,
+      v.root_id,e.created AS edited,fp.digest,p.granted=0 AS revoked,d.object_key,d.size AS display_size,photo_name.display_name,
+      COALESCE(m.description,context.description,'') AS description,
+      d.file_id IS NOT NULL AS ready,${DEFAULT_PUBLIC_MEMORY} AS contribution,
+      p.granted=1 AND x.file_id IS NOT NULL AS permitted,`+COLLECTION_ALLOWED+" AS eligible"+
+    COLLECTION_FROM+` LEFT JOIN versions v ON v.file_id=f.id
+    LEFT JOIN photo_edits e ON e.file_id=f.id LEFT JOIN memory_fingerprints fp ON fp.file_id=f.id
+    LEFT JOIN file_context context ON context.file_id=f.id LEFT JOIN family_photo_names photo_name ON photo_name.file_id=f.id
+    WHERE af.album_id IN (?,?) AND `+COLLECTION_CANDIDATE+
+    " AND (? IS NULL OR af.album_id=?) ORDER BY h.pin IS NULL,h.pin,s.created DESC,f.id",
+    MEMORIES,ARTWORK,JSON.stringify(selections),MEMORIES,ARTWORK,MEMORIES,album,album);
+  const legacyOrder=new Map(selections.map((id,index)=>[id,index]));
+  const memories=sortHomepageItems(oneTilePerPhoto(rows.filter(item=>item.album===MEMORIES)),legacyOrder);
+  for(const item of memories){
+    if(item.permitted&&legacyOrder.has(item.id)){
+      item.legacy=true;
+      item.frame=draft.frames?.gallery?.find(frame=>frame.id===item.id);
+    }
+  }
+  return [...memories,...rows.filter(item=>item.album===ARTWORK)];
+}
+
+const visibleMemory=item=>item.eligible&&item.ready&&!item.hidden;
+async function memorialCollections(env,draft){
+  const items=(await memorialCollectionItems(env,draft)).filter(visibleMemory);
   const stories=await all(env,"SELECT s.story,s.name"+STORY_FROM+" AND c.hidden=0 ORDER BY s.created DESC,s.id");
-  return {memories,stories,artwork:rows.filter(row=>row.album===ARTWORK)};
+  return {memories:items.filter(item=>item.album===MEMORIES),stories,
+    artwork:items.filter(item=>item.album===ARTWORK).map(item=>({...item,description:'',display_name:''}))};
 }
 
 async function publicMemorialMedia(req,env,album,id){
   requireThat([MEMORIES,ARTWORK].includes(album),'not_found',404);
-  const live=await liveMemorial(env);
-  const gallery=live?.draft.mode!=='gathering'?live?.draft.gallery:undefined;
-  const query="SELECT d.object_key,d.size,f.mime"+COLLECTION_FROM+
-    " WHERE af.album_id=? AND f.id=? AND "+COLLECTION_CANDIDATE+" AND "+COLLECTION_VISIBLE;
-  const args=[album,id,MEMORIES,MEMORIES,ARTWORK,JSON.stringify(gallery||[])];
-  const asset=await first(env,query,...args);
+  async function readAsset(){
+    const live=await liveMemorial(env);
+    const rows=await memorialCollectionItems(env,live?.draft||emptyMemorial(),album);
+    const item=rows.find(item=>item.id===id&&visibleMemory(item));
+    return item?{object_key:item.object_key,size:item.display_size,mime:item.mime}:null;
+  }
+  const asset=await readAsset();
   requireThat(asset,'not_found',404);
   const mime=asset.mime.startsWith('video/')?'video/mp4':'image/jpeg';
-  return serveStoredMedia(req,env,asset,mime,async()=>{
-    const current=await liveMemorial(env);
-    const selected=current?.draft.mode!=='gathering'?current?.draft.gallery:undefined;
-    const readyAsset=await first(env,query,album,id,MEMORIES,MEMORIES,ARTWORK,JSON.stringify(selected||[]));
-    return readyAsset?.object_key===asset.object_key;
-  });
+  return serveStoredMedia(req,env,asset,mime,async()=>(await readAsset())?.object_key===asset.object_key);
 }
 
 async function savePublicRendition(req,env,url,family=false){
@@ -956,10 +1050,8 @@ async function savePublicRendition(req,env,url,family=false){
 async function memorialCuration(req,env,url){
   const live=await liveMemorial(env),draft=live?.draft||emptyMemorial();
   if(req.method==='GET'){
-    const items=await all(env,`SELECT f.id,f.name,f.mime,f.size,af.album_id AS album,h.pin,COALESCE(h.hidden,0) AS hidden,
-      d.file_id IS NOT NULL AS ready,${DEFAULT_PUBLIC_MEMORY} AS contribution,p.granted=1 AND x.file_id IS NOT NULL AS permitted,`+COLLECTION_ALLOWED+" AS eligible"+
-      COLLECTION_FROM+" WHERE af.album_id IN (?,?) AND "+COLLECTION_CANDIDATE+" ORDER BY h.pin IS NULL,h.pin,s.created DESC,f.id",
-      MEMORIES,ARTWORK,JSON.stringify(draft.gallery),MEMORIES,ARTWORK,MEMORIES);
+    const items=(await memorialCollectionItems(env,draft)).map(({id,name,mime,size,album,pin,hidden,display_name,ready,contribution,permitted,eligible,frame})=>
+      ({id,name,mime,size,album,pin,hidden,display_name,ready,contribution,permitted,eligible,frame}));
     const stories=await all(env,"SELECT s.id,s.name,s.story,c.hidden"+STORY_FROM+" ORDER BY s.created DESC,s.id");
     return json({items,stories,youtube:draft.youtube,music:draft.music,live:live?.id||null});
   }
@@ -985,6 +1077,21 @@ async function memorialCuration(req,env,url){
     let content;
     try{content=normalizeMemorial(candidate);}catch{throw new Problem('invalid_request');}
     return publishMemorialVersion(env,live,content);
+  }
+  if(data.action==='arrange'){
+    const memories=(await memorialCollectionItems(env,draft,MEMORIES)).filter(visibleMemory);
+    const current=memories.map(item=>item.id),items=data.items;
+    requireThat(JSON.stringify(data.expected)===JSON.stringify(current),'revision_conflict',409);
+    requireThat(Array.isArray(items)&&new Set(items).size===current.length&&items.length===current.length&&
+      items.every(id=>current.includes(id)),'invalid_request');
+    const pinned=new Set(memories.filter(item=>item.pin!==null).map(item=>item.id));
+    requireThat(items.slice(0,pinned.size).every(id=>pinned.has(id)),'invalid_request');
+    await saveAlbumOrder(env,MEMORIES,items.map(id=>'f:'+id),[
+      db(env,`UPDATE memorial_curation SET pin=1+(SELECT CAST(key AS INTEGER) FROM json_each(?) WHERE value=file_id)
+        WHERE album_id=? AND pin IS NOT NULL AND file_id IN (SELECT value FROM json_each(?))`,
+        JSON.stringify(items),MEMORIES,JSON.stringify(items))
+    ]);
+    return json({ok:true});
   }
   const {album,id,action}=data;
   requireThat([MEMORIES,ARTWORK].includes(album)&&typeof id==='string','invalid_request');
@@ -1219,7 +1326,7 @@ async function ensureMontage(env){
 async function montageMembers(env,id){
   return all(env,"WITH RECURSIVE tree(id) AS (SELECT id FROM family_albums WHERE id=? UNION SELECT a.id FROM family_albums a JOIN tree t ON a.parent_id=t.id) SELECT id FROM tree",id);
 }
-async function saveAlbumOrder(env,albumId,items){
+async function saveAlbumOrder(env,albumId,items,additionalWrites=[]){
   requireThat(Array.isArray(items)&&new Set(items).size===items.length&&items.every(x=>typeof x==='string'),'invalid_request');
   const children=await all(env,'SELECT id FROM family_albums WHERE parent_id=?',albumId);
   const files=await all(env,'SELECT file_id AS id FROM family_album_files WHERE album_id=?',albumId);
@@ -1227,7 +1334,8 @@ async function saveAlbumOrder(env,albumId,items){
   requireThat(items.every(x=>valid.has(x)),'invalid_request');
   await env.DB.batch([
     db(env,'DELETE FROM montage_order WHERE album_id=?',albumId),
-    db(env,'INSERT INTO montage_order(album_id,item_id,position) SELECT ?,value,CAST(key AS INTEGER) FROM json_each(?)',albumId,JSON.stringify(items))
+    db(env,'INSERT INTO montage_order(album_id,item_id,position) SELECT ?,value,CAST(key AS INTEGER) FROM json_each(?)',albumId,JSON.stringify(items)),
+    ...additionalWrites
   ]);
 }
 async function montageAction(req,env,url){
@@ -1678,5 +1786,5 @@ export default {
       return new Response(asset.body,{status:asset.status,headers});
     }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
   },
-  async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));ctx.waitUntil(recoverPhotoPreviews(env));ctx.waitUntil(recoverPhotoPreviews(env,'memorial_display_assets'));ctx.waitUntil(indexCameraDates(env));ctx.waitUntil((async()=>{await scheduledVisualIndex(env);await indexSemanticCaptions(env);})());}
+  async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));ctx.waitUntil(recoverPhotoPreviews(env));ctx.waitUntil(recoverPhotoPreviews(env,'memorial_display_assets'));ctx.waitUntil(indexCameraDates(env));ctx.waitUntil(indexDuplicatePhotos(env));ctx.waitUntil(preparePublicEditedPreviews(env));ctx.waitUntil((async()=>{await scheduledVisualIndex(env);await indexSemanticCaptions(env);})());}
 };

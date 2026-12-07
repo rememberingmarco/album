@@ -301,7 +301,7 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await permission({...grant,file_id:editedId})).status,200);
   const published=await publish(pub);assert.equal(published.status,200,await published.clone().text());const version=(await published.json()).live;
   const publicPage=await req('/');assert.equal(publicPage.status,200);const publicHtml=await publicPage.text();
-  assert.match(publicHtml,/Private synthetic story/);assert.match(publicHtml,/youtube-nocookie.com/);assert.match(publicHtml,/memorial-photo\/oldfile/);
+  assert.match(publicHtml,/Private synthetic story/);assert.match(publicHtml,/youtube-nocookie.com/);assert.doesNotMatch(publicHtml,/memorial-photo\/oldfile/);
   assert.match(publicHtml,/og:title" content="Remembering Marco"/);
   assert.match(publicHtml,/Synthetic sharing text/);
   assert.ok(publicHtml.includes('https://marcoforever.com/memorial-photo/'+editedId));
