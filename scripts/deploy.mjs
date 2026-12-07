@@ -166,9 +166,11 @@ assert.equal(signedOutThumbnail.status,401);
 const privatePreview=await fetch(custom+'/api/family/media/synthetic-id?preview=1',{redirect:'manual'});
 assert.equal(privatePreview.status,401);
 const publicPreview=await fetch(custom+'/memorial-photo/synthetic-id',{redirect:'manual'});
-assert.equal(publicPreview.status,404);
+const quotaBlocked=async response=>response.status===503&&response.headers.has('Retry-After')&&
+  (await response.clone().json().catch(()=>null))?.error==='database_daily_limit';
+if(!await quotaBlocked(publicPreview))assert.equal(publicPreview.status,404);
 const invalid=await fetch(origin+'/api/start',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({name:'',story:'Synthetic security check, not a real memory',files:[],challenge:'invalid-smoke-test-token'})});
-if(invalid.status===503&&(await invalid.clone().json().catch(()=>null))?.error==='database_daily_limit'){
+if(await quotaBlocked(invalid)){
   console.log('Cloudflare D1 is at its daily limit. The database-dependent admission check is deferred until reset.');
   try{
     const totals=JSON.parse(execFileSync('npx',['--no-install','wrangler','d1','insights','--sort-by','reads','--limit','8','--time-period','1d','--json'],
