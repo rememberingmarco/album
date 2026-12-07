@@ -7,7 +7,7 @@ import {startIsolatedPortal} from './isolated-portal.mjs';
 
 const mobile=process.argv.includes('--webkit');
 const {origin,temp,password,auth,stop}=await startIsolatedPortal(8789);
-const image=join(temp,'memory.png'),video=join(temp,'memory.mp4');
+const image=join(temp,'memory.png'),secondPhoto=join(temp,'second-photo.png'),video=join(temp,'memory.mp4');
 const memoryAlbum='marco-memories';
 const png=()=>readFileSync(image);
 const request=(path,options={})=>fetch(origin+path,{...options,headers:{Origin:origin,...options.headers}});
@@ -23,6 +23,7 @@ const parse=async response=>{
 let browser;
 try{
   execFileSync('ffmpeg',['-y','-f','lavfi','-i','color=c=blue:s=160x120:d=1','-frames:v','1','-threads','1',image],{stdio:'ignore'});
+  execFileSync('ffmpeg',['-y','-f','lavfi','-i','color=c=red:s=160x120:d=1','-frames:v','1','-threads','1',secondPhoto],{stdio:'ignore'});
   execFileSync('ffmpeg',['-y','-f','lavfi','-i','testsrc=size=160x120:rate=15','-t','1','-c:v','libx264','-pix_fmt','yuv420p',
     '-metadata','comment=PRIVATE ORIGINAL METADATA',video],{stdio:'ignore'});
   browser=mobile?await webkit.launch():await chromium.launch(process.env.MARCO_QA_CHROMIUM_BIN?
@@ -62,8 +63,31 @@ try{
   console.log('PASS: first public story renders above its form without reloading');
 
   await page.locator('#contribute > summary').click();
-  await page.locator('#photos').setInputFiles([image,video]);
+  await page.locator('#photos').setInputFiles([image,secondPhoto,video]);
+  const uploadCards=page.locator('#files .file-entry');
   const photoName='Marco’s picnic photo';
+  const secondName='Another picnic photo';
+  for(const [index,name,channel] of [[0,photoName,2],[1,secondName,0]]){
+    const card=uploadCards.nth(index);
+    const preview=card.locator('.upload-file-preview img');
+    await preview.locator('..').scrollIntoViewIfNeeded();
+    await preview.waitFor({state:'visible'});
+    const pixel=await preview.evaluate(img=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=canvas.height=1;
+      const context=canvas.getContext('2d');
+      context.drawImage(img,0,0,1,1);
+      return Array.from(context.getImageData(0,0,1,1).data);
+    });
+    assert.ok(pixel[channel]>200&&pixel[2-channel]<20);
+    await card.getByRole('textbox',{name:'Photo name (optional)',exact:true}).fill(name);
+  }
+  await page.locator('#es').click();
+  assert.equal(await uploadCards.nth(1).getByRole('textbox',{name:'Nombre de la foto (opcional)',exact:true}).inputValue(),secondName);
+  await uploadCards.nth(1).getByRole('button',{name:'Quitar',exact:true}).click();
+  await page.locator('#en').click();
+  assert.equal(await uploadCards.first().getByRole('textbox',{name:'Photo name (optional)',exact:true}).inputValue(),photoName);
+  console.log('PASS: multiple selected photos show distinct local previews, retain per-photo names and survive language changes and removal.');
   await page.getByRole('textbox',{name:'Photo name (optional)',exact:true}).fill(photoName);
   await page.locator('#es').click();
   assert.equal(await page.getByRole('textbox',{name:'Nombre de la foto (opcional)',exact:true}).inputValue(),photoName);
@@ -118,6 +142,10 @@ try{
   assert.ok(etag);
   assert.equal((await request(photoUrl,{headers:{'If-None-Match':etag}})).status,304);
   assert.notDeepEqual(Buffer.from(await imageResponse.arrayBuffer()),png());
+  const posterResponse=await request(videoUrl+'?poster=1');
+  assert.equal(posterResponse.status,200);
+  assert.equal(posterResponse.headers.get('content-type'),'image/jpeg');
+  assert.ok((await posterResponse.arrayBuffer()).byteLength<256*1024);
   const videoResponse=await request(videoUrl);
   assert.equal(videoResponse.headers.get('content-type'),'video/mp4');
   assert.ok(!Buffer.from(await videoResponse.arrayBuffer()).includes('PRIVATE ORIGINAL METADATA'));
@@ -245,6 +273,10 @@ try{
   const fileId=photoUrl.split('/').pop();
   assert.equal((await request('/api/family/media/'+fileId)).status,401);
   assert.deepEqual(Buffer.from(await (await request('/api/family/media/'+fileId,{headers:auth})).arrayBuffer()),png());
+  await curate({album:memoryAlbum,id:videoId,action:'hide'}).then(parse);
+  assert.equal((await request(videoUrl+'?poster=1')).status,404);
+  await curate({album:memoryAlbum,id:videoId,action:'restore'}).then(parse);
+  assert.equal((await request(videoUrl+'?poster=1')).status,200);
   console.log('PASS: montage position, family pin order, hide, direct URL revocation and restoration');
 
   const privateSession=await parse(await family('import',{name:'Family-only fixture',files:[{name:'painting.png',size:png().length,type:'image/png'}]}));
@@ -299,7 +331,7 @@ try{
   await gallery.getByRole('button',{name:'Photos',exact:true}).click();
   await page.waitForFunction(()=>[...document.querySelectorAll('.public-gallery-dialog [data-view=image] img')]
     .slice(0,3).every(img=>img.naturalWidth>0));
-  assert.equal(await gallery.locator('[data-view=video] video[src]').count(),0);
+  assert.equal(await gallery.locator('video').count(),0);
   const laterPhoto=gallery.locator('[data-view=image] img').last();
   const outsideViewport=await laterPhoto.evaluate(img=>img.getBoundingClientRect().top>
     img.closest('dialog').getBoundingClientRect().bottom+48);
@@ -313,7 +345,8 @@ try{
   await gallery.getByRole('button',{name:'Videos',exact:true}).click();
   assert.equal(await gallery.locator('[data-view]:visible').count(),1);
   const videoTile=gallery.locator('[data-view=video]:visible');
-  await videoTile.locator('video[src]').waitFor();
+  await page.waitForFunction(()=>document.querySelector('.public-gallery-dialog [data-view=video]:not([hidden]) img')?.naturalWidth>0);
+  assert.equal(await videoTile.locator('video').count(),0);
   await videoTile.click();
   const viewer=page.locator('.memorial-gallery-dialog[open]');
   await viewer.locator('video').waitFor({state:'visible'});

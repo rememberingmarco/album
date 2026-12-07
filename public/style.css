@@ -76,3 +76,14 @@ body:has(.public-gallery-dialog[open],.memorial-gallery-dialog[open]){overflow:h
 .upload-photo-name{margin:6px 0;color:#66584b}
 .viewer-photo-title{margin:12px 3px 0;font:400 21px Georgia,serif;overflow-wrap:anywhere}
 .viewer-photo-title:not([hidden])+.viewer-caption{margin-top:4px}
+
+.file-list .file-entry{margin:10px 0;padding:10px;border:1px solid #e8dfd1;border-radius:13px;background:#fffaf4}
+.upload-file-summary{display:flex;gap:12px;align-items:flex-start}
+.upload-file-info{flex:1;min-width:0}
+.upload-file-preview{position:relative;display:grid;place-items:center;flex:0 0 clamp(74px,21vw,108px);aspect-ratio:1;overflow:hidden;background:#eee4d6;color:#746350;border-radius:9px;font-size:12px}
+.upload-file-preview img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.upload-file-preview.is-video::after{content:'▶';position:absolute;right:5px;bottom:5px;border-radius:999px;background:#30261cd9;color:white;padding:3px 6px;font-size:10px}
+.file-list .file-heading{align-items:flex-start}
+.file-heading span{overflow-wrap:anywhere;padding-top:8px}
+.file-heading button{min-height:44px;padding:5px;flex:none}
+.upload-file-info .upload-photo-name{margin:0}

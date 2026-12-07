@@ -1080,13 +1080,29 @@ async function publicMemorialMedia(req,env,album,id){
   const snapshot=await publicMediaSnapshot(env);
   const asset=snapshot.assets.get(key);
   requireThat(asset,'not_found',404);
-  const mime=asset.mime.startsWith('video/')?'video/mp4':'image/jpeg';
-  const headers=mime==='image/jpeg'?await revalidatablePhoto(asset.object_key):{};
-  if(headers.ETag&&isCurrentPhoto(req,headers.ETag))return response(null,304,headers);
-  return serveStoredMedia(req,env,asset,mime,async()=>{
+  const video=asset.mime.startsWith('video/');
+  const authorize=async()=>{
     if(await mediaRevision(env)===snapshot.revision)return true;
     return (await publicMediaSnapshot(env)).assets.get(key)?.object_key===asset.object_key;
-  },headers);
+  };
+  if(new URL(req.url).searchParams.get('poster')==='1'){
+    requireThat(video,'not_found',404);
+    const poster=await first(env,"SELECT object_key,size FROM photo_previews WHERE file_id=? AND state='ready' AND size<=?",id,MAX_VIDEO_THUMBNAIL_BYTES);
+    requireThat(poster,'not_found',404);
+    const object=await env.MEDIA.get(poster.object_key);
+    requireThat(object?.size===poster.size,'not_found',404);
+    const bytes=stripJpegMetadata(new Uint8Array(await new Response(object.body).arrayBuffer()));
+    requireThat(bytes&&await authorize(),'not_found',404);
+    const headers=await revalidatablePhoto(poster.object_key);
+    if(isCurrentPhoto(req,headers.ETag))return response(null,304,headers);
+    return response(req.method==='HEAD'?null:bytes,200,{
+      ...headers,'Content-Type':'image/jpeg','Content-Length':String(bytes.length)
+    });
+  }
+  const mime=video?'video/mp4':'image/jpeg';
+  const headers=video?{}:await revalidatablePhoto(asset.object_key);
+  if(headers.ETag&&isCurrentPhoto(req,headers.ETag))return response(null,304,headers);
+  return serveStoredMedia(req,env,asset,mime,authorize,headers);
 }
 
 async function savePublicRendition(req,env,url,family=false){
@@ -1097,12 +1113,23 @@ async function savePublicRendition(req,env,url,family=false){
     LEFT JOIN memorial_contributions c ON c.submission_id=s.id
     LEFT JOIN memorial_photo_permission p ON p.file_id=f.id
     WHERE f.id=? AND f.state='complete'`,id);
-  requireThat(f&&(family?f.eligible:f.kind==='memory'||f.familyPublic)&&(f.mime.startsWith('image/')||f.mime.startsWith('video/')),'not_found',404);
+  const video=f?.mime.startsWith('video/');
+  const poster=url.searchParams.get('poster')==='1';
+  const allowed=family?f?.eligible:f?.kind==='memory'||f?.familyPublic;
+  requireThat(f&&(poster?video&&(!family||allowed):allowed&&(video||f.mime.startsWith('image/'))),'not_found',404);
   if(!family){
     await session(req,env,f.submission_id);
     requireThat(['pending','submitted'].includes(f.status),'expired',409);
   }
-  const video=f.mime.startsWith('video/');
+  if(poster){
+    requireThat(req.headers.get('Content-Type')==='image/jpeg','unsupported');
+    const current=await first(env,'SELECT state FROM photo_previews WHERE file_id=?',id);
+    if(current?.state==='ready')return json({ok:true});
+    requireThat(!current,'try_again',409);
+    const bytes=stripJpegMetadata(await bounded(req,MAX_VIDEO_THUMBNAIL_BYTES));
+    requireThat(bytes,'unsupported');
+    return savePreparedJpeg(env,id,bytes,'photo_previews');
+  }
   const mime=video?'video/mp4':'image/jpeg';
   requireThat(req.headers.get('Content-Type')===mime,'unsupported');
   const current=await first(env,'SELECT state FROM memorial_display_assets WHERE file_id=?',id);

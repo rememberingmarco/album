@@ -1,4 +1,5 @@
 import {t, localizeFamilyPage} from './family-language.js';
+import {videoThumbnail} from './video-thumbnail.js';
 import {makeRendition,retryVideoRendition} from './memorial-rendition.js';
 import {applyPhotoFrame} from '/memorial-framing.js';
 import {encodePreview, fullPhoto, previewImage} from '/family-photo-previews.js';
@@ -192,10 +193,15 @@ function curationRow(item,pins){
   row.dataset.itemId=item.id;
   const details=node('div'),buttons=node('div');
   buttons.className='archive-actions';
-  if(item.mime.startsWith('image/')){
+  const video=item.mime.startsWith('video/');
+  if(video||item.mime.startsWith('image/')){
     const image=node('img');
     image.className='homepage-curation-thumb';image.alt='';
-    previewImage(image,item.id,{thumbnail:true});
+    if(video){
+      image.hidden=true;
+      image.addEventListener('preview-loaded',()=>{image.hidden=false;});
+    }
+    previewImage(image,item.id,video?{onlyPrepared:true}:{thumbnail:true});
     row.append(image);
   }
   const state=item.hidden?'Hidden from the homepage':!item.eligible?'Just for family':item.ready?'On the homepage':'Display copy pending';
@@ -215,6 +221,13 @@ function curationRow(item,pins){
         const response=await fetch('/api/family/public-rendition?file='+encodeURIComponent(item.id),
           {method:'PUT',headers:{'Content-Type':blob.type},body:blob});
         if(!response.ok)throw Error('Display copy unavailable');
+        if(video){
+          try{
+            const poster=await videoThumbnail(blob);
+            await fetch('/api/family/photo-preview?kind=video&file='+encodeURIComponent(item.id),
+              {method:'PUT',headers:{'Content-Type':poster.type},body:poster});
+          }catch{/* The saved video remains playable while its poster is pending. */}
+        }
         await refreshHomepageCuration();homepageStatus('Homepage updated.');
       }));
     }
@@ -237,13 +250,13 @@ function publicMemoryTile(item){
   const tile=node('div');
   tile.className='public-tile';
   const video=item.mime.startsWith('video/');
-  const media=node(video?'video':'img');
-  const url='/memorial-media/marco-memories/'+encodeURIComponent(item.id);
+  const media=node('img');
   if(video){
-    media.preload='metadata';media.muted=true;media.playsInline=true;
-    media.src=url+'#t=0.001';
+    media.alt='';media.draggable=false;media.hidden=true;media.loading='lazy';
+    media.addEventListener('preview-loaded',()=>{media.hidden=false;});
     const play=node('span','▶');play.setAttribute('aria-hidden','true');
     tile.append(media,play);
+    previewImage(media,item.id,{onlyPrepared:true});
   }else{
     media.alt=item.display_name||'';
     media.loading='lazy';media.draggable=false;

@@ -39,14 +39,15 @@ async function sql(statement, params = []) {
 const objectPath = key => '/r2/buckets/remembering-marco-media/objects/' + key.split('/').map(encodeURIComponent).join('/');
 const eligible = `FROM files f JOIN submissions s ON s.id=f.submission_id
   LEFT JOIN family_memory_details m ON m.file_id=f.id
+  LEFT JOIN memorial_display_assets d ON d.file_id=f.id AND d.state='ready'
   WHERE f.state='complete' AND s.status IN ('submitted','partial')
   AND COALESCE(m.trashed,0)=0 AND f.mime LIKE 'video/%'
   AND COALESCE(s.name,'') NOT LIKE 'AUTOMATED QA %'`;
 // A small one-time backfill using the same private preview records as the browser.
-const {results: videos} = await sql(`SELECT f.id,f.object_key,f.size ${eligible}
-  AND f.size BETWEEN 1 AND ?
+const {results: videos} = await sql(`SELECT f.id,COALESCE(d.object_key,f.object_key) AS object_key,COALESCE(d.size,f.size) AS size ${eligible}
+  AND COALESCE(d.size,f.size) BETWEEN 1 AND ?
   AND NOT EXISTS (SELECT 1 FROM photo_previews p WHERE p.file_id=f.id)
-  ORDER BY s.created DESC LIMIT 5`, [64 * 1024 * 1024]);
+  ORDER BY d.file_id IS NULL,s.created DESC LIMIT 12`, [64 * 1024 * 1024]);
 
 const temp = await mkdtemp(join(tmpdir(), 'marco-video-thumbnails-'));
 let saved = 0;
@@ -56,7 +57,7 @@ try {
     const output = join(temp, 'thumbnail.jpg');
     const response = await api(objectPath(video.object_key));
     const source = Buffer.from(await response.arrayBuffer());
-    assert.equal(source.length, video.size, 'Original size did not match the archive');
+    assert.equal(source.length, video.size, 'Video size did not match the archive');
     await writeFile(original, source, {mode: 0o600});
     let bytes;
     for (const second of ['1', '0']) {
