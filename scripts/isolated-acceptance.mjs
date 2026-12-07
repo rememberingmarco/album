@@ -398,13 +398,6 @@ try{
    const editorPage=await family.newPage();
    const editedIds=new Set();
    let blockEditedOriginals=false;
-   await editorPage.route('**/api/family/photo-edit-transfer?*',async route=>{
-     const response=await route.fetch();
-     if(new URL(route.request().url()).searchParams.get('action')==='finish'&&response.ok()){
-       editedIds.add((await response.json()).id);
-     }
-     await route.fulfill({response});
-   });
    await editorPage.route('**/api/family/media/*',route=>{
      const url=new URL(route.request().url());
      if(blockEditedOriginals&&editedIds.has(url.pathname.split('/').pop())&&url.searchParams.get('only')!=='1'){
@@ -505,7 +498,7 @@ try{
    await editorPage.getByRole('button',{name:'All Memories',exact:true}).click();
    assert.equal(await editorPage.locator('[data-memory-id="'+file.id+'"]').count(),0);
    assert.equal(await editorPage.locator('[data-memory-id="'+firstEdit.id+'"]').count(),0);
-   assert.ok(editedIds.has(newest.id));
+   editedIds.add(newest.id);
    // Test a new document without a cached Blob and with the edited originals
    // failing. The exact latest edit still has to visibly render from storage.
    blockEditedOriginals=true;

@@ -18,7 +18,16 @@ assert.ok(Array.isArray(archive.submissions),'The authenticated archive must ret
 console.log('PASS: production credential accepted by the archive API and anonymous access denied.');
 const activePhotos=archive.submissions.flatMap(submission=>submission.files||[])
   .filter(file=>file.mime.startsWith('image/')&&file.size>0&&!file.trashed);
-const sampledPhotos=activePhotos.slice(0,3);
+const latestByRoot=new Map();
+for(const file of activePhotos){
+  const root=file.photo_root_id||file.id;
+  const earlier=latestByRoot.get(root);
+  if(!earlier||file.photo_edit_created>earlier.photo_edit_created||
+    (file.photo_edit_created===earlier.photo_edit_created&&file.id>earlier.id)){
+    latestByRoot.set(root,file);
+  }
+}
+const sampledPhotos=[...latestByRoot.values()].sort((a,b)=>b.photo_edit_created-a.photo_edit_created).slice(0,3);
 const sampledIds=new Set(sampledPhotos.map(file=>file.id));
 const browser=await webkit.launch();
 let stage='browser setup';
@@ -43,6 +52,7 @@ try{
   });
   const page=await context.newPage();
   stage='family page';
+  const galleryStarted=performance.now();
   const familyStatus=(await page.goto(origin+'/family'))?.status();
   if(familyStatus!==200){
     console.error('Family page HTTP status: '+(familyStatus||'unavailable'));
@@ -59,15 +69,21 @@ try{
     await tile.locator('img').waitFor({state:'visible',timeout:30000});
     assert.ok(await tile.locator('img').evaluate(image=>image.complete&&image.naturalWidth>0));
   }
+  const galleryMs=Math.round(performance.now()-galleryStarted);
   stage='visible full-size photograph';
+  const viewerStarted=performance.now();
   await page.locator('[data-memory-id="'+sampledPhotos[0].id+'"]').click();
   const displayed=page.locator('.memory-viewer[open] img.viewer-media[data-photo-resolution="full"]');
   await displayed.waitFor({state:'visible',timeout:30000});
   assert.ok(await displayed.evaluate(image=>image.complete&&image.naturalWidth>0));
+  const viewerMs=Math.round(performance.now()-viewerStarted);
   stage='photo editor opening';
+  const editorStarted=performance.now();
   await page.getByRole('button',{name:'Edit photo',exact:true}).click();
   await page.waitForURL('**/family-photo-editor.html?file=*');
   await page.locator('.FIE_rotate-tool-button').waitFor({state:'visible',timeout:70000});
+  const editorMs=Math.round(performance.now()-editorStarted);
+  console.log(JSON.stringify({galleryMs,viewerMs,editorMs,latestEditedPhotosSampled:sampledPhotos.filter(photo=>photo.original_id).length}));
   await page.getByRole('link',{name:'Back to collection',exact:true}).click();
   await page.waitForURL('**/family');
   if(await page.locator('.memory-viewer[open]').count()){
