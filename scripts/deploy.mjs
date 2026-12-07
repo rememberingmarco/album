@@ -290,3 +290,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Keep the selected sharpening strength fixed while applying the edit.
 
 // Release the left-only quarter-turn photo control.
+
+// Release upload photo cards and stored video posters.

@@ -70,7 +70,7 @@ function galleryTile(item,deferred=false){
   if(deferred)image=image.replace(' loading="lazy"','').replace(' src="',' data-gallery-src="');
   return '<a class="public-tile" href="'+url+'" data-view="'+(video?'video':'image')+
     '" data-description="'+esc(item.description||'')+'" data-photo-name="'+esc(item.display_name||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
-    (video?'<video data-gallery-src="'+url+'#t=0.001" preload="none" muted playsinline aria-hidden="true"></video><span aria-hidden="true">▶</span>':image)+'</a>';
+    (video?'<img data-gallery-src="'+url+'?poster=1" decoding="async" alt=""><span aria-hidden="true">▶</span>':image)+'</a>';
 }
 
 function gallery(id,key,label,items){

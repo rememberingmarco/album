@@ -1,12 +1,12 @@
 import {decode, decodeImageElement, encodePreview} from './image-preview.js';
 export {encodePreview} from './image-preview.js';
-import {MAX_VIDEO_THUMBNAIL_BYTES, needsCompatiblePreview, photoUrl} from './photo-preview-policy.js';
+import {videoThumbnail} from './video-thumbnail.js';
+import {needsCompatiblePreview, photoUrl} from './photo-preview-policy.js';
 
 const service = '/api/family/photo-preview';
 let backfillRunning = false;
 const preparing = new Map();
 const thumbnailAttempts = new Set();
-const THUMBNAIL_EDGE = 480;
 const MAX_BUFFERED_VIDEO = 64 * 1024 * 1024;
 
 function putPhotoPreview(id, image, compact, {repair = false, signal} = {}) {
@@ -121,59 +121,13 @@ export async function fullPhoto(id, {originalFirst = false, timeout} = {}) {
   throw Error('Photograph unavailable');
 }
 
-async function frameAt(url) {
-  const video = document.createElement('video');
-  const canvas = document.createElement('canvas');
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = 'auto';
-
-  function waitForFrame() {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => finish(false), 15000);
-      function finish(ok) {
-        clearTimeout(timer);
-        video.onloadedmetadata = video.onloadeddata = video.onseeked = video.onerror = null;
-        if (ok) resolve();
-        else reject(Error('Could not read a video frame'));
-      }
-      function ready() {
-        if (!video.seeking && video.readyState >= 2 && video.videoWidth) finish(true);
-      }
-      video.onloadedmetadata = () => {
-        if (Number.isFinite(video.duration) && video.duration > 0) {
-          video.currentTime = Math.min(1, video.duration / 3);
-        }
-      };
-      video.onseeked = video.onloadeddata = ready;
-      video.onerror = () => finish(false);
-      video.src = url;
-    });
-  }
-
-  try {
-    await waitForFrame();
-    const scale = Math.min(1, THUMBNAIL_EDGE / Math.max(video.videoWidth, video.videoHeight));
-    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-    canvas.getContext('2d', {alpha: false}).drawImage(video, 0, 0, canvas.width, canvas.height);
-    const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.78));
-    if (!image?.size) throw Error('Could not save a video frame');
-    return image;
-  } finally {
-    video.removeAttribute('src');
-    video.load();
-    canvas.width = canvas.height = 1;
-  }
-}
-
 async function prepareVideo(file) {
   if (thumbnailAttempts.has(file.id)) return;
   thumbnailAttempts.add(file.id);
   const url = '/api/family/media/' + encodeURIComponent(file.id);
   let image;
   try {
-    image = await frameAt(url);
+    image = await videoThumbnail(url);
   } catch (error) {
     // Some embedded browsers need the same signed-in fetch as the inline player.
     if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_BUFFERED_VIDEO) throw error;
@@ -181,9 +135,7 @@ async function prepareVideo(file) {
     if (!original.ok) return;
     const blob = await original.blob();
     if (blob.size !== file.size) return;
-    const local = URL.createObjectURL(blob);
-    try { image = await frameAt(local); }
-    finally { URL.revokeObjectURL(local); }
+    image = await videoThumbnail(blob);
   }
   const saved = await fetch(service + '?kind=video&file=' + encodeURIComponent(file.id), {
     method: 'PUT', headers: {'Content-Type': 'image/jpeg'}, body: image

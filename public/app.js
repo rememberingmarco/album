@@ -1,3 +1,5 @@
+import {selectedFilePreviews} from './upload-previews.js';
+import {videoThumbnail} from './video-thumbnail.js';
 import {applyPhotoFrame} from './memorial-framing.js';
 import {displayKind,makeRendition} from './memorial-rendition.js';
 
@@ -22,6 +24,7 @@ Object.assign(copy.en,{undoRemove:'Undo removal',fileRemoved:'File removed.',rec
 Object.assign(copy.es,{undoRemove:'Deshacer eliminación',fileRemoved:'Archivo quitado.',recordingEmpty:'No se grabó audio. Intenta grabar otra vez.'});
 Object.assign(copy.en,{
   photoName:'Photo name (optional)',photoNameExample:'e.g. Marco at the beach',
+  selectedPhoto:'Photo',selectedVideo:'Video',
   addMemory:'Add a memory',addStory:'Add a story',storyLabel:'Your story',shareStory:'Share story',
   storyPlaceholder:'Something about Marco you’ll always remember…',storySaved:'Thank you for sharing your story.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',memories:'Memories',stories:'Stories',
@@ -34,6 +37,7 @@ Object.assign(copy.en,{
 });
 Object.assign(copy.es,{
   photoName:'Nombre de la foto (opcional)',photoNameExample:'P. ej., Marco en la playa',
+  selectedPhoto:'Foto',selectedVideo:'Video',
   addMemory:'Agrega un recuerdo',addStory:'Agrega una historia',storyLabel:'Tu historia',shareStory:'Compartir historia',
   storyPlaceholder:'Algo de Marco que siempre recordarás…',storySaved:'Gracias por compartir tu historia.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',memories:'Recuerdos',stories:'Historias',
@@ -86,6 +90,7 @@ function verificationUI(){
 }
 function verifyState(value){verificationState=value;verificationUI();updateSubmit();}
 const contexts=new Map(),expanded=new Set(),mediaFiles=new Set();
+const uploadPreviews=selectedFilePreviews();
 const fileNotice=document.createElement('div');
 fileNotice.className='archive-actions';
 fileNotice.hidden=true;
@@ -129,9 +134,26 @@ const hasContext=f=>contextFields.some(([key])=>contexts.get(f)?.[key]?.trim());
 function drawFiles(){
   renderFileNotice();
   const uploadLocked=busy||Boolean(session)||batchOffset>0||!!familyBatchKey;
+  uploadPreviews.reset(files);
   $('files').replaceChildren();
+  const visualCount=mediaFiles.size;
   files.forEach((f,i)=>{
     const li=document.createElement('li'),head=document.createElement('div'),label=document.createElement('span'),remove=document.createElement('button');
+    const kind=mediaFiles.has(f)?displayKind(f):'';
+    const summary=document.createElement('div'),info=document.createElement('div');
+    summary.className='upload-file-summary';
+    info.className='upload-file-info';
+    if(kind){
+      const preview=document.createElement('div'),image=document.createElement('img');
+      preview.className='upload-file-preview';
+      preview.textContent=translate(kind==='video'?'selectedVideo':'selectedPhoto');
+      if(kind==='video')preview.classList.add('is-video');
+      preview.setAttribute('aria-hidden','true');
+      image.alt='';image.hidden=true;
+      preview.append(image);summary.append(preview);
+      uploadPreviews.watch(image,f,kind);
+    }
+    summary.append(info);li.append(summary);
     li.className='file-entry';head.className='file-heading';
     label.textContent=f.name+' · '+(f.size/1_000_000).toFixed(1)+' MB';
     remove.type='button';remove.textContent=translate('remove');remove.disabled=uploadLocked||!!recording;
@@ -141,11 +163,11 @@ function drawFiles(){
       drawFiles();
       if(!undoRemoval.disabled)undoRemoval.focus();
     };
-    head.append(label,remove);li.append(head);
+    head.append(label,remove);info.append(head);
     if(mediaFiles.has(f)){
       let values=contexts.get(f);
       if(!values){values={};contexts.set(f,values);}
-      if(displayKind(f)==='image'){
+      if(kind==='image'){
         const field=document.createElement('label'),label=document.createElement('span'),input=document.createElement('input');
         field.className='context-fields upload-photo-name';
         label.textContent=translate('photoName');
@@ -156,7 +178,7 @@ function drawFiles(){
         input.disabled=uploadLocked;
         input.oninput=()=>{values.display_name=input.value;};
         field.append(label,input);
-        li.append(field);
+        info.append(field);
         if(familyUpload){
           const sharing=document.createElement('label'),checkbox=document.createElement('input');
           checkbox.type='checkbox';checkbox.checked=values.show_on_homepage!==false;
@@ -180,7 +202,7 @@ function drawFiles(){
         field.append(caption,input);fields.append(field);
       }
       details.append(summary,hint,fields);
-      if(files.filter(file=>mediaFiles.has(file)).length>1){
+      if(visualCount>1){
         const apply=document.createElement('button');apply.type='button';apply.className='context-apply';apply.textContent=translate('applyContext');apply.disabled=uploadLocked;
         apply.onclick=()=>{
           for(const other of files){if(other===f||!mediaFiles.has(other))continue;const previous=contexts.get(other)||{};for(const [key] of contextFields){if(!String(previous[key]||'').trim()&&String(values[key]||'').trim())previous[key]=values[key];}contexts.set(other,previous);}
@@ -330,12 +352,25 @@ function prepareGalleryAfterSave(jobs){
   displayWork=displayWork.then(async()=>{
     let needsPreview=false;
     for(const {file,id,headers} of jobs){
-      try{
-        const rendition=familyUpload?await makeFamilyPhotoRendition(file):await makeRendition(file);
-        await request('/api/public-rendition?file='+encodeURIComponent(id),{
-          method:'PUT',headers:{...headers,'Content-Type':rendition.type},body:rendition
-        },familyUpload?0:2);
-      }catch{needsPreview=true;}
+      const kind=displayKind(file);
+      const url='/api/public-rendition?file='+encodeURIComponent(id);
+      let rendition;
+      if(!familyUpload||kind==='image'){
+        try{
+          rendition=familyUpload?await makeFamilyPhotoRendition(file):await makeRendition(file);
+          await request(url,{
+            method:'PUT',headers:{...headers,'Content-Type':rendition.type},body:rendition
+          },familyUpload?0:2);
+        }catch{needsPreview=true;}
+      }
+      if(kind==='video'){
+        try{
+          const poster=await videoThumbnail(rendition||file);
+          await request(url+'&poster=1',{
+            method:'PUT',headers:{...headers,'Content-Type':poster.type},body:poster
+          });
+        }catch{needsPreview=true;}
+      }
     }
     if(displayReceipt===receipt)displayStatus(needsPreview?'mediaPending':'');
     if(!familyUpload)await refreshHomepage();
@@ -376,7 +411,7 @@ $('memoryForm').addEventListener('submit',async e=>{
       await request('/api/finish',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({id:session.id})},2);
       for(const [index,file] of batch.entries()){
         const kind=displayKind(file);
-        if(kind&&(!familyUpload||(kind==='image'&&contexts.get(file)?.show_on_homepage!==false))){
+        if(kind&&(!familyUpload||kind==='video'||contexts.get(file)?.show_on_homepage!==false)){
           renditionJobs.push({file,id:session.files[index].id,headers});
         }
       }
@@ -507,12 +542,14 @@ function loadGalleryMedia(){
     if(!gallery.open)return;
     const viewport=gallery.getBoundingClientRect();
     const visible=[...galleryItems.querySelectorAll('[data-gallery-src]')].filter(media=>{
-      if(media.closest('[hidden]')||(media.tagName==='VIDEO'&&galleryFilter!=='video'))return false;
+      if(media.closest('[hidden]'))return false;
       const bounds=media.getBoundingClientRect();
       return bounds.height>0&&bounds.bottom>=viewport.top-48&&bounds.top<=viewport.bottom+48;
     });
     for(const media of visible){
-      if(media.tagName==='VIDEO')media.preload='metadata';
+      if(media.closest('[data-view="video"]')){
+        media.addEventListener('error',()=>{media.hidden=true;},{once:true});
+      }
       media.src=media.dataset.gallerySrc;
       delete media.dataset.gallerySrc;
     }
