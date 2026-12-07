@@ -754,10 +754,23 @@ function editedCopyStatements(env,parent,file,key,mime,bytes,transfer=false){
   const id=parent.id;
   const name=parent.name.replace(/\.[^.]+$/,'')+' (edited).'+EDIT_EXT[mime];
   const activeTransfer=transfer?" AND EXISTS(SELECT 1 FROM photo_edit_transfers WHERE id=? AND state='finalizing')":"";
+  const liveGallery=`COALESCE((SELECT json_extract(v.content,'$.gallery') FROM memorial_live l
+    JOIN memorial_versions v ON v.id=l.version_id WHERE l.id=1 AND json_extract(v.content,'$.mode')<>'gathering'),'[]')`;
+  const publicSource=COLLECTION_ALLOWED.replace('json_each(?)','json_each('+liveGallery+')');
   return [
       db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'complete' WHERE EXISTS(SELECT 1 FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND COALESCE(m.trashed,0)=0 AND s.status IN ('submitted','partial'))"+activeTransfer,file,parent.submission_id,name,mime,bytes,key,id,...(transfer?[file]:[])),
       db(env,'INSERT OR IGNORE INTO family_album_files(album_id,file_id) VALUES(?,?)',MEMORIES,file),
       db(env,'INSERT INTO photo_edits(file_id,original_id,created) VALUES(?,?,?)',file,id,now()),
+      db(env,`INSERT INTO family_public_photos(file_id) SELECT ?`+COLLECTION_FROM+
+        " WHERE af.album_id=? AND f.id=? AND "+COLLECTION_CANDIDATE+
+        " AND COALESCE(h.hidden,0)=0 AND "+publicSource,
+        file,MEMORIES,id,MEMORIES,MEMORIES,ARTWORK),
+      db(env,`INSERT INTO memorial_curation(album_id,file_id,pin) SELECT album_id,?,pin FROM memorial_curation
+        WHERE album_id=? AND file_id=? AND pin IS NOT NULL AND EXISTS(SELECT 1 FROM family_public_photos WHERE file_id=?)`,
+        file,MEMORIES,id,file),
+      db(env,`INSERT INTO montage_order(album_id,item_id,position) SELECT album_id,?,position FROM montage_order
+        WHERE album_id=? AND item_id=? AND EXISTS(SELECT 1 FROM family_public_photos WHERE file_id=?)`,
+        'f:'+file,MEMORIES,'f:'+id,file),
       db(env,'INSERT INTO family_photo_names(file_id,display_name) SELECT ?,display_name FROM family_photo_names WHERE file_id=?',file,id),
       db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,COALESCE(c.approximate_date,''),COALESCE(m.location,c.location,''),COALESCE(m.occasion,c.occasion,''),COALESCE(m.description,c.description,'') FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",file,id),
       db(env,"INSERT INTO family_memory_details(file_id,approximate_date) SELECT ?,approximate_date FROM family_memory_details WHERE file_id=? AND approximate_date IS NOT NULL",file,id),
@@ -782,14 +795,14 @@ async function photoEdit(req,env,url){
     await env.MEDIA.put(key,bytes,{httpMetadata:{contentType:mime}});
     await env.DB.batch(editedCopyStatements(env,parent,file,key,mime,bytes.length));
   }catch(e){try{await env.MEDIA.delete(key);}catch{}await run(env,'UPDATE submissions SET reserved=MAX(0,reserved-?) WHERE id=?',bytes.length,parent.submission_id);throw e;}
-  return json({ok:true,id:file,original_id:parent.id});
+  return photoEditReceipt(env,file,parent.id,false);
 }
 async function photoEditTransfer(req,env,url){
   requireThat(['POST','PUT'].includes(req.method)&&req.headers.get('Origin')===url.origin,'unauthorized',403);
   const id=url.searchParams.get('edit'),action=url.searchParams.get('action');
   requireThat(typeof id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id),'invalid_request');
   const saved=await first(env,"SELECT original_id FROM photo_edits JOIN files f ON f.id=photo_edits.file_id WHERE file_id=? AND f.state='complete'",id);
-  if(saved)return json({ok:true,id,original_id:saved.original_id,complete:true});
+  if(saved)return photoEditReceipt(env,id,saved.original_id);
   if(req.method==='POST'&&action==='start'){
     const data=await readJson(req);
     requireThat(Object.hasOwn(EDIT_EXT,data.mime)&&Number.isSafeInteger(data.size)&&data.size>12&&data.size<=MAX_FILE,'invalid_request');
@@ -851,8 +864,32 @@ async function photoEditTransfer(req,env,url){
     const completed=await first(env,'SELECT original_id FROM photo_edits WHERE file_id=?',id);
     if(completed?.original_id!==parent.id)throw error;
   }
-  return json({ok:true,id,original_id:parent.id,complete:true});
+  return photoEditReceipt(env,id,parent.id);
 }
+async function photoEditReceipt(env,id,original,complete=true){
+  const publicCopy=await first(env,'SELECT file_id FROM family_public_photos WHERE file_id=?',id);
+  return json({ok:true,id,original_id:original,...(complete?{complete}:{}),...(publicCopy?{public_copy:true}:{})});
+}
+
+async function preparePublicEditedPreviews(env){
+  await ready(env);
+  const photos=await all(env,`SELECT f.id,pp.object_key,pp.size FROM family_public_photos fp
+    JOIN photo_edits e ON e.file_id=fp.file_id JOIN files f ON f.id=e.file_id
+    JOIN photo_previews pp ON pp.file_id=f.id AND pp.state='ready'
+    LEFT JOIN family_memory_details m ON m.file_id=f.id
+    WHERE f.state='complete' AND COALESCE(m.trashed,0)=0
+      AND NOT EXISTS(SELECT 1 FROM memorial_display_assets d WHERE d.file_id=f.id)
+    ORDER BY e.created LIMIT 12`);
+  for(const photo of photos){
+    try{
+      const object=await env.MEDIA.get(photo.object_key);
+      if(object?.size!==photo.size)continue;
+      const safe=stripJpegMetadata(new Uint8Array(await new Response(object.body).arrayBuffer()));
+      if(safe)await savePreparedJpeg(env,photo.id,safe,'memorial_display_assets');
+    }catch{/* A later scheduled pass can retry a missing public display copy. */}
+  }
+}
+
 async function photoVersions(env,url){
   const id=url.searchParams.get('file');
   const current=await first(env,"SELECT id FROM files WHERE id=? AND state='complete' AND mime LIKE 'image/%'",id);
@@ -905,7 +942,8 @@ const STORY_FROM=" FROM memorial_contributions c JOIN submissions s ON s.id=c.su
 function sortHomepageItems(items,legacyOrder){
   return items.sort((a,b)=>(a.pin??Infinity)-(b.pin??Infinity)||
     (a.position??Infinity)-(b.position??Infinity)||
-    (legacyOrder.get(a.id)??Infinity)-(legacyOrder.get(b.id)??Infinity));
+    (legacyOrder.get(a.id)??Infinity)-(legacyOrder.get(b.id)??Infinity)||
+    b.created-a.created||(a.root_id||a.id).localeCompare(b.root_id||b.id));
 }
 
 function oneTilePerPhoto(items){
@@ -1748,5 +1786,5 @@ export default {
       return new Response(asset.body,{status:asset.status,headers});
     }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
   },
-  async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));ctx.waitUntil(recoverPhotoPreviews(env));ctx.waitUntil(recoverPhotoPreviews(env,'memorial_display_assets'));ctx.waitUntil(indexCameraDates(env));ctx.waitUntil(indexDuplicatePhotos(env));ctx.waitUntil((async()=>{await scheduledVisualIndex(env);await indexSemanticCaptions(env);})());}
+  async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));ctx.waitUntil(recoverPhotoPreviews(env));ctx.waitUntil(recoverPhotoPreviews(env,'memorial_display_assets'));ctx.waitUntil(indexCameraDates(env));ctx.waitUntil(indexDuplicatePhotos(env));ctx.waitUntil(preparePublicEditedPreviews(env));ctx.waitUntil((async()=>{await scheduledVisualIndex(env);await indexSemanticCaptions(env);})());}
 };

@@ -87,4 +87,21 @@ test('older eligible media show automatically and private states still control p
   assert.equal(renamed.status,200);
   assert.match(await homepage(),/data-photo-name="Family picnic"/);
   assert.equal(sql.prepare("SELECT name FROM files WHERE id='older-photo'").get().name,'older-photo.jpg');
+  const jpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAIAAgDAREAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAVAQEBAAAAAAAAAAAAAAAAAAAICf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AHhPom3/2Q==','base64');
+  assert.equal((await family('memorial-curation',{action:'restore',album:'marco-memories',id:'older-video'})).status,200);
+  const urls=async()=>Array.from((await homepage()).split('<template data-gallery-items>')[1].matchAll(/href="([^"]+)"/g),match=>match[1]);
+  const beforeEdit=await urls();
+  const edit=await req('/api/family/photo-edit?original=older-photo',{method:'POST',
+    headers:{Authorization:authorization,Origin:origin,'Content-Type':'image/jpeg'},body:jpeg});
+  assert.equal(edit.status,200,await edit.clone().text());
+  const latest=await edit.json();
+  assert.equal(latest.public_copy,true);
+  assert.ok((await homepage()).includes(display('older-photo')));
+  const rendition=await req('/api/family/public-rendition?file='+latest.id,{method:'PUT',
+    headers:{Authorization:authorization,Origin:origin,'Content-Type':'image/jpeg'},body:jpeg});
+  assert.equal(rendition.status,201,await rendition.clone().text());
+  assert.ok((await homepage()).includes(display(latest.id)));
+  assert.ok(!(await homepage()).includes(display('older-photo')));
+  assert.deepEqual(await urls(),beforeEdit.map(url=>url===display('older-photo')?display(latest.id):url));
+  assert.equal((await req(display('older-photo'))).status,404);
 });

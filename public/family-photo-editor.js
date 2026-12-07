@@ -72,7 +72,7 @@ async function boot(){
     retry.hidden=true;saving=true;status.textContent=t("Saving edited copy…");
     try{
       const edit=await uploadEditedPhoto(id,blob,editId,(part,total)=>{status.textContent=t("Saving edited copy… ")+Math.round(part/total*100)+'%';});
-      await (await preview)?.(edit.id);
+      await (await preview)?.(edit.id,edit.public_copy);
       location.replace('/family?return=photo');
     }catch{
       status.textContent=t("The edited copy could not be saved. Your original is still available.");
