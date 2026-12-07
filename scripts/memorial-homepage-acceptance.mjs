@@ -295,9 +295,21 @@ try{
   assert.equal(new URL(importer.url()).pathname,'/family/add');
   assert.equal(await importer.locator('#folder').count(),0);
   assert.equal(await importer.locator('#photos').getAttribute('multiple'),'');
-  await importer.locator('#es').click();
-  await importer.getByRole('button',{name:'Guardar recuerdos',exact:true}).waitFor();
-  await importer.locator('#en').click();
+  const saveButton=importer.locator('#submit');
+  try{
+    await importer.waitForFunction(()=>!document.getElementById('submit')?.disabled,{},{timeout:10000});
+    await importer.locator('#es').click();
+    await importer.waitForFunction(()=>document.documentElement.lang==='es');
+    assert.equal(await saveButton.textContent(),'Guardar recuerdos');
+    await importer.locator('#en').click();
+    await importer.waitForFunction(()=>document.documentElement.lang==='en');
+  }catch(error){
+    throw Error('Family upload setup: '+JSON.stringify(await importer.evaluate(()=>({
+      lang:document.documentElement.lang,open:document.getElementById('contribute')?.open,
+      submit:document.getElementById('submit')?.textContent,status:document.getElementById('status')?.textContent,
+      verification:document.getElementById('verificationNotice')?.textContent
+    })))+'; browser errors: '+failures.join(', '),{cause:error});
+  }
   await importer.locator('#photos').setInputFiles(['default-public.png','deselected-private.png'].map(name=>({
     name,mimeType:'image/png',buffer:png()
   })));
