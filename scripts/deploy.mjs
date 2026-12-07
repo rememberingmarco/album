@@ -158,6 +158,9 @@ assert.equal(publishedEditor.status,200,'The live pinned editor bundle must be s
 assert.match(publishedEditor.headers.get('content-type')||'',/^application\/javascript/);
 assert.equal(createHash('sha256').update(Buffer.from(await publishedEditor.arrayBuffer())).digest('hex'),editorDigest);
 console.log('Live editor code matches the pinned bytes.');
+// Keep the signed-out check in front of both archive listing and media reads.
+const signedOutList=await fetch(custom+'/api/family?offset=0',{redirect:'manual'});
+assert.equal(signedOutList.status,401);
 const signedOutThumbnail=await fetch(custom+'/api/family/media/synthetic-id?preview=1&only=1&thumbnail=1',{redirect:'manual'});
 assert.equal(signedOutThumbnail.status,401);
 const privatePreview=await fetch(custom+'/api/family/media/synthetic-id?preview=1',{redirect:'manual'});
@@ -165,7 +168,18 @@ assert.equal(privatePreview.status,401);
 const publicPreview=await fetch(custom+'/memorial-photo/synthetic-id',{redirect:'manual'});
 assert.equal(publicPreview.status,404);
 const invalid=await fetch(origin+'/api/start',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({name:'',story:'Synthetic security check, not a real memory',files:[],challenge:'invalid-smoke-test-token'})});
-assert.equal(invalid.status,403,'Invalid admission ticket must be denied.');
+if(invalid.status===503&&(await invalid.clone().json().catch(()=>null))?.error==='database_daily_limit'){
+  console.log('Cloudflare D1 is at its daily limit. The database-dependent admission check is deferred until reset.');
+  try{
+    const totals=JSON.parse(execFileSync('npx',['--no-install','wrangler','d1','insights','--sort-by','reads','--limit','8','--time-period','1d','--json'],
+      {encoding:'utf8',timeout:15000,stdio:['ignore','pipe','pipe']}));
+    console.log('D1 read metrics: '+JSON.stringify(totals.map(({query,databaseId,totalRowsRead,numberOfTimesRun})=>({
+      archive:databaseId===db.uuid,operation:query.trim().split(/\s+/)[0],
+      tables:[...new Set([...query.matchAll(/\b(?:FROM|JOIN|UPDATE|INTO)\s+(\w+)/gi)].map(match=>match[1]))],
+      totalRowsRead,numberOfTimesRun
+    }))));
+  }catch{console.log('Account query analytics unavailable to the deployment credential.');}
+}else assert.equal(invalid.status,403,'Invalid admission ticket must be denied.');
 for(const endpoint of ['semantic-search','photo-date']){
   const anonymous=await fetch(custom+'/api/family/'+endpoint,{
     method:'POST',redirect:'manual',headers:{Origin:custom,'Content-Type':'application/json'},body:'{}'

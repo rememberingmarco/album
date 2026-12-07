@@ -50,3 +50,27 @@ test('hashed family credential grants access without storing the plaintext',asyn
 });
 
 test('public HTTP redirects before serving forms or private routes',async()=>{for(const path of ['/','/family','/api/config']){const r=await worker.fetch(new Request('http://marcoforever.com'+path),env);assert.equal(r.status,308);assert.equal(r.headers.get('Location'),'https://marcoforever.com'+path);}});
+
+test('the family archive reports a database daily limit without reinitializing the database',async()=>{
+  const password='synthetic-family-password-1234';
+  let attempts=0;
+  const env={
+    FAMILY_PASSWORD:password,
+    DB:{
+      prepare(){
+        return {bind(){return {async all(){
+          attempts++;
+          throw Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit.");
+        }};}};
+      },
+      batch(){assert.fail('A quota error must not trigger schema initialization');}
+    }
+  };
+  const response=await worker.fetch(new Request('https://example.test/api/family?offset=0',{
+    headers:{Authorization:'Basic '+btoa('family:'+password)}
+  }),env);
+  assert.equal(attempts,1);
+  assert.equal(response.status,503);
+  assert.deepEqual(await response.json(),{error:'database_daily_limit'});
+  assert.ok(Number(response.headers.get('Retry-After'))>0);
+});

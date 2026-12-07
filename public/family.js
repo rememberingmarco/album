@@ -36,7 +36,37 @@ function announce(message, undo){
   notice.hidden=false;
 }
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
-async function getPage(start,filtered=false){const params=new URLSearchParams({offset:String(start)});if(filtered){const q=$('search').value.trim();if(q)params.set('q',q);if(view==='discover'&&category)params.set('category',category);}const r=filtered&&semanticMode&&params.has('q')?await fetch('/api/family/semantic-search',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:params.get('q'),offset:start,category:params.get('category')||''})}):await fetch('/api/family?'+params,{cache:'no-store'});if(!r.ok)throw Error();return r.json();}
+async function getPage(start,filtered=false){
+  const params=new URLSearchParams({offset:String(start)});
+  if(filtered){
+    const query=$('search').value.trim();
+    if(query)params.set('q',query);
+    if(view==='discover'&&category)params.set('category',category);
+  }
+  const semantic=filtered&&semanticMode&&params.has('q');
+  const path=semantic?'/api/family/semantic-search':'/api/family?'+params;
+  const options={cache:'no-store',credentials:'same-origin'};
+  if(semantic)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({query:params.get('q'),offset:start,category:params.get('category')||''})});
+  async function read(){
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),10000);
+    try{
+      const response=await fetch(path,{...options,signal:controller.signal});
+      if(!response.ok){
+        const quota=response.status===503&&response.headers.get('Retry-After')&&
+          (await response.json().catch(()=>null))?.error==='database_daily_limit';
+        throw Object.assign(Error('Archive unavailable'),{status:response.status,quota});
+      }
+      return await response.json();
+    }finally{clearTimeout(timeout);}
+  }
+  try{return await read();}
+  catch(error){
+    if(semantic||error.quota||(error.status&&error.status!==429&&error.status<500))throw error;
+    return read();
+  }
+}
 async function saveMemory(f,action,value,dateSource){
   const payload={file_id:f.id,action,...(action==='details'?{context:value,date_source:dateSource}:{value})};
   const res=await fetch('/api/family/details',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
@@ -535,15 +565,22 @@ function memoryCard(s){
   const gallery=node('div',undefined,'media-grid');for(const f of s.files)gallery.append(fileCard(f));card.append(gallery);return card;
 }
 async function load(){
-  if(loading)return;loading=true;const generation=loadGeneration;$('more').disabled=true;
+  if(loading)return;loading=true;const generation=loadGeneration;$('more').disabled=true;$('retryArchive').hidden=true;
   try{
     const data=await getPage(offset,true);if(generation!==loadGeneration)return;
     for(const s of data.submissions)if(!records.some(r=>r.id===s.id))records.push(s);
     offset+=data.submissions.length;$('more').hidden=!data.more;renderArchive();
     if(offset===data.submissions.length)scheduleBackgroundMedia();
-  }catch{if(generation===loadGeneration)$('archiveStatus').textContent=t("Unable to load. Refresh to try again.");}
+  }catch(error){
+    if(generation===loadGeneration){
+      $('archiveStatus').textContent=t(error.quota?"Memories are temporarily unavailable because the database reached its daily limit.":
+        error.status===401?"Your family sign-in has expired.":"Couldn’t load memories.");
+      $('retryArchive').hidden=Boolean(error.quota);
+    }
+  }
   finally{if(generation===loadGeneration){loading=false;$('more').disabled=false;}}
 }
+$('retryArchive').onclick=load;
 function reloadSearch(){loadGeneration++;loading=false;offset=0;records=[];resetSelection();$('memories').replaceChildren();$('archiveStatus').textContent=t("Finding memories…");load();}
 function renderDiscover(){
   $('discoverTools').hidden=view!=='discover';if(view!=='discover')return;
