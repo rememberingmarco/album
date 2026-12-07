@@ -139,7 +139,7 @@ try{
   await photoRow.getByRole('button',{name:'Unpin',exact:true}).waitFor();
   await videoRow.getByRole('button',{name:'Pin',exact:true}).click();
   await videoRow.getByRole('button',{name:'Move earlier'}).click();
-  await videoRow.getByRole('button',{name:'Move later'}).waitFor();
+  await editor.waitForFunction(id=>document.querySelector('#homepageMemories .homepage-curation-card')?.dataset.itemId===id,videoId);
   const order=()=>editor.locator('#homepageMemories .homepage-curation-card').evaluateAll(cards=>cards.map(card=>card.dataset.itemId));
   assert.deepEqual(await order(),[videoId,photoId]);
   async function dragCard(source,target,first){
