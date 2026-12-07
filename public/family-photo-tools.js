@@ -188,6 +188,7 @@ function addSharpenControls(body,source,apply,status){
   const strength=()=>Number(slider.value)*.015;
   function paint(){
     frame=undefined;
+    if(apply.closest('dialog')?.getAttribute('aria-busy')==='true')return;
     const density=Math.min(2,window.devicePixelRatio||1);
     const width=Math.min(source.width,Math.max(1,Math.floor(stage.clientWidth*density)));
     const height=Math.min(source.height,Math.max(1,Math.floor(Math.min(380,window.innerHeight*.43)*density)));
@@ -269,8 +270,11 @@ export function openPrintTool(mode, source, commit, reportFailure){
   dialog.oncancel=event=>{if(dialog.getAttribute('aria-busy')==='true')event.preventDefault();};
   dialog.onclose=()=>{stopDetail?.();source.width=source.height=1;dialog.remove();};
   apply.onclick=async()=>{
+    if(dialog.getAttribute('aria-busy')==='true')return;
     dialog.setAttribute('aria-busy','true');
     apply.disabled=cancel.disabled=true;
+    const strength=body.querySelector('#sharpen-strength');
+    if(strength)strength.disabled=true;
     status.textContent=t("Applying edit…");
     let result;
     try{
@@ -288,6 +292,7 @@ export function openPrintTool(mode, source, commit, reportFailure){
       if(result&&result!==source)result.width=result.height=1;
       dialog.removeAttribute('aria-busy');
       apply.disabled=cancel.disabled=false;
+      if(strength)strength.disabled=false;
     }
   };
   document.body.append(dialog);
