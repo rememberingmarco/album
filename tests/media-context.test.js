@@ -324,7 +324,7 @@ test('optional per-file context survives upload, completion and authorized expor
   assert.equal((await permission({file_id:'oldfile',granted:false})).status,200);
   assert.equal((await req('/memorial-photo/oldfile')).status,404);
   assert.doesNotMatch(await (await req('/')).text(),/memorial-photo\/oldfile/);
-  assert.match(await (await req('/')).text(),/href="\/contribute"/);
+  assert.match(await (await req('/')).text(),/id="contribute"/);
   const archiveDraft={...shareDraft,mode:'archive',portrait:'',cover:'',gallery:[],shareImage:'',frames:{gallery:[]}};
   const savedArchive=await saveDraft({draft:archiveDraft,revision:3});
   assert.equal(savedArchive.status,200,await savedArchive.clone().text());
@@ -333,12 +333,13 @@ test('optional per-file context survives upload, completion and authorized expor
   const archiveVersion=(await archived.json()).live;
   const archivePage=await (await req('/')).text();
   assert.match(archivePage,/Private synthetic story/);
-  assert.doesNotMatch(archivePage,/href="\/contribute"|memorial-photo\//);
+  assert.match(archivePage,/id="contribute"/);
+  assert.doesNotMatch(archivePage,/memorial-photo\//);
   assert.equal((await req('/api/family')).status,401);
-  assert.equal((await req('/contribute')).status,200);
+  assert.equal((await req('/contribute')).headers.get('Location'),'/#contribute');
   assert.equal((await publish({action:'gathering',expected_live:archiveVersion,confirmed:true})).status,200);
-  assert.equal(await (await req('/')).text(),index.toString());
-  assert.equal((await req('/contribute')).status,200);
+  assert.doesNotMatch(await (await req('/')).text(),/id="montage"|id="memories"|id="stories"/);
+  assert.equal((await req('/contribute')).headers.get('Location'),'/#contribute');
   assert.equal((await req('/api/family/similarity')).status,401);
   const sim=await req('/api/family/similarity','POST',JSON.stringify({file_id:'oldfile',visual_hash:'123456789abcdef0'}),familyAuth);assert.equal(sim.status,200,await sim.clone().text());
   const similar=await (await req('/api/family/similarity','GET',undefined,familyAuth)).json();assert.equal(similar.photos.find(f=>f.id==='oldfile').visual_hash,'123456789abcdef0');

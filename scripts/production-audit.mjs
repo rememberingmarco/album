@@ -22,17 +22,19 @@ function assertSecurity(response,label){
 }
 
 const [home,contribute,app,style,configResponse]=await Promise.all([
-  request('/'),request('/contribute'),request('/app.js'),request('/style.css'),request('/api/config')
+  request('/'),request('/contribute',{redirect:'manual'}),request('/app.js'),request('/style.css'),request('/api/config')
 ]);
 assert.equal(home.status,200,'public homepage');
-assert.equal(contribute.status,200,'contribution route');
+assert.equal(contribute.status,302,'contribution redirect');
+assert.equal(contribute.headers.get('location'),'/#contribute');
 assertSecurity(home,'homepage');
 assert.equal(home.headers.get('content-type')?.split(';')[0],'text/html');
 const html=await home.text();
-assert.equal(await contribute.text(),html,'/ and /contribute should retain the same approved collection page');
-for(const text of ['Marco Arango','Share photos &amp; videos','Share a voice recording','Tell us a story','Nothing you submit is displayed publicly','id="consent"'])assert.ok(html.includes(text),`public page missing ${text}`);
-assert.match(html,/<input[^>]+id="consent"[^>]+checked/,'contribution permission must remain an explicit choice with its approved default');
-assert.match(html,/property="og:image" content="https:\/\/marcoforever\.com\/marco-preview\.jpg"/);
+for(const value of ['Marco Arango','Share photos &amp; videos','Share a voice recording','Add a story','mailto:Marcoarango1986@gmail.com'])
+  assert.ok(html.includes(value),`public page missing ${value}`);
+assert.match(html,/<details class="contribution" id="contribute"><summary/);
+assert.match(html,/<details class="contribution" id="add-story"><summary/);
+assert.doesNotMatch(html,/id="consent"|Nothing you submit is displayed publicly/);
 assert.equal(app.status,200);assert.equal(style.status,200);
 const appJs=await app.text(),css=await style.text();
 assert.match(appJs,/Ayúdanos a juntar esos recuerdos/,'approved Spanish contribution copy');

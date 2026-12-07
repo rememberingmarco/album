@@ -60,8 +60,14 @@ try{
  const context=await browser.newContext({permissions:['microphone'],viewport:{width:390,height:844},isMobile:true,hasTouch:true});
  const page=await context.newPage();
  await page.goto(origin,{waitUntil:'domcontentloaded'});
+ await page.locator('#contribute > summary').click();
+ // Exercise the upload controls with synthetic content kept in the private archive.
+ await page.route('**/api/start',route=>{
+   const {public_contribution,...manifest}=route.request().postDataJSON();
+   return route.continue({postData:{...manifest,story:'Synthetic test only; not a memory of Marco.'}});
+ });
+ await page.route('**/api/public-rendition?*',route=>route.fulfill({json:{ok:true}}));
  await page.locator('#name').fill(marker);
- await page.locator('#story').fill('Synthetic test only; not a memory of Marco.');
  await page.locator('#photos').setInputFiles(['/tmp/qa.png','/tmp/qa.mp4']);
  await page.locator('#audio').setInputFiles('/tmp/qa.wav');
  const details=page.locator('.file-context').first();
