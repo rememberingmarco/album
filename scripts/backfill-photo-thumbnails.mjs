@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {CAP, RESERVED_BYTES} from '../src/storage-budget.js';
-import {DIRECT_IMAGE_TYPES, MAX_VIDEO_THUMBNAIL_BYTES, ORIGINAL_AI_BYTES} from '../public/photo-preview-policy.js';
+import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, MAX_VIDEO_THUMBNAIL_BYTES, ORIGINAL_AI_BYTES, needsCompatiblePreview} from '../public/photo-preview-policy.js';
 
 const account = process.env.CLOUDFLARE_ACCOUNT_ID;
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -41,25 +41,27 @@ const media = key => '/r2/buckets/remembering-marco-media/objects/' +
 const eligible = `FROM files f JOIN submissions s ON s.id=f.submission_id
   LEFT JOIN family_memory_details m ON m.file_id=f.id
   WHERE f.state='complete' AND s.status IN ('submitted','partial')
-    AND COALESCE(m.trashed,0)=0 AND f.mime IN (?,?,?) AND f.size BETWEEN 1 AND ?
+    AND COALESCE(m.trashed,0)=0 AND f.mime IN (?,?,?) AND f.size>0
+    AND (f.size<=? OR EXISTS (SELECT 1 FROM photo_edits e WHERE e.file_id=f.id))
     AND NOT EXISTS (SELECT 1 FROM photo_previews p WHERE p.file_id=f.id)`;
 const formatArgs = [...DIRECT_IMAGE_TYPES, ORIGINAL_AI_BYTES];
 
-function thumbnail(original) {
-  for (const edge of [480, 320, 240]) {
+function preview(original, compact) {
+  const limit = compact ? MAX_VIDEO_THUMBNAIL_BYTES : MAX_PREVIEW_BYTES;
+  for (const edge of compact ? [480, 320, 240] : [2048, 1536, 1024]) {
     const bytes = execFileSync('ffmpeg', [
       '-nostdin','-v','error','-xerror','-i','pipe:0','-map','0:v:0','-frames:v','1','-an',
       '-map_metadata','-1','-vf',`scale='min(${edge},iw)':'min(${edge},ih)':force_original_aspect_ratio=decrease`,
-      '-c:v','mjpeg','-q:v','5','-f','image2pipe','pipe:1'
+      '-c:v','mjpeg','-q:v',compact?'5':'3','-f','image2pipe','pipe:1'
     ], {input:original, timeout:15000, stdio:['pipe','pipe','ignore']});
-    if (bytes.length > 12 && bytes.length <= MAX_VIDEO_THUMBNAIL_BYTES) return bytes;
+    if (bytes.length > 12 && bytes.length <= limit) return bytes;
   }
-  throw Error('A compact thumbnail could not be encoded');
+  throw Error('A photo preview could not be encoded');
 }
 
 let after = '', created = 0, totalBytes = 0, deferred = 0;
 for (;;) {
-  const {results} = await sql(`SELECT f.id,f.object_key,f.size ${eligible}
+  const {results} = await sql(`SELECT f.id,f.object_key,f.size,f.mime ${eligible}
     AND f.id>? ORDER BY f.id LIMIT 20`, [...formatArgs, after]);
   if (!results.length) break;
   for (const photo of results) {
@@ -68,7 +70,7 @@ for (;;) {
     try {
       const original = Buffer.from(await (await request(media(photo.object_key))).arrayBuffer());
       assert.equal(original.length, photo.size);
-      bytes = thumbnail(original);
+      bytes = preview(original, !needsCompatiblePreview(photo));
     } catch {
       deferred++;
       continue;
