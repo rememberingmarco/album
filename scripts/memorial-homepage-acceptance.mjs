@@ -142,21 +142,37 @@ try{
   await editor.waitForFunction(id=>document.querySelector('#homepageMemories .homepage-curation-card')?.dataset.itemId===id,videoId);
   const order=()=>editor.locator('#homepageMemories .homepage-curation-card').evaluateAll(cards=>cards.map(card=>card.dataset.itemId));
   assert.deepEqual(await order(),[videoId,photoId]);
-  async function dragCard(source,target,first){
+  async function dragCard(source,target,first,touch=false){
     const handle=source.getByRole('button',{name:/^Drag to move/});
     await handle.scrollIntoViewIfNeeded();
     const from=await handle.boundingBox(),to=await target.locator('.public-tile').boundingBox();
     assert.ok(from&&to);
-    await editor.mouse.move(from.x+from.width/2,from.y+from.height/2);
-    await editor.mouse.down();
-    await editor.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:8});
-    await editor.mouse.up();
+    const start={x:from.x+from.width/2,y:from.y+from.height/2};
+    const end={x:to.x+to.width/2,y:to.y+to.height/2};
+    if(touch){
+      const cdp=await familyContext.newCDPSession(editor);
+      await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[start]});
+      for(let step=1;step<=8;step++){
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{
+          x:start.x+(end.x-start.x)*step/8,y:start.y+(end.y-start.y)*step/8
+        }]});
+      }
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+      await cdp.detach();
+    }else{
+      await editor.mouse.move(start.x,start.y);
+      await editor.mouse.down();
+      await editor.mouse.move(end.x,end.y,{steps:8});
+      await editor.mouse.up();
+    }
     await editor.waitForFunction(id=>document.querySelector('#homepageMemories .homepage-curation-card')?.dataset.itemId===id,first);
   }
   await dragCard(videoRow,photoRow,photoId);
   await page.goto(origin+'/?lang=en&fixture=drag-photos-first');
   assert.equal((await galleryTiles())[0].href,photoUrl);
-  await dragCard(videoRow,photoRow,videoId);
+  await dragCard(videoRow,photoRow,videoId,!mobile);
   await editor.getByRole('button',{name:'Homepage preview',exact:true}).click();
   assert.equal(await editor.locator('#homepageMemories .public-tile img').count(),1);
   assert.equal(await editor.locator('#homepageMemories .public-tile video').count(),0);
