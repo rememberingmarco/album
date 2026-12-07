@@ -401,8 +401,30 @@ try{
   assert.equal(familySubmission?.name,'Family test uploader');
   assert.equal(familySubmission?.files.length,12);
   const display=id=>'/memorial-media/'+memoryAlbum+'/'+id;
-  assert.equal((await request(display(publicPhoto.id))).status,200);
+  const displayResponse=await request(display(publicPhoto.id));
+  assert.equal(displayResponse.status,200);
   assert.equal((await request(display(privatePhoto.id))).status,404);
+  const familyMedia='/api/family/media/'+publicPhoto.id;
+  const thumbnail=familyMedia+'?preview=1&only=1&thumbnail=1';
+  assert.equal((await request(thumbnail)).status,401);
+  const signedInThumbnail=await request(thumbnail,{headers:auth});
+  assert.equal(signedInThumbnail.status,200);
+  assert.deepEqual(Buffer.from(await signedInThumbnail.arrayBuffer()),Buffer.from(await displayResponse.arrayBuffer()));
+  const archiveAfterUpload=await familyContext.newPage();
+  let archiveOriginalRequests=0;
+  await archiveAfterUpload.route('**'+familyMedia,route=>{
+    archiveOriginalRequests++;
+    return route.abort('failed');
+  });
+  await archiveAfterUpload.goto(origin+'/family?lang=en');
+  const uploadedTile=archiveAfterUpload.locator('[data-memory-id="'+publicPhoto.id+'"]');
+  await uploadedTile.scrollIntoViewIfNeeded();
+  await archiveAfterUpload.waitForFunction(id=>{
+    const img=document.querySelector('[data-memory-id="'+id+'"] img');
+    return img&&!img.hidden&&img.naturalWidth>0;
+  },publicPhoto.id);
+  assert.equal(archiveOriginalRequests,0);
+  await archiveAfterUpload.close();
   await page.goto(origin+'/?lang=en&fixture=family-import');
   assert.ok((await galleryTiles()).some(tile=>tile.href===display(publicPhoto.id)));
   assert.ok(!(await galleryTiles()).some(tile=>tile.href===display(privatePhoto.id)));

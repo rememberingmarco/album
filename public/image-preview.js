@@ -2,12 +2,21 @@ import {MAX_PREVIEW_BYTES, MAX_VIDEO_THUMBNAIL_BYTES} from './photo-preview-poli
 
 const THUMBNAIL_EDGE = 480;
 
+export async function decodeImageElement(image){
+  let timer;
+  try{
+    return await Promise.race([image.decode(),new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error('Photo decoding timed out')),12000);
+    })]);
+  }finally{clearTimeout(timer);}
+}
+
 export async function decode(blob, decoderPath = '/vendor/heic-to.js') {
   const url = URL.createObjectURL(blob);
   try {
     const image = new Image();
     image.src = url;
-    await image.decode();
+    await decodeImageElement(image);
     return {image, width: image.naturalWidth, height: image.naturalHeight, release: () => URL.revokeObjectURL(url)};
   } catch (error) {
     URL.revokeObjectURL(url);
