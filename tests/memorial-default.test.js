@@ -39,11 +39,16 @@ test('older eligible media show automatically and private states still control p
     ('older-photo','Public <caption>','Internal location'),
     ('private-import','Family-only caption','Internal location'),
     ('revoked','Revoked caption','Internal location')`);
+  sql.exec(`INSERT INTO family_photo_names VALUES
+    ('older-photo','School <portrait>'),
+    ('private-import','Private photo name'),
+    ('revoked','Revoked photo name')`);
   const display=id=>'/memorial-media/marco-memories/'+id;
   const homepage=async()=>(await req('/')).text();
   const html=await homepage();
   assert.match(html,/data-description="Public &lt;caption&gt;"/);
-  assert.doesNotMatch(html,/Family-only caption|Revoked caption|Internal location/);
+  assert.match(html,/data-photo-name="School &lt;portrait&gt;"/);
+  assert.doesNotMatch(html,/Family-only caption|Revoked caption|Internal location|Private photo name|Revoked photo name/);
   assert.match(html,/data-open-gallery="memories"/);
   for(const id of ['older-photo','older-video']){
     assert.ok(html.includes(display(id)));
@@ -62,4 +67,8 @@ test('older eligible media show automatically and private states still control p
   assert.equal((await family('memorial-curation',{action:'restore',album:'marco-memories',id:'older-photo'})).status,200);
   assert.ok((await homepage()).includes(display('older-photo')));
   assert.ok(!(await homepage()).includes(display('older-video')));
+  const renamed=await family('details',{action:'details',file_id:'older-photo',context:{display_name:'Family picnic'}});
+  assert.equal(renamed.status,200);
+  assert.match(await homepage(),/data-photo-name="Family picnic"/);
+  assert.equal(sql.prepare("SELECT name FROM files WHERE id='older-photo'").get().name,'older-photo.jpg');
 });

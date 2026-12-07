@@ -96,7 +96,7 @@ for(let attempt=0;attempt<12;attempt++){
     ]);
     shareHtml=await sharePage.text();
     const galleryReady=!shareHtml.includes('id="memories"')||
-      (shareHtml.includes('data-open-gallery="memories"')&&!shareHtml.match(/<section class="memorial-section" id="memories">([\s\S]*?)<template data-gallery-items>/)?.[1]?.includes('data-view="video"'));
+      (shareHtml.includes('data-open-gallery="memories"')&&shareHtml.includes('data-photo-name=')&&!shareHtml.match(/<section class="memorial-section" id="memories">([\s\S]*?)<template data-gallery-items>/)?.[1]?.includes('data-view="video"'));
     if(contributionLink.status===302&&sharePage.ok&&shareHtml.includes('id="add-story"')&&galleryReady)break;
   }catch{/* The custom domain can lag behind the newly deployed Worker. */}
   await new Promise(resolve=>setTimeout(resolve,2500));
@@ -114,6 +114,7 @@ if(shareHtml.includes('id="memories"')){
   assert.doesNotMatch(preview,/data-view="video"/);
   assert.match(shareHtml,/data-open-gallery="memories"/);
   assert.match(shareHtml,/<template data-gallery-items>/);
+  assert.match(shareHtml,/data-photo-name=/);
 }
 let framing;
 for(let attempt=0;attempt<8;attempt++){

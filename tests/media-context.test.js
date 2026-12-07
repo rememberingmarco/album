@@ -21,7 +21,7 @@ test('optional per-file context survives upload, completion and authorized expor
   const req=(path,method='GET',body,auth)=>worker.fetch(new Request(origin+path,{method,body,headers:{Origin:origin,...(auth?{Authorization:auth}:{}),...(typeof body==='string'?{'Content-Type':'application/json'}:{})}}),env);
   const context={approximate_date:'  Summer 2015 ',location:'Oakland, CA',people:'Marco, Test Friend',occasion:'Family BBQ',description:'Marco con sus amigos ♡'};
   const ticket=await req('/api/ticket','POST','{}');assert.equal(ticket.status,200);const challenge=(await ticket.json()).ticket;
-  const start=await req('/api/start','POST',JSON.stringify({name:'Test contributor',story:'',lang:'es',consent:true,challenge,files:[{name:'photo.jpg',type:'image/jpeg',size:3,context},{name:'video.mov',type:'video/quicktime',size:2,context:{approximate_date:'2019',location:'México',occasion:'Vacation',description:'Another memory'}},{name:'voice.m4a',type:'audio/mp4',size:1}]}));
+  const start=await req('/api/start','POST',JSON.stringify({name:'Test contributor',story:'',lang:'es',consent:true,challenge,files:[{name:'photo.jpg',type:'image/jpeg',size:3,display_name:'  Foto de Marco  ',context},{name:'video.mov',type:'video/quicktime',size:2,context:{approximate_date:'2019',location:'México',occasion:'Vacation',description:'Another memory'}},{name:'voice.m4a',type:'audio/mp4',size:1}]}));
   assert.equal(start.status,200,await start.clone().text());
   const replay=await req('/api/start','POST',JSON.stringify({story:'Replay',challenge,files:[]}));assert.equal(replay.status,429);
   const session=await start.json(),auth='Bearer '+session.token;
@@ -42,6 +42,8 @@ test('optional per-file context survives upload, completion and authorized expor
   const current=archive.submissions.find(s=>s.id===session.id),old=archive.submissions.find(s=>s.id==='old');
   assert.ok(current&&old);
   const file=current.files.find(f=>f.name==='photo.jpg');
+  assert.equal(file.display_name,'Foto de Marco');
+  assert.equal(current.files.find(f=>f.name==='video.mov').display_name,null);
   assert.deepEqual(file.context,{...context,approximate_date:'Summer 2015'});
   assert.equal(current.files.find(f=>f.name==='video.mov').context.approximate_date,'2019');
   const empty={approximate_date:'',location:'',people:'',occasion:'',description:''};

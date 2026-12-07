@@ -68,7 +68,7 @@ function galleryTile(item){
     photo(new Set([item.id]),item.id,'memorial-gallery-frame','',item.frame):
     '<img loading="lazy" decoding="async" src="'+url+'" alt="">';
   return '<a class="public-tile" href="'+url+'" data-view="'+(video?'video':'image')+
-    '" data-description="'+esc(item.description||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
+    '" data-description="'+esc(item.description||'')+'" data-photo-name="'+esc(item.display_name||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
     (video?'<video src="'+url+'#t=0.001" preload="metadata" muted playsinline aria-hidden="true"></video><span aria-hidden="true">▶</span>':image)+'</a>';
 }
 

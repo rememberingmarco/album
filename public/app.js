@@ -19,6 +19,7 @@ Object.assign(copy.es,{rate_limited:"Demasiados envíos desde esta conexión. In
 Object.assign(copy.en,{undoRemove:'Undo removal',fileRemoved:'File removed.',recordingEmpty:'No audio was captured. Try recording again.'});
 Object.assign(copy.es,{undoRemove:'Deshacer eliminación',fileRemoved:'Archivo quitado.',recordingEmpty:'No se grabó audio. Intenta grabar otra vez.'});
 Object.assign(copy.en,{
+  photoName:'Photo name (optional)',photoNameExample:'e.g. Marco at the beach',
   addMemory:'Add a memory',addStory:'Add a story',storyLabel:'Your story',shareStory:'Share story',
   storyPlaceholder:'Something about Marco you’ll always remember…',storySaved:'Thank you for sharing your story.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',memories:'Memories',stories:'Stories',
@@ -28,6 +29,7 @@ Object.assign(copy.en,{
   preparingMedia:'Getting your photos and videos ready…',mediaPending:'Your originals were received. Some photos or videos still need a display copy.'
 });
 Object.assign(copy.es,{
+  photoName:'Nombre de la foto (opcional)',photoNameExample:'P. ej., Marco en la playa',
   addMemory:'Agrega un recuerdo',addStory:'Agrega una historia',storyLabel:'Tu historia',shareStory:'Compartir historia',
   storyPlaceholder:'Algo de Marco que siempre recordarás…',storySaved:'Gracias por compartir tu historia.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',memories:'Recuerdos',stories:'Historias',
@@ -91,7 +93,7 @@ function updateSubmit(){
   $('submit').textContent=translate(session&&!busy&&statusKey==='try_again'?'retry':'submit');
 }
 const contextFields=[['approximate_date','dateLabel','datePlaceholder',120],['location','locationLabel','locationPlaceholder',200],['people','peopleLabel','peoplePlaceholder',500],['occasion','occasionLabel','occasionPlaceholder',200],['description','descriptionLabel','descriptionPlaceholder',1500]];
-const hasContext=f=>Object.values(contexts.get(f)||{}).some(v=>v.trim());
+const hasContext=f=>contextFields.some(([key])=>contexts.get(f)?.[key]?.trim());
 function drawFiles(){
   renderFileNotice();
   const uploadLocked=busy||Boolean(session)||batchOffset>0;
@@ -109,12 +111,26 @@ function drawFiles(){
     };
     head.append(label,remove);li.append(head);
     if(mediaFiles.has(f)){
+      let values=contexts.get(f);
+      if(!values){values={};contexts.set(f,values);}
+      if(displayKind(f)==='image'){
+        const field=document.createElement('label'),label=document.createElement('span'),input=document.createElement('input');
+        field.className='context-fields upload-photo-name';
+        label.textContent=translate('photoName');
+        input.type='text';
+        input.maxLength=120;
+        input.value=values.display_name||'';
+        input.placeholder=translate('photoNameExample');
+        input.disabled=uploadLocked;
+        input.oninput=()=>{values.display_name=input.value;};
+        field.append(label,input);
+        li.append(field);
+      }
       const details=document.createElement('details'),summary=document.createElement('summary'),hint=document.createElement('p'),fields=document.createElement('div');
       details.className='file-context';details.open=expanded.has(f);
       const summaryText=()=>translate('contextTitle')+(hasContext(f)?' · '+translate('contextSaved'):'');
       summary.textContent=summaryText();hint.className='context-hint';hint.textContent=translate('contextHint');fields.className='context-fields';
       details.ontoggle=()=>{if(details.open)expanded.add(f);else expanded.delete(f);};
-      let values=contexts.get(f);if(!values){values={};contexts.set(f,values);}
       for(const [key,labelKey,placeholder,max] of contextFields){
         const field=document.createElement('label'),caption=document.createElement('span'),input=document.createElement(key==='description'?'textarea':'input');
         caption.textContent=translate(labelKey);input.value=values[key]||'';input.placeholder=translate(placeholder);input.maxLength=max;input.disabled=uploadLocked;
@@ -229,7 +245,10 @@ $('memoryForm').addEventListener('submit',async e=>{
       const batch=files.slice(batchOffset,batchOffset+(config.manifestBatchSize||20));
       if(!session){
         if(batchOffset>0||!challenge){const ticket=await request('/api/ticket',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});challenge=ticket.ticket;}
-        const data={name:$('name').value,public_contribution:'memory',lang,challenge,files:batch.map(f=>({name:f.name,type:f.type,size:f.size,context:contexts.get(f)||{}}))};
+        const data={name:$('name').value,public_contribution:'memory',lang,challenge,files:batch.map(f=>{
+          const {display_name,...context}=contexts.get(f)||{};
+          return {name:f.name,type:f.type,size:f.size,context,...(display_name?.trim()?{display_name}:{})};
+        })};
         const result=await request('/api/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
         session={...result,next:batch.map(()=>1),completed:batch.map(()=>false)};
       }
@@ -274,7 +293,10 @@ $('again').onclick=()=>{
 window.addEventListener('beforeunload',e=>{if(busy||session||batchOffset||recording||files.length||storySending||storySession||$('story').value.trim()||$('storyName').value.trim()||$('name').value.trim()){e.preventDefault();e.returnValue='';}});
 function translateMemorial(root){
   for(const el of root.querySelectorAll('[data-t]'))el.textContent=translate(el.dataset.t);
-  for(const el of root.querySelectorAll('[data-title]'))el.setAttribute('aria-label',translate(el.dataset.title));
+  for(const el of root.querySelectorAll('[data-title]')){
+    const label=translate(el.dataset.title);
+    el.setAttribute('aria-label',el.dataset.photoName?label+' · '+el.dataset.photoName:label);
+  }
 }
 
 async function refreshHomepage(){
@@ -394,11 +416,13 @@ viewer.dataset.title='memories';
 const viewerControls=document.createElement('div');
 viewerControls.className='viewer-top';
 const viewerMedia=document.createElement('div');
+const viewerPhotoName=document.createElement('h2');
+viewerPhotoName.className='viewer-photo-title';
 const viewerCaption=document.createElement('p');
 viewerCaption.className='viewer-caption';
 const [previous,close,next]=['previous','close','next'].map(key=>galleryButton(key));
 viewerControls.append(previous,close,next);
-viewer.append(viewerControls,viewerMedia,viewerCaption);
+viewer.append(viewerControls,viewerMedia,viewerPhotoName,viewerCaption);
 document.body.append(viewer);
 let tiles=[],selected=0,openedFrom;
 function showMedia(index){
@@ -410,6 +434,8 @@ function showMedia(index){
   else media.alt='';
   media.src=tile.getAttribute('href');
   viewerMedia.replaceChildren(media);
+  viewerPhotoName.textContent=tile.dataset.photoName||'';
+  viewerPhotoName.hidden=!viewerPhotoName.textContent;
   viewerCaption.textContent=tile.dataset.description;
   viewerCaption.hidden=!viewerCaption.textContent.trim();
   previous.disabled=index===0;
