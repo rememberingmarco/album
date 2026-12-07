@@ -178,6 +178,10 @@ function cleanContext(raw){
   const field=(k,max)=>typeof c[k]==='string'?c[k].trim().slice(0,max):'';
   return {approximate_date:field('approximate_date',120),location:field('location',200),people:field('people',500),occasion:field('occasion',200),description:field('description',1500)};
 }
+function cleanPhotoName(value,mime){
+  requireThat(mime.startsWith('image/')&&typeof value==='string'&&value.length<=120&&!/[\x00-\x1f\x7f]/.test(value),'invalid_request');
+  return value.trim();
+}
 async function start(req,env,privateImport=false){
   const data=await readJson(req,512*1024);
   requireThat(data&&typeof data==='object'&&Array.isArray(data.files)&&data.files.length<=MAX_FILES,'invalid_request');
@@ -190,7 +194,9 @@ async function start(req,env,privateImport=false){
   const manifest=data.files.map(f=>{
     requireThat(f&&Number.isSafeInteger(f.size)&&f.size>0&&f.size<=MAX_FILE,'too_large',413);
     const mime=typeFor(f);requireThat(mime,'unsupported');
+    const displayName=f.display_name===undefined?'':cleanPhotoName(f.display_name,mime);
     return {id:crypto.randomUUID(),name:cleanName(f.name),mime,size:f.size,context:cleanContext(f.context),
+      ...(displayName?{displayName}:{}),
       ...(privateImport&&f.show_on_homepage===true&&mime.startsWith('image/')?{showOnHomepage:true}:{})};
   });
   const bytes=manifest.reduce((a,f)=>a+f.size,0);requireThat(bytes<=MAX_SESSION,'too_large',413);
@@ -235,6 +241,7 @@ async function start(req,env,privateImport=false){
     stmts.push(db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM submissions WHERE id=?)",f.id,id,f.name,f.mime,f.size,'memories/'+id+'/'+f.id,id));
     const c=f.context;
     if(Object.values(c).some(Boolean))stmts.push(db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.approximate_date,c.location,c.occasion,c.description,f.id));
+    if(f.displayName)stmts.push(db(env,"INSERT INTO family_photo_names(file_id,display_name) SELECT id,? FROM files WHERE id=?",f.displayName,f.id));
     if(f.showOnHomepage)stmts.push(db(env,"INSERT INTO family_public_photos(file_id) SELECT id FROM files WHERE id=?",f.id));
     if(c.people)stmts.push(db(env,"INSERT INTO memory_people(file_id,contributed) SELECT ?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.people,f.id));
   }
@@ -883,8 +890,9 @@ const STORY_FROM=" FROM memorial_contributions c JOIN submissions s ON s.id=c.su
 
 async function memorialCollections(env,draft){
   const rows=await all(env,`SELECT f.id,f.mime,af.album_id AS album,h.pin,x.file_id IS NOT NULL AND p.granted=1 AS permitted,
-    CASE WHEN af.album_id='marco-memories' THEN COALESCE(m.description,context.description,'') ELSE '' END AS description`+COLLECTION_FROM+
-    ' LEFT JOIN file_context context ON context.file_id=f.id'+
+    CASE WHEN af.album_id='marco-memories' THEN COALESCE(m.description,context.description,'') ELSE '' END AS description,
+    CASE WHEN af.album_id='marco-memories' THEN COALESCE(photo_name.display_name,'') ELSE '' END AS display_name`+COLLECTION_FROM+
+    ' LEFT JOIN file_context context ON context.file_id=f.id LEFT JOIN family_photo_names photo_name ON photo_name.file_id=f.id'+
     " WHERE af.album_id IN (?,?) AND "+COLLECTION_CANDIDATE+" AND "+COLLECTION_VISIBLE+
     " ORDER BY h.pin IS NULL,h.pin,s.created DESC,f.id",MEMORIES,ARTWORK,MEMORIES,MEMORIES,ARTWORK,JSON.stringify(draft.gallery));
   const memories=rows.filter(row=>row.album===MEMORIES);
@@ -1173,9 +1181,7 @@ async function memoryDetails(req,env,url){
     const fields=['approximate_date','location','occasion','description'].filter(field=>Object.hasOwn(data.context,field));
     const changes=[];
     if(Object.hasOwn(data.context,'display_name')){
-      const value=data.context.display_name;
-      requireThat(file.mime.startsWith('image/')&&typeof value==='string'&&value.length<=120&&!/[\x00-\x1f\x7f]/.test(value),'invalid_request');
-      const name=value.trim();
+      const name=cleanPhotoName(data.context.display_name,file.mime);
       changes.push(name
         ? db(env,'INSERT INTO family_photo_names(file_id,display_name) VALUES(?,?) ON CONFLICT(file_id) DO UPDATE SET display_name=excluded.display_name',data.file_id,name)
         : db(env,'DELETE FROM family_photo_names WHERE file_id=?',data.file_id));

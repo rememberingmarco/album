@@ -63,6 +63,11 @@ try{
 
   await page.locator('#contribute > summary').click();
   await page.locator('#photos').setInputFiles([image,video]);
+  const photoName='Marco’s picnic photo';
+  await page.getByRole('textbox',{name:'Photo name (optional)',exact:true}).fill(photoName);
+  await page.locator('#es').click();
+  assert.equal(await page.getByRole('textbox',{name:'Nombre de la foto (opcional)',exact:true}).inputValue(),photoName);
+  await page.locator('#en').click();
   await page.locator('#files .file-context textarea').first().fill('Marco at the picnic <3');
   const videoContext=page.locator('#files .file-context').nth(1);
   await videoContext.locator('summary').click();
@@ -90,11 +95,26 @@ try{
   await page.locator('#memories [data-view=image]').click();
   await page.locator('dialog[open] img').waitFor({state:'visible'});
   assert.equal(await page.locator('dialog[open] .viewer-caption').innerText(),'Marco at the picnic <3');
+  assert.equal(await page.locator('dialog[open] .viewer-photo-title').innerText(),photoName);
   await page.getByRole('button',{name:'Close'}).click();
   assert.equal(await page.locator('dialog[open]').count(),0);
   console.log('PASS: photo and video display copies, decoded gallery image, lightbox and video range');
 
   const familyContext=await browser.newContext({...layout,httpCredentials:{username:'family',password}});
+  const familyGallery=await familyContext.newPage();
+  await familyGallery.goto(origin+'/family');
+  await familyGallery.getByRole('button',{name:'Open '+photoName,exact:true}).click();
+  await familyGallery.getByRole('button',{name:'Edit details',exact:true}).click();
+  const familyName=familyGallery.getByRole('textbox',{name:'Photo name',exact:true});
+  assert.equal(await familyName.inputValue(),photoName);
+  await familyName.fill('Marco at the family picnic');
+  await familyGallery.getByRole('button',{name:'Save details',exact:true}).click();
+  await familyGallery.locator('.memory-viewer[open]').getByText('Marco at the family picnic',{exact:true}).waitFor();
+  await page.goto(origin+'/?lang=en&fixture=photo-name');
+  await page.locator('#memories').getByRole('link',{name:'Open photo · Marco at the family picnic',exact:true}).click();
+  assert.equal(await page.locator('dialog[open] .viewer-photo-title').innerText(),'Marco at the family picnic');
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  console.log('PASS: contributor photo name survives language changes, family can rename it, and the public photo shows the saved title');
   const editor=await familyContext.newPage();
   editor.on('pageerror',error=>failures.push(error.message));
   await editor.goto(origin+'/family-memorial.html');
