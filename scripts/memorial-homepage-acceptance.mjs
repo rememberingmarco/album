@@ -116,6 +116,7 @@ try{
   await page.getByRole('button',{name:'Close',exact:true}).click();
   console.log('PASS: contributor photo name survives language changes, family can rename it, and the public photo shows the saved title');
   const editor=await familyContext.newPage();
+  if(!mobile)await editor.setViewportSize({width:390,height:844});
   // The family editor must paint its signed-in thumbnails without native public image requests.
   await editor.route('**/memorial-media/marco-memories/**',route=>
     route.request().resourceType()==='image'?route.abort():route.continue());
@@ -143,6 +144,8 @@ try{
   await photoRow.scrollIntoViewIfNeeded();
   await editor.waitForFunction(id=>document.querySelector('[data-item-id="'+id+'"] img')?.naturalWidth>0,photoId);
   assert.equal(await editor.locator('#homepageMemories button:visible').count(),2);
+  assert.equal(await editor.locator('.homepage-grid-toolbar').evaluate(node=>getComputedStyle(node).position),'sticky');
+  assert.ok(await editor.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   await select(photoRow);
   await controls.getByRole('button',{name:'Pin',exact:true}).click();
   await controls.getByRole('button',{name:'Unpin',exact:true}).waitFor();
