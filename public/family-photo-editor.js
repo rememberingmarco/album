@@ -1,5 +1,6 @@
 import {t, localizeFamilyPage} from './family-language.js';
 import {fullPhoto} from './family-photo-previews.js';
+import {openPrintTool} from './family-photo-tools.js';
 
 const editorAsset='/vendor/filerobot-image-editor.min.js';
 const editorDigest='6fcd7c93ecfca5e31f82c1b0f999ca55815af97763028d3fe822479d36bf2b2c';
@@ -94,32 +95,81 @@ async function boot(){
   const openRetry=document.createElement('button');
   openRetry.type='button';openRetry.className='small-button';openRetry.textContent=t("Retry opening editor");
   openRetry.hidden=true;status.after(openRetry);
-  let photo;
+  const tools=document.getElementById('printTools'),undoPrint=document.getElementById('undoPrint');
+  let photo,Editor,instance,source,priorPrintEdit;
+  tools.setAttribute('aria-label',t("Print tools"));
+
+  function mount(file){
+    const url=URL.createObjectURL(file);
+    instance?.terminate();
+    try{
+      instance=new Editor(host,{source:url,observePluginContainerSize:true,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
+        if(saving)return;
+        try{const blob=await imageBlob(image);await send(blob,crypto.randomUUID());}
+        catch{status.textContent=t("The editor could not prepare a copy. Your original is still available.");}
+      }});
+      instance.render({onClose:()=>{if(!saving)location.replace('/family?return=photo');}});
+    }catch(error){
+      URL.revokeObjectURL(url);
+      throw error;
+    }
+    if(source)URL.revokeObjectURL(source);
+    source=url;
+  }
+  window.addEventListener('pagehide',event=>{if(source&&!event.persisted)URL.revokeObjectURL(source);});
+
+  function reportPrintFailure(){
+    status.textContent=t("Couldn’t apply this edit. Try again.");
+  }
+  function editPrint(mode){
+    if(saving||!instance)return;
+    let snapshot;
+    try{
+      snapshot=instance.getCurrentImgData({extension:'png'},1);
+      if(!snapshot.imageData?.imageCanvas?.width)throw Error('Photo still loading');
+    }catch{
+      status.textContent=t("The photo is still loading. Try again in a moment.");
+      return;
+    }
+    openPrintTool(mode,snapshot.imageData.imageCanvas,(file,previous)=>{
+      try{mount(file);}
+      catch(error){mount(previous);throw error;}
+      priorPrintEdit=previous;
+      undoPrint.hidden=false;
+      status.textContent=t("Print edit applied. Save to keep an edited copy.");
+    },reportPrintFailure);
+  }
+  document.getElementById('straightenPrint').onclick=()=>editPrint('straighten');
+  document.getElementById('sharpenPrint').onclick=()=>editPrint('sharpen');
+  undoPrint.onclick=()=>{
+    if(saving||!priorPrintEdit)return;
+    try{
+      mount(priorPrintEdit);
+      priorPrintEdit=null;
+      undoPrint.hidden=true;
+      status.textContent=t("Print edit undone.");
+    }catch{reportPrintFailure();}
+  };
+
   async function open(){
     openRetry.hidden=true;
     status.textContent=t("Loading photo editor…");
-    let source;
     try{
-      const [Editor, file]=await Promise.all([
+      const [EditorClass, file]=await Promise.all([
         library().catch(()=>{throw Error(t("The editing tools couldn’t load."));}),
         photo||=(fullPhoto(id,{originalFirst:true,timeout:60000}).catch(()=>{
           photo=null;
           throw Error(t("This photograph couldn’t load for editing."));
         }))
       ]);
-      source=URL.createObjectURL(file);
-      const instance=new Editor(host,{source,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
-        if(saving)return;
-        try{const blob=await imageBlob(image);await send(blob,crypto.randomUUID());}
-        catch{status.textContent=t("The editor could not prepare a copy. Your original is still available.");}
-      }});
-      instance.render({onClose:()=>{if(!saving)location.replace('/family?return=photo');}});
-      window.addEventListener('pagehide',event=>{if(!event.persisted)URL.revokeObjectURL(source);});
+      Editor=EditorClass;
+      mount(file);
+      tools.hidden=false;
       status.textContent=t("Changes are saved as a separate copy. Your original stays intact.");
     }catch(error){
-      if(source)URL.revokeObjectURL(source);
+      tools.hidden=true;
       host.replaceChildren();
-      status.textContent=source?t("This photograph could not be opened in the editor. The original is unchanged."):error.message;
+      status.textContent=Editor?t("This photograph could not be opened in the editor. The original is unchanged."):error.message;
       openRetry.hidden=false;
     }
   }

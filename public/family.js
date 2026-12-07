@@ -456,7 +456,7 @@ function openMemory(id){
         sessionStorage.setItem(photoReturnKey,JSON.stringify({id:f.id,view,activeAlbum,category,semanticMode,search:$('search').value,kind:$('kind').value,permission:$('permission').value,offset,scroll:window.scrollY}));
       }catch{/* The editor still works when browser storage is unavailable. */}
       editPhoto(f);
-    };actions.append(editPhotoButton);if(f.original_id){const original=node('a',t("View original"),'small-button');original.href='/api/family/media/'+encodeURIComponent(f.original_id);original.target='_blank';original.rel='noopener';actions.append(original);}}
+    };actions.append(editPhotoButton);if(f.original_id){const original=node('a',t("View original"),'small-button');original.href='/api/family/media/'+encodeURIComponent(f.photo_root_id||f.original_id);original.target='_blank';original.rel='noopener';actions.append(original);}}
     if(['albums','montage'].includes(view)&&activeAlbum&&!f.trashed&&f.mime.startsWith('image/')){const cover=node('button',t("Use as album cover"),'small-button');cover.onclick=async()=>{try{await albumAction({action:'cover',album_id:activeAlbum,file_id:f.id});dialog.close();}catch{error.textContent=t("Unable to set cover.");}};actions.append(cover);}
     if(['albums','montage'].includes(view)&&activeAlbum){
       const inMontage=view==='montage';
@@ -589,6 +589,25 @@ function editMontageNotes(fileId,label){
   const a=node('label',t("Caption (optional)"),'memory-edit-label'),z=node('label',t("Editing notes (optional)"),'memory-edit-label');a.append(caption);z.append(note);
   const save=node('button',t("Save"),'small-button'),cancel=node('button',t("Cancel"),'small-button');save.onclick=async()=>{save.disabled=true;try{await montageAction({action:'notes',album_id:albumId,file_id:fileId,caption:caption.value,note:note.value});dialog.close();renderArchive();}catch{save.disabled=false;error.textContent=t("Unable to save notes.");}};cancel.onclick=()=>dialog.close();dialog.append(node('h2',label),a,z,save,cancel,error);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
 }
+function latestPhotoVersions(files){
+  if(!['recent','timeline','discover'].includes(view))return files;
+  const latest=new Map();
+  for(const file of files){
+    if(!file.photo_root_id||file.trashed)continue;
+    const previous=latest.get(file.photo_root_id);
+    if(!previous||file.photo_edit_created>previous.photo_edit_created||
+      (file.photo_edit_created===previous.photo_edit_created&&file.id>previous.id)){
+      latest.set(file.photo_root_id,file);
+    }
+  }
+  const seen=new Set();
+  return files.flatMap(file=>{
+    if(!file.photo_root_id)return [file];
+    if(file.trashed||seen.has(file.photo_root_id))return [];
+    seen.add(file.photo_root_id);
+    return [latest.get(file.photo_root_id)];
+  });
+}
 function renderArchive(){renderAlbums();renderDiscover();visibleMedia=[];
   const kind=$('kind').value,permission=$('permission').value;
   const visible=records.filter(s=>{
@@ -607,7 +626,7 @@ function renderArchive(){renderAlbums();renderDiscover();visibleMedia=[];
   }
   else{
     const groups=new Map();
-    for(const s of visible)for(const f of s.files){
+    for(const s of visible)for(const f of latestPhotoVersions(s.files)){
       if(view==='trash'?!f.trashed:f.trashed)continue;
       if(view==='favorites'&&!f.favorite)continue;
       if(kind!=='all'&&kind!=='story'&&!f.mime.startsWith(kind+'/'))continue;
@@ -834,6 +853,9 @@ async function openCollection(){
     if(offset===previous)break;
   }
   window.scrollTo(0,saved.scroll);
-  openMemory(saved.id);
+  const savedFile=records.flatMap(submission=>submission.files).find(file=>file.id===saved.id);
+  const latest=visibleMedia.find(({f})=>f.id===saved.id)||
+    visibleMedia.find(({f})=>savedFile?.photo_root_id&&f.photo_root_id===savedFile.photo_root_id);
+  if(latest)openMemory(latest.f.id);
 }
 void openCollection();

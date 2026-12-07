@@ -336,14 +336,34 @@ async function familyList(env,url,semanticScores=null){
   // Query-only requests never modify the archive.
   const rows=await all(env,"SELECT id,name,story,consent,lang,status,created FROM submissions WHERE status IN ('submitted','partial') OR EXISTS(SELECT 1 FROM files WHERE submission_id=submissions.id AND state='complete') ORDER BY created DESC,id DESC"+(searching?"":" LIMIT 51 OFFSET ?"),...(searching?[]:[offset]));
   const selected=searching?rows:rows.slice(0,50);
-  const ids=selected.map(s=>s.id),media=[];
+  const ids=selected.map(s=>s.id),media=[],edits=new Map();
   for(let i=0;i<ids.length;i+=50){
     const part=ids.slice(i,i+50);
-    media.push(...await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,(SELECT display_name FROM family_photo_names WHERE file_id=f.id) AS display_name,"+IMPORTED_SQL+" AS family_import,"+TRIBUTE_SQL+" AS tribute_permission,(SELECT original_id FROM photo_edits WHERE file_id=f.id) AS original_id,"+DATE_VALUE_SQL+" AS approximate_date,"+DATE_SOURCE_SQL+" AS date_source,"+CAMERA_DATE_SQL+" AS camera_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed,COALESCE(v.description,'') AS visual_description,COALESCE(v.tags_json,'[]') AS visual_tags,COALESCE(o.text,'') AS recognized_text,COALESCE(t.next_chunk,0) AS transcript_chunks,t.state AS transcript_state FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' LEFT JOIN memory_photo_text o ON o.file_id=f.id LEFT JOIN memory_transcriptions t ON t.file_id=f.id WHERE f.state='complete' AND f.submission_id IN ("+part.map(()=>'?').join(',')+") ORDER BY f.id",...part));
+    const placeholders=part.map(()=>'?').join(',');
+    const relations=await all(env,"SELECT e.file_id,e.original_id,e.created FROM photo_edits e JOIN files f ON f.id=e.file_id WHERE f.submission_id IN ("+placeholders+")",...part);
+    for(const relation of relations)edits.set(relation.file_id,relation);
+    media.push(...await all(env,"SELECT f.id,f.submission_id,f.name,f.mime,f.size,(SELECT display_name FROM family_photo_names WHERE file_id=f.id) AS display_name,"+IMPORTED_SQL+" AS family_import,"+TRIBUTE_SQL+" AS tribute_permission,"+DATE_VALUE_SQL+" AS approximate_date,"+DATE_SOURCE_SQL+" AS date_source,"+CAMERA_DATE_SQL+" AS camera_date,COALESCE(m.location,c.location,'') AS location,COALESCE(p.family_override,p.contributed,'') AS people,COALESCE(m.occasion,c.occasion,'') AS occasion,COALESCE(m.description,c.description,'') AS description,COALESCE(m.favorite,0) AS favorite,COALESCE(m.trashed,0) AS trashed,COALESCE(v.description,'') AS visual_description,COALESCE(v.tags_json,'[]') AS visual_tags,COALESCE(o.text,'') AS recognized_text,COALESCE(t.next_chunk,0) AS transcript_chunks,t.state AS transcript_state FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN memory_people p ON p.file_id=f.id LEFT JOIN memory_visual_index v ON v.file_id=f.id AND v.state='complete' LEFT JOIN memory_photo_text o ON o.file_id=f.id LEFT JOIN memory_transcriptions t ON t.file_id=f.id WHERE f.state='complete' AND f.submission_id IN ("+placeholders+") ORDER BY f.id",...part));
   }
-  const grouped=new Map();
+  const grouped=new Map(),roots=new Map();
+  function photoRoot(id){
+    const ancestors=new Set();
+    let root=id;
+    while(edits.has(root)&&!roots.has(root)&&!ancestors.has(root)){
+      ancestors.add(root);
+      root=edits.get(root).original_id;
+    }
+    root=roots.get(root)||root;
+    for(const ancestor of ancestors)roots.set(ancestor,root);
+    return root;
+  }
   for(const {submission_id,approximate_date,camera_date,location,people,occasion,description,visual_description,visual_tags,...f} of media){
     const file={...f,camera_date:camera_date||'',context:{approximate_date,location,people,occasion,description}};
+    if(f.mime.startsWith('image/')){
+      const edit=edits.get(f.id);
+      file.original_id=edit?.original_id??null;
+      file.photo_root_id=photoRoot(f.id);
+      file.photo_edit_created=edit?.created??0;
+    }else file.original_id=null;
     let tags=[];try{tags=JSON.parse(visual_tags);if(!Array.isArray(tags))tags=[];}catch{};
     file.visual={description:visual_description,tags:tags.length?tags.filter(x=>typeof x==='string'):captionTopics(visual_description)};
     file.categories=discoverCategories(file);
@@ -356,7 +376,10 @@ async function familyList(env,url,semanticScores=null){
     let files=grouped.get(s.id)||[];
     if(searching){
       const storyMatch=query&&matchesMemory(query,[s.name,s.story]);
-      files=files.filter(f=>(!semanticScores||!f.trashed)&&(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,f.display_name,...Object.values(f.context),f.camera_date,f.recognized_text,f.visual.description,...f.visual.tags])||spoken.has(f.id)||(!f.trashed&&semanticScores?.has(f.id))));
+      const matched=files.filter(f=>(!semanticScores||!f.trashed)&&(!category||(!f.trashed&&f.categories.includes(category)))&&(!query||matchesMemory(query,[s.name,s.story,f.name,f.display_name,...Object.values(f.context),f.camera_date,f.recognized_text,f.visual.description,...f.visual.tags])||spoken.has(f.id)||(!f.trashed&&semanticScores?.has(f.id))));
+      const matchedIds=new Set(matched.map(f=>f.id));
+      const matchedPhotos=new Set(matched.filter(f=>f.photo_root_id&&!f.trashed).map(f=>f.photo_root_id));
+      files=files.filter(f=>matchedIds.has(f.id)||(!f.trashed&&matchedPhotos.has(f.photo_root_id)));
       if(!files.length&&(!storyMatch||category))continue;
     }
     if(semanticScores)files.sort((a,b)=>(semanticScores.get(b.id)||0)-(semanticScores.get(a.id)||0));
@@ -687,6 +710,7 @@ function editedCopyStatements(env,parent,file,key,mime,bytes,transfer=false){
   return [
       db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'complete' WHERE EXISTS(SELECT 1 FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND COALESCE(m.trashed,0)=0 AND s.status IN ('submitted','partial'))"+activeTransfer,file,parent.submission_id,name,mime,bytes,key,id,...(transfer?[file]:[])),
       db(env,'INSERT INTO photo_edits(file_id,original_id,created) VALUES(?,?,?)',file,id,now()),
+      db(env,'INSERT INTO family_photo_names(file_id,display_name) SELECT ?,display_name FROM family_photo_names WHERE file_id=?',file,id),
       db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,COALESCE(c.approximate_date,''),COALESCE(m.location,c.location,''),COALESCE(m.occasion,c.occasion,''),COALESCE(m.description,c.description,'') FROM files f LEFT JOIN file_context c ON c.file_id=f.id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=?",file,id),
       db(env,"INSERT INTO family_memory_details(file_id,approximate_date) SELECT ?,approximate_date FROM family_memory_details WHERE file_id=? AND approximate_date IS NOT NULL",file,id),
       db(env,"INSERT INTO family_date_provenance(file_id,source) SELECT ?,source FROM family_date_provenance WHERE file_id=?",file,id),
@@ -1349,7 +1373,7 @@ export default {
     const url=new URL(req.url),p=url.pathname;
     if(url.protocol==='http:'&&['marcoforever.com','www.marcoforever.com','album.marcoarango1986.workers.dev'].includes(url.hostname)){url.protocol='https:';return new Response(null,{status:308,headers:{Location:url.href,'Cache-Control':'no-store'}});}
     try{
-      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-language.js'||p==='/family-style.css'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/photo-preview-policy.js'||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
+      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-language.js'||p==='/family-style.css'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/photo-preview-policy.js'||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-tools.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p.startsWith('/memorial-photo/')&&['GET','HEAD'].includes(req.method)){await ready(env);return await publicMemorialPhoto(req,env,p.split('/').pop());}
       if(p==='/'&&['GET','HEAD'].includes(req.method)){let live=null;try{await ready(env);live=await liveMemorial(env);}catch{/* Keep the gathering page available if the publication database is unavailable. Never expose private records. */}if(live&&live.draft.mode!=='gathering'){const allowed=await allowedMemorialPhotos(env,live.draft);return response(req.method==='HEAD'?null:renderMemorial(live.draft,allowed),200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy'].replace("frame-src 'none'","frame-src https://www.youtube-nocookie.com")});}}
