@@ -113,7 +113,7 @@ if(shareHtml.includes('id="memories"')){
   assert.ok(preview);
   assert.doesNotMatch(preview,/data-view="video"/);
   assert.match(shareHtml,/data-open-gallery="memories"/);
-  assert.match(shareHtml,/<template data-gallery-items>/);
+  assert.match(shareHtml,/<template data-gallery-items>[\s\S]*?data-gallery-src=/);
   assert.match(shareHtml,/data-photo-name=/);
 }
 let framing;

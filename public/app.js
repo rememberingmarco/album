@@ -42,6 +42,7 @@ Object.assign(copy.es,{
 });
 Object.assign(copy.en,{
   backToFamily:'Back to family memories',seeFamilyMemories:'See family memories',
+  uploadedBy:'Uploaded by (optional)',uploaderExample:'Name of the person who uploaded this',
   addPhotos:'Choose photos & videos',addRecording:'Add a voice recording',
   saveMemories:'Save memories',savedMemories:'Your memories are saved.',
   saveAnother:'Add another memory',showOnHomepage:'Show on the homepage',
@@ -50,6 +51,7 @@ Object.assign(copy.en,{
 });
 Object.assign(copy.es,{
   backToFamily:'Volver a los recuerdos de la familia',seeFamilyMemories:'Ver los recuerdos de la familia',
+  uploadedBy:'Subido por (opcional)',uploaderExample:'Nombre de la persona que lo subió',
   addPhotos:'Elige fotos y videos',addRecording:'Agrega una grabación de voz',
   saveMemories:'Guardar recuerdos',savedMemories:'Tus recuerdos se guardaron.',
   saveAnother:'Agrega otro recuerdo',showOnHomepage:'Mostrar en la página principal',
@@ -57,7 +59,8 @@ Object.assign(copy.es,{
   uploadSetupFailed:'No se pudo cargar el formulario. Toca Intentar de nuevo.'
 });
 if(familyUpload){
-  const labels={photo:'addPhotos',audio:'addRecording',submit:'saveMemories',thanks:'savedMemories',again:'saveAnother'};
+  const labels={photo:'addPhotos',audio:'addRecording',name:'uploadedBy',submit:'saveMemories',thanks:'savedMemories',again:'saveAnother'};
+  $('name').dataset.placeholder='uploaderExample';
   for(const element of document.querySelectorAll('[data-t]')){
     if(labels[element.dataset.t])element.dataset.t=labels[element.dataset.t];
   }
@@ -457,7 +460,30 @@ const filters=new Map([
   ['video',galleryButton('videosOnly')]
 ]);
 let galleryOpener;
+let galleryFilter='all';
+function loadTileMedia(media){
+  if(media.tagName==='VIDEO')media.preload='metadata';
+  media.src=media.dataset.gallerySrc;
+  delete media.dataset.gallerySrc;
+}
+const galleryLoading=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+  for(const {isIntersecting,target} of entries){
+    if(!isIntersecting||!gallery.open||target.closest('[hidden]')||!target.dataset.gallerySrc)continue;
+    galleryLoading.unobserve(target);
+    loadTileMedia(target);
+  }
+},{root:gallery,rootMargin:'96px 0px'}):null;
+function loadGalleryMedia(){
+  galleryLoading?.disconnect();
+  if(!gallery.open)return;
+  for(const media of galleryItems.querySelectorAll('[data-gallery-src]')){
+    if(media.closest('[hidden]')||(media.tagName==='VIDEO'&&galleryFilter!=='video'))continue;
+    if(galleryLoading)galleryLoading.observe(media);
+    else loadTileMedia(media);
+  }
+}
 function filterGallery(kind){
+  galleryFilter=kind;
   for(const [value,button] of filters)button.setAttribute('aria-pressed',String(kind===value));
   let hasItems=false;
   for(const tile of galleryItems.children){
@@ -467,6 +493,7 @@ function filterGallery(kind){
   galleryEmpty.dataset.t=kind==='video'?'emptyVideos':'emptyPhotos';
   galleryEmpty.textContent=translate(galleryEmpty.dataset.t);
   galleryEmpty.hidden=hasItems;
+  loadGalleryMedia();
 }
 for(const [kind,button] of filters){
   button.onclick=()=>filterGallery(kind);
@@ -476,6 +503,7 @@ gallery.append(galleryHeader,galleryFilters,galleryItems,galleryEmpty);
 document.body.append(gallery);
 closeGallery.onclick=()=>gallery.close();
 gallery.addEventListener('close',()=>{
+  galleryLoading?.disconnect();
   galleryItems.replaceChildren();
   galleryOpener?.focus();
 });
@@ -531,9 +559,10 @@ document.addEventListener('click',event=>{
     for(const image of galleryItems.querySelectorAll('[data-frame-x]')){
       applyPhotoFrame(image,{x:image.dataset.frameX,y:image.dataset.frameY,zoom:image.dataset.frameZoom});
     }
-    filterGallery('all');
     translateMemorial(gallery);
     gallery.showModal();
+    gallery.scrollTop=0;
+    filterGallery('all');
     closeGallery.focus();
     return;
   }

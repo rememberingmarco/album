@@ -85,6 +85,10 @@ try{
   const videoUrl=(await galleryTiles()).find(tile=>tile.kind==='video').href;
   const imageResponse=await request(photoUrl);
   assert.equal(imageResponse.headers.get('content-type'),'image/jpeg');
+  assert.equal(imageResponse.headers.get('cache-control'),'private, no-cache');
+  const etag=imageResponse.headers.get('etag');
+  assert.ok(etag);
+  assert.equal((await request(photoUrl,{headers:{'If-None-Match':etag}})).status,304);
   assert.notDeepEqual(Buffer.from(await imageResponse.arrayBuffer()),png());
   const videoResponse=await request(videoUrl);
   assert.equal(videoResponse.headers.get('content-type'),'video/mp4');
@@ -200,7 +204,7 @@ try{
   await controls.getByRole('button',{name:'Hide from homepage'}).click();
   await editor.getByRole('button',{name:'Off the homepage',exact:true}).click();
   await photoRow.getByRole('button',{name:'Restore to homepage'}).waitFor();
-  for(const method of ['GET','HEAD'])assert.equal((await request(photoUrl,{method})).status,404);
+  for(const method of ['GET','HEAD'])assert.equal((await request(photoUrl,{method,headers:{'If-None-Match':etag}})).status,404);
   await page.goto(origin+'/?lang=en&fixture=update-2');
   assert.equal((await galleryTiles()).length,1);
   assert.equal(await page.locator('#memories .gallery-preview').count(),0);
@@ -259,15 +263,25 @@ try{
   assert.equal(await preview.locator('[data-view=video]').count(),0);
 
   const seeAll=page.locator('#memories').getByRole('button',{name:'See all',exact:true});
+  await page.locator('.public-gallery-dialog').evaluate(dialog=>{dialog.style.maxHeight='260px';});
   await seeAll.click();
   const gallery=page.locator('.public-gallery-dialog[open]');
   assert.equal(await gallery.locator('[data-view]:visible').count(),10);
   await gallery.getByRole('button',{name:'Photos',exact:true}).click();
+  await page.waitForFunction(()=>[...document.querySelectorAll('.public-gallery-dialog [data-view=image] img')]
+    .slice(0,3).every(img=>img.naturalWidth>0));
+  assert.equal(await gallery.locator('[data-view=video] video[src]').count(),0);
+  const laterPhoto=gallery.locator('[data-view=image] img').last();
+  assert.equal(await laterPhoto.getAttribute('src'),null);
+  await laterPhoto.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>[...document.querySelectorAll('.public-gallery-dialog [data-view=image] img')].at(-1)?.naturalWidth>0);
+  await gallery.evaluate(dialog=>{dialog.style.maxHeight='';dialog.scrollTop=0;});
   assert.equal(await gallery.locator('[data-view=image]:visible').count(),9);
   assert.equal(await gallery.locator('[data-view=video]:visible').count(),0);
   await gallery.getByRole('button',{name:'Videos',exact:true}).click();
   assert.equal(await gallery.locator('[data-view]:visible').count(),1);
   const videoTile=gallery.locator('[data-view=video]:visible');
+  await videoTile.locator('video[src]').waitFor();
   await videoTile.click();
   const viewer=page.locator('.memorial-gallery-dialog[open]');
   await viewer.locator('video').waitFor({state:'visible'});
@@ -326,6 +340,7 @@ try{
   assert.equal(await shareOptions.last().isChecked(),true);
   await shareOptions.last().uncheck();
   await importer.getByRole('textbox',{name:'Photo name (optional)',exact:true}).first().fill('Family picnic');
+  await importer.getByRole('textbox',{name:'Uploaded by (optional)',exact:true}).fill('Family test uploader');
   let partFailures=0;
   await importer.route('**/api/part?*', async route=>{
     if(partFailures++<3)await route.abort('failed');
@@ -342,12 +357,15 @@ try{
   assert.equal(publicPhoto.display_name,'Family picnic');
   assert.equal(imports.filter(item=>item.name==='default-public.png').length,1);
   assert.ok(privatePhoto&&!privatePhoto.eligible);
+  const {submissions}=await parse(await request('/api/family',{headers:auth}));
+  assert.equal(submissions.find(submission=>submission.files.some(file=>file.id===publicPhoto.id))?.name,'Family test uploader');
   const display=id=>'/memorial-media/'+memoryAlbum+'/'+id;
   assert.equal((await request(display(publicPhoto.id))).status,200);
   assert.equal((await request(display(privatePhoto.id))).status,404);
   await page.goto(origin+'/?lang=en&fixture=family-import');
   assert.ok((await galleryTiles()).some(tile=>tile.href===display(publicPhoto.id)));
   assert.ok(!(await galleryTiles()).some(tile=>tile.href===display(privatePhoto.id)));
+  assert.ok(!(await page.content()).includes('Family test uploader'));
   await importer.getByRole('button',{name:'Add another memory',exact:true}).click();
   await importer.locator('#photos').setInputFiles({name:'family-original-only.png',mimeType:'image/png',buffer:png()});
   await importer.route('**/api/public-rendition?*',route=>route.abort('failed'));
