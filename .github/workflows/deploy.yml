@@ -12,11 +12,11 @@ on:
       - 'scripts/production-editor-browser.mjs'
 permissions:
   contents: read
-concurrency:
-  group: marco-production-deploy
-  cancel-in-progress: false
 jobs:
   deploy:
+    concurrency:
+      group: marco-production-worker
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

@@ -133,6 +133,25 @@ assert.equal(galleryCode.status,200);
 const publicCode=await galleryCode.text();
 assert.match(publicCode,/loadGalleryMedia/);
 assert.match(publicCode,/prepareGalleryAfterSave/);
+assert.match(publicCode,/upload-file-preview/);
+const selectedPreviews=await fetch(custom+'/upload-previews.js',{cache:'no-store'});
+assert.equal(selectedPreviews.status,200);
+assert.match(await selectedPreviews.text(),/selectedFilePreviews/);
+const videoLinks=[...shareHtml.matchAll(/href="(\/memorial-media\/marco-memories\/[^"]+)" data-view="video"/g)].map(match=>match[1]);
+let readyPosters=0;
+for(const link of videoLinks.slice(0,12)){
+  const path=link+'?poster=1';
+  assert.ok(shareHtml.includes('data-gallery-src="'+path+'"'));
+  const poster=await fetch(custom+path,{signal:AbortSignal.timeout(12000)});
+  if(poster.status===404)continue;
+  assert.equal(poster.status,200);
+  assert.match(poster.headers.get('content-type')||'',/^image\/jpeg/);
+  const bytes=new Uint8Array(await poster.arrayBuffer());
+  assert.ok(bytes.length>12&&bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217);
+  readyPosters++;
+}
+console.log(JSON.stringify({publicVideos:videoLinks.length,verifiedPublicVideoPosters:readyPosters}));
+
 console.log('Approved full-resolution preview, original-image circular hero and Open Graph metadata confirmed live.');
 const home=await fetch(origin+'/contribute');
 assert.equal(home.status,200);
