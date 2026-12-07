@@ -428,6 +428,12 @@ const spanish = {
   "Show photos on the homepage ({count} of {total})": "Mostrar fotos en la página principal ({count} de {total})",
   "{count} original files imported.": "Se importaron {count} archivos originales.",
   "Some photos still need a display copy. You can retry from the memorial editor.": "Algunas fotos aún necesitan una copia para mostrarse. Puedes volver a intentarlo desde el editor del homenaje.",
+  "Arrange gallery": "Ordenar galería",
+  "Homepage preview": "Vista previa de la página principal",
+  "Drag to arrange. Pinned memories stay first.": "Arrastra para ordenar. Los recuerdos fijados quedan primero.",
+  "Off the homepage": "Fuera de la página principal",
+  "Drag to move": "Arrastra para mover",
+  "Hide": "Ocultar",
 };
 
 let language = 'en';

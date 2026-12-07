@@ -132,16 +132,41 @@ try{
   assert.match(await page.locator('#montage iframe').getAttribute('src'),/youtube-nocookie\.com\/embed\/abcdefghijk/);
 
   await editor.locator('#homepage-memories[open]').waitFor();
-  const photoRow=editor.locator('#homepageMemories .homepage-curation-row').filter({hasText:'memory.png'});
-  const videoRow=editor.locator('#homepageMemories .homepage-curation-row').filter({hasText:'memory.mp4'});
+  const photoId=photoUrl.split('/').pop(),videoId=videoUrl.split('/').pop();
+  const photoRow=editor.locator('[data-item-id="'+photoId+'"]');
+  const videoRow=editor.locator('[data-item-id="'+videoId+'"]');
   await photoRow.getByRole('button',{name:'Pin',exact:true}).click();
   await photoRow.getByRole('button',{name:'Unpin',exact:true}).waitFor();
   await videoRow.getByRole('button',{name:'Pin',exact:true}).click();
   await videoRow.getByRole('button',{name:'Move earlier'}).click();
   await videoRow.getByRole('button',{name:'Move later'}).waitFor();
+  const order=()=>editor.locator('#homepageMemories .homepage-curation-card').evaluateAll(cards=>cards.map(card=>card.dataset.itemId));
+  assert.deepEqual(await order(),[videoId,photoId]);
+  async function dragCard(source,target,first){
+    const handle=source.getByRole('button',{name:/^Drag to move/});
+    await handle.scrollIntoViewIfNeeded();
+    const from=await handle.boundingBox(),to=await target.locator('.public-tile').boundingBox();
+    assert.ok(from&&to);
+    await editor.mouse.move(from.x+from.width/2,from.y+from.height/2);
+    await editor.mouse.down();
+    await editor.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:8});
+    await editor.mouse.up();
+    await editor.waitForFunction(id=>document.querySelector('#homepageMemories .homepage-curation-card')?.dataset.itemId===id,first);
+  }
+  await dragCard(videoRow,photoRow,photoId);
+  await page.goto(origin+'/?lang=en&fixture=drag-photos-first');
+  assert.equal((await galleryTiles())[0].href,photoUrl);
+  await dragCard(videoRow,photoRow,videoId);
+  await editor.getByRole('button',{name:'Homepage preview',exact:true}).click();
+  assert.equal(await editor.locator('#homepageMemories .public-tile img').count(),1);
+  assert.equal(await editor.locator('#homepageMemories .public-tile video').count(),0);
+  await editor.getByRole('button',{name:'Arrange gallery',exact:true}).click();
+  console.log('PASS: drag saves to the public gallery, pins stay grouped, and Homepage preview matches the photo grid');
+
   await page.goto(origin+'/?lang=en&fixture=update-1');
   assert.equal((await galleryTiles())[0].href,videoUrl);
   await photoRow.getByRole('button',{name:'Hide from homepage'}).click();
+  await editor.locator('#offHomepage > summary').click();
   await photoRow.getByRole('button',{name:'Restore to homepage'}).waitFor();
   for(const method of ['GET','HEAD'])assert.equal((await request(photoUrl,{method})).status,404);
   await page.goto(origin+'/?lang=en&fixture=update-2');

@@ -195,4 +195,13 @@ if(photoSnapshot){
     COUNT(*) FILTER (WHERE NOT EXISTS(SELECT 1 FROM memorial_display_assets d WHERE d.file_id=f.id AND d.state='ready')) AS pending
     ${candidates}`);
   console.log(JSON.stringify({created,deferred,...summary}));
+  const {results:[photoInventory]}=await sql(`WITH RECURSIVE versions(file_id,root_id) AS (
+    SELECT f.id,f.id FROM files f WHERE f.mime LIKE 'image/%' AND NOT EXISTS(SELECT 1 FROM photo_edits e WHERE e.file_id=f.id)
+    UNION ALL SELECT e.file_id,v.root_id FROM photo_edits e JOIN versions v ON v.file_id=e.original_id)
+    SELECT COUNT(*) AS activePhotoFiles,COUNT(DISTINCT v.root_id) AS photoVersionGroups
+    FROM versions v JOIN files f ON f.id=v.file_id JOIN submissions s ON s.id=f.submission_id
+    JOIN family_album_files a ON a.file_id=f.id AND a.album_id='marco-memories'
+    LEFT JOIN family_memory_details m ON m.file_id=f.id
+    WHERE f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0`);
+  console.log(JSON.stringify(photoInventory));
 }

@@ -188,6 +188,7 @@ async function authorizeHomepagePhoto(photo){
 function curationRow(item,pins){
   const row=node('div');
   row.className='storage-row homepage-curation-row';
+  row.dataset.itemId=item.id;
   const details=node('div'),buttons=node('div');
   buttons.className='archive-actions';
   if(item.mime.startsWith('image/')){
@@ -228,13 +229,156 @@ function curationRow(item,pins){
   row.append(details,buttons);
   return row;
 }
+let publicMemories=[],savingOrder=false,showingHomepagePreview=false;
+const samePinGroup=(first,second)=>Boolean(first&&second&&(first.pin===null)===(second.pin===null));
+
+function publicMemoryTile(item){
+  const tile=node('div');
+  tile.className='public-tile';
+  const video=item.mime.startsWith('video/');
+  const media=node(video?'video':'img');
+  const url='/memorial-media/marco-memories/'+encodeURIComponent(item.id);
+  if(video){
+    media.preload='metadata';media.muted=true;media.playsInline=true;
+    media.src=url+'#t=0.001';
+    const play=node('span','▶');play.setAttribute('aria-hidden','true');
+    tile.append(media,play);
+  }else{
+    media.alt=item.display_name||'';
+    media.loading='lazy';media.draggable=false;media.src=url;
+    if(item.frame)applyPhotoFrame(media,item.frame);
+    tile.append(media);
+  }
+  return tile;
+}
+
+function renderHomepageGrid(){
+  const grid=$('homepageMemories');
+  $('arrangeMemories').setAttribute('aria-pressed',String(!showingHomepagePreview));
+  $('previewMemories').setAttribute('aria-pressed',String(showingHomepagePreview));
+  $('arrangeHint').hidden=showingHomepagePreview||publicMemories.length<2;
+  grid.classList.toggle('gallery-preview',showingHomepagePreview);
+  if(showingHomepagePreview){
+    const tiles=publicMemories.filter(item=>item.mime.startsWith('image/')).slice(0,8).map(publicMemoryTile);
+    grid.replaceChildren(...tiles);
+    return;
+  }
+  grid.replaceChildren(...publicMemories.map((item,index)=>{
+    const card=node('article');card.className='homepage-curation-card homepage-curation-row';card.dataset.itemId=item.id;
+    const tile=publicMemoryTile(item),name=node('p',item.display_name||item.name);
+    name.className='homepage-curation-name';name.title=name.textContent;
+    const controls=node('div');controls.className='homepage-card-controls';
+    const drag=node('button','↕');drag.type='button';drag.className='small-button homepage-drag';
+    drag.setAttribute('aria-label',t('Drag to move')+' · '+name.textContent);
+    drag.disabled=!samePinGroup(publicMemories[index-1],item)&&!samePinGroup(publicMemories[index+1],item);
+    drag.onpointerdown=event=>startHomepageDrag(event,item,card);
+    for(const [step,label,icon] of [[-1,'Move earlier','←'],[1,'Move later','→']]){
+      const neighbor=publicMemories[index+step];
+      const move=homepageButton(label,()=>moveHomepageItem(item,neighbor,step>0));
+      move.setAttribute('aria-label',t(label));move.textContent=icon;move.dataset.move=String(step);
+      move.disabled=!samePinGroup(item,neighbor);
+      controls.append(move);
+    }
+    controls.prepend(drag);
+    const actions=node('div');actions.className='homepage-card-controls';
+    for(const [label,action] of [[item.pin===null?'Pin':'Unpin',item.pin===null?'pin':'unpin'],['Hide from homepage','hide']]){
+      const button=homepageButton(label,async()=>{
+        await homepageRequest({action,id:item.id,album:item.album});
+        await refreshHomepageCuration();homepageStatus('Homepage updated.');
+      });
+      if(action==='hide'){button.textContent=t('Hide');button.setAttribute('aria-label',t(label));}
+      actions.append(button);
+    }
+    card.append(tile,name,controls,actions);
+    return card;
+  }));
+}
+
+async function moveHomepageItem(item,target,after){
+  if(savingOrder||item===target||!samePinGroup(item,target))return;
+  const expected=publicMemories.map(photo=>photo.id);
+  const items=expected.filter(id=>id!==item.id);
+  items.splice(items.indexOf(target.id)+Number(after),0,item.id);
+  if(items.every((id,index)=>id===expected[index]))return;
+  savingOrder=true;
+  $('homepageMemories').setAttribute('aria-busy','true');
+  const control=document.activeElement?.dataset.move;
+  try{
+    await homepageRequest({action:'arrange',expected,items});
+    await refreshHomepageCuration();
+    homepageStatus('Homepage updated.');
+  }catch{
+    try{await refreshHomepageCuration();}catch{/* Leave the last rendered order available. */}
+    homepageStatus('Unable to update the homepage. Try again.');
+  }finally{
+    savingOrder=false;
+    $('homepageMemories').removeAttribute('aria-busy');
+    const card=[...$('homepageMemories').children].find(node=>node.dataset.itemId===item.id);
+    const sameControl=control&&card?.querySelector('[data-move="'+control+'"]:not([disabled])');
+    (sameControl||card?.querySelector('button:not([disabled])'))?.focus({preventScroll:true});
+  }
+}
+
+function startHomepageDrag(event,item,card){
+  if(savingOrder||event.button!==0||!event.isPrimary)return;
+  const handle=event.currentTarget,grid=$('homepageMemories');
+  handle.setPointerCapture(event.pointerId);
+  card.classList.add('is-dragging');
+  let x=event.clientX,y=event.clientY,target,after=false,frame;
+  function drawTarget(){
+    const hit=document.elementFromPoint(x,y)?.closest('[data-item-id]');
+    const candidate=hit&&grid.contains(hit)&&hit!==card&&publicMemories.find(photo=>photo.id===hit.dataset.itemId);
+    const valid=samePinGroup(item,candidate);
+    if(target)target.classList.remove('drop-before','drop-after');
+    target=valid?hit:null;
+    if(target){
+      after=publicMemories.indexOf(candidate)>publicMemories.indexOf(item);
+      target.classList.add(after?'drop-after':'drop-before');
+    }
+  }
+  function scrollAndTarget(){
+    const margin=64;
+    const delta=y<margin?-10:y>window.innerHeight-margin?10:0;
+    if(delta)window.scrollBy(0,delta);
+    drawTarget();
+    frame=requestAnimationFrame(scrollAndTarget);
+  }
+  function track(move){x=move.clientX;y=move.clientY;}
+  function finish(end){
+    cancelAnimationFrame(frame);
+    handle.removeEventListener('pointermove',track);
+    handle.removeEventListener('pointerup',finish);
+    handle.removeEventListener('pointercancel',finish);
+    handle.removeEventListener('lostpointercapture',finish);
+    card.classList.remove('is-dragging');
+    if(end.type==='pointerup'){track(end);drawTarget();}
+    target?.classList.remove('drop-before','drop-after');
+    if(end.type==='pointerup'&&target){
+      const destination=publicMemories.find(photo=>photo.id===target.dataset.itemId);
+      moveHomepageItem(item,destination,after);
+    }
+  }
+  handle.addEventListener('pointermove',track);
+  handle.addEventListener('pointerup',finish);
+  handle.addEventListener('pointercancel',finish);
+  handle.addEventListener('lostpointercapture',finish);
+  frame=requestAnimationFrame(scrollAndTarget);
+}
+
+$('arrangeMemories').onclick=()=>{showingHomepagePreview=false;renderHomepageGrid();};
+$('previewMemories').onclick=()=>{showingHomepagePreview=true;renderHomepageGrid();};
+
 async function refreshHomepageCuration(loadSettings=false){
   const state=await api('memorial-curation');
-  for(const [id,album] of [['homepageMemories','marco-memories'],['homepageArt','marco-art']]){
-    const items=state.items.filter(item=>item.album===album);
-    const pins=items.filter(item=>item.pin!==null&&item.eligible&&item.ready&&!item.hidden).map(item=>item.id);
-    $(id).replaceChildren(...items.map(item=>curationRow(item,pins)));
-  }
+  const homepage=state.items.filter(item=>item.album==='marco-memories');
+  publicMemories=homepage.filter(item=>item.eligible&&item.ready&&!item.hidden);
+  const offHomepage=homepage.filter(item=>!publicMemories.includes(item));
+  $('offHomepage').hidden=!offHomepage.length;
+  $('offHomepageMemories').replaceChildren(...offHomepage.map(item=>curationRow(item,[])));
+  renderHomepageGrid();
+  const art=state.items.filter(item=>item.album==='marco-art');
+  const artPins=art.filter(item=>item.pin!==null&&item.eligible&&item.ready&&!item.hidden).map(item=>item.id);
+  $('homepageArt').replaceChildren(...art.map(item=>curationRow(item,artPins)));
   $('homepageStories').replaceChildren(...state.stories.map(item=>{
     const row=node('div'),info=node('div');
     row.className='storage-row homepage-curation-row';
