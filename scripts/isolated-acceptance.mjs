@@ -30,8 +30,8 @@ try{
  assert.equal(await page.locator('meta[name="google"]').getAttribute('content'),'notranslate');
  await page.goto(origin+'/?lang=en');
  assert.equal(await page.locator('html').getAttribute('lang'),'en');
+ await page.locator('#contribute > summary').click();
  await page.locator('#name').fill('Isolated QA');
- await page.locator('#story').fill('Synthetic memory');
  await page.locator('#photos').setInputFiles(safari?[photo,video,heic]:[photo,video]);
  await page.locator('#audio').setInputFiles(audio);
  const details=page.locator('.file-context').first();
@@ -42,13 +42,13 @@ try{
  await details.locator('textarea').fill('Synthetic description');
  await page.locator('#es').click();
  assert.equal(new URL(page.url()).searchParams.get('lang'),'es');
- await page.getByText('Cuéntanos una historia',{exact:true}).waitFor();
+ await page.getByText('Agrega una historia',{exact:true}).waitFor();
  assert.equal(await details.locator('summary').innerText(),'Agrega un poco de contexto (opcional) · Detalles agregados');
  assert.equal(await details.locator('textarea').getAttribute('placeholder'),'Lo que recuerdes de este momento...');
  assert.equal(await details.locator('input').first().inputValue(),'Summer 2015');
  await page.locator('#en').click();
  assert.equal(new URL(page.url()).searchParams.get('lang'),'en');
- await page.getByText('Tell us a story',{exact:true}).waitFor();
+ await page.getByText('Add a story',{exact:true}).waitFor();
  assert.equal(await details.locator('summary').innerText(),'Add a little context (optional) · Details added');
  assert.equal(await details.locator('textarea').getAttribute('placeholder'),'Anything you remember about this moment...');
  assert.equal(await details.locator('textarea').inputValue(),'Synthetic description');
@@ -73,7 +73,7 @@ try{
  assert.equal((await fetch(origin+'/api/family')).status,401);
  const response=await fetch(origin+'/api/family',{headers:auth});assert.equal(response.status,200);
  const archive=await response.json();assert.equal(archive.submissions.length,1);
- const s=archive.submissions[0];assert.equal(s.story,'Synthetic memory');assert.equal(s.files.length,expectedFiles);
+ const s=archive.submissions[0];assert.equal(s.story,'');assert.equal(s.files.length,expectedFiles);
  const p=s.files.find(f=>f.name==='qa.png');assert.deepEqual(p.context,{approximate_date:'Summer 2015',location:'Test location',people:'Synthetic Person',occasion:'Test occasion',description:'Synthetic description'});
  for(const f of s.files){
    const url=origin+'/api/family/media/'+f.id;
@@ -246,7 +246,6 @@ try{
  await organization.getByRole('button',{name:'Clear filters',exact:true}).click();
  await organization.getByRole('button',{name:'Open qa.png',exact:true}).waitFor();
  await organization.getByRole('button',{name:'Stories',exact:true}).click();
- await organization.getByText('Synthetic memory',{exact:true}).waitFor();
  await organization.getByRole('button',{name:'Timeline',exact:true}).click();
  await organization.locator('#memories').getByRole('heading',{name:/^2012.2014$/}).waitFor();
  await organization.locator('#memories').getByRole('heading',{name:'Undated memories',exact:true}).waitFor();

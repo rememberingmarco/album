@@ -14,21 +14,32 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Marco Arango | Siempre con Nosotros">
 <meta name="twitter:description" content="Comparte fotos, videos y recuerdos. Share photos, videos and memories.">
-<meta name="twitter:image" content="https://marcoforever.com/marco-preview.jpg"><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<meta name="twitter:image" content="https://marcoforever.com/marco-preview.jpg"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script><script type="module" src="/memorial-framing.js"></script></head>
 <body><main class="page"><nav class="languages" aria-label="Language / Idioma"><button id="en" type="button" lang="en" aria-pressed="true">English</button><button id="es" type="button" lang="es" aria-pressed="false">Español</button></nav>
-<header class="hero"><div class="portrait"><img src="/marco-preview.jpg" alt="Marco Arango" width="1536" height="807"></div><p class="eyebrow" data-t="inMemory">IN LOVING MEMORY</p><h1>Marco Arango</h1><p class="tagline" data-t="tagline">A little piece of him, from all of us.</p><span class="heart" aria-hidden="true">♡</span><p class="intro" data-t="intro">Every photo, every laugh, every story. We all carry a little piece of Marco with us. Help us bring those memories together and celebrate the life he shared with us.</p></header>
+<header class="hero" id="hero"><!-- cover --><!-- portrait --><div class="portrait"><img src="/marco-preview.jpg" alt="Marco Arango" width="1536" height="807"></div><!-- /portrait --><p class="eyebrow" data-t="inMemory">IN LOVING MEMORY</p><h1><!-- title -->Marco Arango<!-- /title --></h1><!-- subtitle --><p class="tagline" data-t="tagline">A little piece of him, from all of us.</p><!-- /subtitle --><span class="heart" aria-hidden="true">♡</span><p class="intro" data-t="intro">Every photo, every laugh, every story. We all carry a little piece of Marco with us. Help us bring those memories together and celebrate the life he shared with us.</p><!-- biography --></header><!-- montage --><!-- memories -->
+<details class="contribution" id="contribute"><summary data-t="addMemory">Add a memory</summary>
 <form id="memoryForm"><section class="choices" aria-label="Memories / Recuerdos">
 <label class="choice" for="photos"><span class="choice-icon" aria-hidden="true">▧</span><span><strong data-t="photo">Share photos &amp; videos</strong><small data-t="photoSub">The big moments and the little ones.</small></span><span class="plus" aria-hidden="true">+</span></label>
 <input class="visually-hidden" type="file" id="photos" accept="image/*,video/*" multiple>
 <div class="choice audio-choice"><span class="choice-icon" aria-hidden="true">♫</span><span><strong data-t="audio">Share a voice recording</strong><small data-t="audioSub">His voice, his laugh, or a memory in yours.</small></span></div>
 <div class="audio-actions"><label class="small-button" for="audio" data-t="audioUpload">Choose audio</label><input class="visually-hidden" type="file" id="audio" accept="audio/*,.m4a,.caf,.opus,.ogg,.wav,.mp3" multiple><button class="small-button" type="button" id="record" data-t="record">Record a memory</button></div>
 <ul id="files" class="file-list" aria-live="polite"></ul>
-<div class="story-area"><label for="story"><strong data-t="story">Tell us a story</strong><small data-t="storySub">Something about Marco you'll always remember.</small></label><textarea id="story" maxlength="12000" rows="5" data-placeholder="storyPlaceholder" placeholder="A favorite memory, a funny moment, or a little context about your photos…"></textarea></div>
 </section>
 <label class="field" for="name" data-t="name">Your name (optional)</label><input class="name-input" id="name" type="text" autocomplete="name" maxlength="150" data-placeholder="namePlaceholder" placeholder="With love, from…">
-<label class="consent"><input type="checkbox" id="consent" checked><span data-t="consent">Marco's family may include my contribution in a memorial tribute.</span></label>
-<p class="privacy" data-t="privacy">Your memories go privately to Marco's loved ones. Nothing you submit is displayed publicly. Please only share media you have permission to share.</p>
 <div id="challenge"></div><p id="status" role="status" aria-live="polite"></p><progress id="progress" max="100" value="0" hidden></progress><button class="primary" id="submit" type="submit" disabled data-t="submit">Share a little piece of Marco ♡</button></form>
-<section id="thankYou" class="thanks" hidden><span class="heart">♡</span><h2 data-t="thanks">Thank you for remembering Marco.</h2><p data-t="thanksSub">Your memories mean more than you know. They have been safely received for his loved ones.</p><button class="small-button" id="again" data-t="again">Share another memory</button></section>
-<footer><span data-t="forever">Forever in our hearts.</span><span aria-hidden="true">♡</span></footer>
+<section id="thankYou" class="thanks" hidden><span class="heart">♡</span><h2 data-t="thanks">Thank you for remembering Marco.</h2><p data-t="thanksSub">Thank you for sharing a little piece of Marco.</p><p id="mediaPending" role="status" data-t="mediaPending" hidden></p><button class="small-button" id="again" data-t="again">Share another memory</button></section>
+</details>
+<!-- stories -->
+<details class="contribution" id="add-story"><summary data-t="addStory">Add a story</summary>
+<form id="storyForm">
+<label class="field" for="story" data-t="storyLabel">Your story</label>
+<textarea id="story" maxlength="12000" rows="5" required data-placeholder="storyPlaceholder" placeholder="Something about Marco you’ll always remember…"></textarea>
+<label class="field" for="storyName" data-t="name">Your name (optional)</label>
+<input class="name-input" id="storyName" type="text" autocomplete="name" maxlength="150" data-placeholder="namePlaceholder" placeholder="With love, from…">
+<p class="contribution-status" id="storyStatus" role="status"></p>
+<button class="primary" type="submit" data-t="shareStory">Share story</button>
+</form>
+</details>
+<!-- artwork --><!-- playlist -->
+<footer><a href="mailto:Marcoarango1986@gmail.com" data-t="contactFamily">Contact the family</a></footer>
 </main></body></html>

@@ -76,21 +76,22 @@ try{
     if(!originals.has(edit.original))await run("INSERT OR IGNORE INTO files(id,submission_id,name,mime,size,object_key,state) VALUES(?,?,'Deleted original','image/jpeg',0,'','deleted')",edit.original,edit.group);
     await run('INSERT INTO photo_edits(file_id,original_id,created) VALUES(?,?,?)',edit.id,edit.original,edit.date);
   }
-  for(const album of manifest.albums)await run('INSERT INTO family_albums(id,name,created) VALUES(?,?,?)',album.id,album.name,album.created);
+  for(const album of manifest.albums)await run('INSERT OR IGNORE INTO family_albums(id,name,created) VALUES(?,?,?)',album.id,album.name,album.created);
   for(const album of manifest.albums){
     if(album.parent_id)await run('UPDATE family_albums SET parent_id=? WHERE id=?',album.parent_id,album.id);
     if(album.cover_file_id)await run('INSERT INTO family_album_covers(album_id,file_id) VALUES(?,?)',album.id,album.cover_file_id);
   }
-  for(const row of manifest.memberships)await run('INSERT INTO family_album_files(album_id,file_id) VALUES(?,?)',row.album_id,row.file_id);
+  for(const row of manifest.memberships)await run('INSERT OR IGNORE INTO family_album_files(album_id,file_id) VALUES(?,?)',row.album_id,row.file_id);
   for(const row of manifest.order)await run('INSERT INTO montage_order(album_id,item_id,position) VALUES(?,?,?)',row.album_id,row.item_id,row.position);
   for(const row of manifest.montage.notes)await run('INSERT INTO montage_notes(album_id,file_id,caption,note) VALUES(?,?,?,?)',row.album_id,row.file_id,row.caption,row.note);
   for(const row of manifest.montage.soundtrack)await run('INSERT INTO montage_soundtrack(album_id,note) VALUES(?,?)',row.album_id,row.note);
   const displayKeys=new Map();
   for(const asset of manifest.display_assets){
     const key='restored-display/'+randomUUID();
-    const blob=await openAsBlob(safePath(asset.archivePath),{type:'image/jpeg'});
+    const mime=asset.archivePath.endsWith('.mp4')?'video/mp4':'image/jpeg';
+    const blob=await openAsBlob(safePath(asset.archivePath),{type:mime});
     assert.equal(blob.size,asset.size);
-    await env.MEDIA.put(key,blob,{httpMetadata:{contentType:'image/jpeg'}});
+    await env.MEDIA.put(key,blob,{httpMetadata:{contentType:mime}});
     await run("INSERT INTO memorial_display_assets(file_id,object_key,size,created,state) VALUES(?,?,?,?,'ready')",asset.file_id,key,asset.size,Date.now());
     displayKeys.set(asset.file_id,key);
   }
@@ -98,6 +99,10 @@ try{
     await run('INSERT INTO memorial_photo_permission(file_id,granted,evidence,updated) VALUES(?,?,?,?)',row.file_id,row.granted,row.evidence,row.updated);
     if(row.display_authorized&&displayKeys.has(row.file_id))await run('INSERT INTO memorial_display_permission(file_id,object_key) VALUES(?,?)',row.file_id,displayKeys.get(row.file_id));
   }
+  for(const row of manifest.memorial.curation||[])await run('INSERT INTO memorial_curation(album_id,file_id,hidden,listed,pin) VALUES(?,?,?,?,?)',row.album_id,row.file_id,1,row.listed,row.pin);
+  await run("INSERT OR IGNORE INTO memorial_curation(album_id,file_id,hidden) SELECT album_id,file_id,1 FROM family_album_files WHERE album_id='marco-art'");
+  // A recovered archive keeps every contribution private until the family reactivates it.
+  for(const row of manifest.memorial.contributions||[])await run('INSERT INTO memorial_contributions(submission_id,kind,hidden) VALUES(?,?,1)',row.submission_id,row.kind);
   for(const version of manifest.memorial.versions)await run('INSERT INTO memorial_versions(id,content,created) VALUES(?,?,?)',version.id,JSON.stringify(version.content),version.created);
   const draft=manifest.memorial.draft;
   if(draft)await run('INSERT INTO memorial_draft(id,content,revision,updated) VALUES(1,?,?,?)',JSON.stringify(draft.content),draft.revision,draft.updated);

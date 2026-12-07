@@ -13,10 +13,10 @@ test('public landing is served without exposing family data',async()=>{
   assert.equal(await r.text(),'/index.html');
   assert.match(r.headers.get('X-Robots-Tag'),/noindex/);
 });
-test('contribution page remains available independently of publication storage',async()=>{const r=await worker.fetch(req('/contribute'),env);assert.equal(r.status,200);assert.equal(await r.text(),'/index.html');});
+test('contribution links preserve the language and target the homepage forms',async()=>{const r=await worker.fetch(req('/contribute?lang=es'),env);assert.equal(r.status,302);assert.equal(r.headers.get('Location'),'/?lang=es#contribute');});
 test('public photo access fails closed if publication storage is unavailable',async()=>{const r=await worker.fetch(req('/memorial-photo/example'),env);assert.ok(r.status>=400);});
 test('private routes require authorization',async()=>{
-  for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/media/example']){
+  for(const path of ['/family','/family/','/family.html','/family.js','/api/family','/api/family/media/example','/api/family/memorial-curation','/api/family/public-rendition']){
     const r=await worker.fetch(req(path),env);
     assert.equal(r.status,401);
     assert.ok(r.headers.get('WWW-Authenticate'));

@@ -35,15 +35,78 @@ export function normalizeMemorial(raw){
 
 export const memorialIds=d=>[...new Set([d.portrait,d.cover,d.shareImage,...d.gallery].filter(Boolean))];
 const esc=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-export function renderMemorial(d,allowed){
- const photo=(id,cls,alt,frame)=>{
+
+function photo(allowed,id,cls,alt,frame){
   if(!allowed.has(id))return '';
   const src='/memorial-photo/'+encodeURIComponent(id);
-  if(!frame)return '<img class="'+esc(cls)+'" src="'+src+'" alt="'+esc(alt)+'">';
-  return '<div class="memorial-frame-wrap '+esc(cls)+'"><img src="'+src+'" alt="'+esc(alt)+'" data-frame-x="'+frame.x+'" data-frame-y="'+frame.y+'" data-frame-zoom="'+frame.zoom+'"></div>';
- };
- const video=youtubeId(d.youtube);
- const shareImage=d.shareImage&&allowed.has(d.shareImage)?'https://marcoforever.com/memorial-photo/'+encodeURIComponent(d.shareImage):'https://marcoforever.com/marco-preview.jpg';
- const shareTitle=d.shareTitle||d.title,shareDescription=d.shareDescription||d.subtitle;
- return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(d.title)+'</title><meta property="og:title" content="'+esc(shareTitle)+'"><meta property="og:description" content="'+esc(shareDescription)+'"><meta property="og:image" content="'+esc(shareImage)+'"><meta property="og:url" content="https://marcoforever.com/"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="'+esc(shareTitle)+'"><meta name="twitter:description" content="'+esc(shareDescription)+'"><meta name="twitter:image" content="'+esc(shareImage)+'"><link rel="stylesheet" href="/style.css"><script type="module" src="/memorial-framing.js"></script></head><body><main class="archive published-memorial">'+photo(d.cover,'memorial-cover crop-'+d.coverPosition,'Family cover',d.frames?.cover)+photo(d.portrait,'memorial-portrait crop-'+d.portraitPosition,'Portrait',d.frames?.portrait)+'<h1>'+esc(d.title)+'</h1><p>'+esc(d.subtitle)+'</p><p class="memorial-bio">'+esc(d.biography)+'</p>'+(d.gallery.some(id=>allowed.has(id))?'<h2>Memories</h2><div class="memorial-gallery-preview">'+d.gallery.map(id=>photo(id,'memorial-gallery-frame','Remembering Marco',d.frames?.gallery?.find(frame=>frame.id===id))).join('')+'</div>':'')+(d.music.length?'<h2>Music</h2>'+d.music.map(x=>'<p><a rel="noopener noreferrer" href="'+esc(x.url)+'">'+esc(x.label)+'</a></p>').join(''):'')+(video?'<h2>Memorial montage</h2><iframe class="memorial-video" title="Memorial montage" src="https://www.youtube-nocookie.com/embed/'+video+'" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe><p><a href="https://www.youtube.com/watch?v='+video+'">Watch on YouTube</a></p>':'')+(d.mode==='memorial'?'<p><a href="/contribute">Share a memory / Compartir un recuerdo</a></p>':'')+'</main></body></html>';
+  const image='<img src="'+src+'" alt="'+esc(alt)+'"';
+  if(!frame)return image+' class="'+esc(cls)+'">';
+  return '<div class="memorial-frame-wrap '+esc(cls)+'">'+image+' data-frame-x="'+frame.x+'" data-frame-y="'+frame.y+'" data-frame-zoom="'+frame.zoom+'"></div>';
+}
+
+export function playlistEmbed(value){
+  try{
+    const url=new URL(value);
+    if(url.protocol!=='https:'||url.username||url.password||url.port)return '';
+    if(url.hostname==='open.spotify.com'){
+      const id=url.pathname.match(/^\/(?:embed\/)?playlist\/([A-Za-z0-9]{22})\/?$/)?.[1];
+      return id?'https://open.spotify.com/embed/playlist/'+id:'';
+    }
+    if(['youtube.com','www.youtube.com','m.youtube.com','www.youtube-nocookie.com'].includes(url.hostname)&&
+       ['/playlist','/watch','/embed/videoseries'].includes(url.pathname)){
+      const id=url.searchParams.get('list');
+      return /^[A-Za-z0-9_-]{10,80}$/.test(id||'')?'https://www.youtube-nocookie.com/embed/videoseries?list='+id:'';
+    }
+  }catch{}
+  return '';
+}
+
+function galleryTile(item){
+  const id=encodeURIComponent(item.id),video=item.mime.startsWith('video/');
+  const url=item.legacy?'/memorial-photo/'+id:'/memorial-media/'+item.album+'/'+id;
+  const image=item.legacy&&item.frame?
+    photo(new Set([item.id]),item.id,'memorial-gallery-frame','',item.frame):
+    '<img loading="lazy" decoding="async" src="'+url+'" alt="">';
+  return '<a class="public-tile" href="'+url+'" data-view="'+(video?'video':'image')+
+    '" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
+    (video?'<video src="'+url+'#t=0.001" preload="metadata" muted playsinline aria-hidden="true"></video><span aria-hidden="true">▶</span>':image)+'</a>';
+}
+
+function gallery(id,key,label,items){
+  if(!items.length)return '';
+  const visible=items.slice(0,9),remaining=items.slice(9);
+  return '<section class="memorial-section" id="'+id+'"><h2 data-t="'+key+'">'+label+'</h2>'+
+    '<div class="public-gallery">'+visible.map(galleryTile).join('')+'</div>'+
+    (remaining.length?'<details class="gallery-more"><summary data-t="viewAll">View all</summary><div class="public-gallery">'+remaining.map(galleryTile).join('')+'</div></details>':'')+
+    '</section>';
+}
+
+export function storyCard({story,name}){
+  return '<article class="memorial-story"><p class="story">'+esc(story)+'</p>'+(name?'<cite>'+esc(name)+'</cite>':'')+'</article>';
+}
+
+export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwork=[]}={}){
+  const video=youtubeId(d.youtube);
+  const image=d.shareImage&&allowed.has(d.shareImage)?'https://marcoforever.com/memorial-photo/'+encodeURIComponent(d.shareImage):'';
+  const fragments={
+    cover:photo(allowed,d.cover,'memorial-cover crop-'+d.coverPosition,'',d.frames?.cover),
+    biography:d.biography?'<p class="memorial-bio">'+esc(d.biography)+'</p>':'',
+    montage:video?'<section class="memorial-section" id="montage"><iframe class="memorial-video" title="Memorial montage" src="https://www.youtube-nocookie.com/embed/'+video+'" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe><a data-t="watchMontage" href="https://www.youtube.com/watch?v='+video+'">Watch on YouTube</a></section>':'',
+    memories:gallery('memories','memories','Memories',memories),
+    stories:stories.length?'<section class="memorial-section" id="stories"><h2 data-t="stories">Stories</h2>'+stories.map(storyCard).join('')+'</section>':'',
+    artwork:gallery('artwork','artwork','Marco’s art',artwork),
+    playlist:d.music.length?'<section class="memorial-section" id="playlist"><h2 data-t="playlist">Playlist</h2>'+d.music.map(item=>{
+      const embed=playlistEmbed(item.url);
+      return (embed?'<iframe class="memorial-player" title="'+esc(item.label)+'" src="'+esc(embed)+'" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>':'')+
+        '<p><a href="'+esc(item.url)+'" rel="noopener noreferrer">'+esc(item.label)+'</a></p>';
+    }).join('')+'</section>':''
+  };
+  const blocks={title:esc(d.title),portrait:photo(allowed,d.portrait,'memorial-portrait crop-'+d.portraitPosition,'Marco Arango',d.frames?.portrait),
+    subtitle:d.mode!=='gathering'?'<p class="tagline">'+esc(d.subtitle)+'</p>':''};
+  const meta={'og:title':d.shareTitle||(d.mode!=='gathering'?d.title:''),'twitter:title':d.shareTitle||(d.mode!=='gathering'?d.title:''),
+    'og:description':d.shareDescription,'twitter:description':d.shareDescription,'og:image':image,'og:image:secure_url':image,'twitter:image':image};
+  const prepared=template.replace(/<meta property="((?:og|twitter):[^"]+)" content="([^"]*)">|<meta name="(twitter:[^"]+)" content="([^"]*)">/g,
+    (tag,property,propertyValue,name)=>meta[property||name]?tag.replace(/content="[^"]*"/,()=>'content="'+esc(meta[property||name])+'"'):tag);
+  return prepared.replace(/<title>[^<]*<\/title>|<!-- (title|portrait|subtitle) -->.*?<!-- \/\1 -->|<!-- (cover|biography|montage|memories|stories|artwork|playlist) -->/gs,
+    (original,block,fragment)=>block?(blocks[block]||original.replace(/<!-- \/?\w+ -->/g,'')):fragment?fragments[fragment]:d.mode!=='gathering'?'<title>'+esc(d.title)+'</title>':original);
 }

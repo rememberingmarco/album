@@ -1,4 +1,5 @@
 import {t, localizeFamilyPage} from './family-language.js';
+import {makeRendition,retryVideoRendition} from './memorial-rendition.js';
 import {applyPhotoFrame} from '/memorial-framing.js';
 import {encodePreview, fullPhoto, previewImage} from '/family-photo-previews.js';
 localizeFamilyPage();
@@ -149,9 +150,122 @@ async function refreshVersions(){
 async function publishAction(action){
  if(action==='publish'&&dirty){$('status').textContent=t("Save your draft before publishing.");return;}
  if(!confirm(action==='gathering'?t("Return the public website to Gathering mode?"):t("Publish this version publicly? Only photographs with current public permission can be displayed.")))return;
- try{await api('memorial-publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,revision,version_id:$('versionSelect').value,expected_live:liveVersion,confirmed:true})});await refreshVersions();$('status').textContent=t("Public website updated.");}catch(e){$('status').textContent='Unable to publish. Check public photo permissions and reload if another family member changed the live version.';}
+ try{await api('memorial-publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,revision,version_id:$('versionSelect').value,expected_live:liveVersion,confirmed:true})});await refreshVersions();await refreshHomepageCuration(true);$('status').textContent=t("Public website updated.");}catch(e){$('status').textContent='Unable to publish. Check public photo permissions and reload if another family member changed the live version.';}
 }
 $('publishDraft').onclick=()=>publishAction('publish');$('restoreVersion').onclick=()=>publishAction('restore');$('returnGathering').onclick=()=>publishAction('gathering');
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
-async function load(){try{const [data,media]=await Promise.all([api('memorial'),api('memorial-photos')]);revision=data.revision;photos=media.photos;gallery=data.draft.gallery||[];frames=data.draft.frames||{gallery:[]};renderGallery();for(const key of ['portrait','cover','shareImage']){const select=$(key),empty=node('option',t("Not selected"));empty.value='';select.append(empty);for(const f of media.photos){const o=node('option',f.name+' · '+(f.contributor||t("Anonymous")));o.value=f.id;select.append(o);}if(data.draft[key]&&!media.photos.some(f=>f.id===data.draft[key]))$('status').textContent='A previously selected photo is no longer available.';}for(const key of keys)$(key).value=data.draft[key];for(const item of data.draft.music)musicRow(item);renderPermissions();await refreshVersions();$('fields').disabled=false;$('publishDraft').disabled=false;$('returnGathering').disabled=false;$('status').textContent=t("Private draft ready.");}catch(e){$('status').textContent=e.message;}}
+async function load(){try{const [data,media]=await Promise.all([api('memorial'),api('memorial-photos')]);revision=data.revision;photos=media.photos;gallery=data.draft.gallery||[];frames=data.draft.frames||{gallery:[]};renderGallery();for(const key of ['portrait','cover','shareImage']){const select=$(key),empty=node('option',t("Not selected"));empty.value='';select.append(empty);for(const f of media.photos){const o=node('option',f.name+' · '+(f.contributor||t("Anonymous")));o.value=f.id;select.append(o);}if(data.draft[key]&&!media.photos.some(f=>f.id===data.draft[key]))$('status').textContent='A previously selected photo is no longer available.';}for(const key of keys)$(key).value=data.draft[key];for(const item of data.draft.music)musicRow(item);renderPermissions();await refreshVersions();await refreshHomepageCuration(true);$('fields').disabled=false;$('publishDraft').disabled=false;$('returnGathering').disabled=false;$('status').textContent=t("Private draft ready.");}catch(e){$('status').textContent=e.message;}}
+
+const homepageRequest=data=>api('memorial-curation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+const homepageStatus=message=>{$('homepageStatus').textContent=t(message);};
+function homepageButton(label,action){
+  const button=node('button',t(label));
+  button.type='button';
+  button.className='small-button';
+  button.onclick=async()=>{
+    button.disabled=true;
+    try{await action();}
+    catch{homepageStatus('Unable to update the homepage. Try again.');}
+    finally{button.disabled=false;}
+  };
+  return button;
+}
+async function authorizeHomepagePhoto(photo){
+  const f=photos.find(item=>item.id===photo.id);
+  if(!f)return;
+  const evidence=prompt(t('Who gave permission to display this photograph on the public memorial website?'),f.permission_evidence||'');
+  if(!evidence?.trim())return;
+  await prepareDisplay(f);
+  if(!await inspectDisplay(f))return;
+  await api('memorial-permission',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({file_id:f.id,granted:true,evidence,confirmed:true})});
+  if(photo.album==='marco-memories')await homepageRequest({action:'show',album:photo.album,id:f.id});
+  f.public_permission=f.display_authorized=1;
+  f.permission_evidence=evidence;
+  renderPermissions();
+  await refreshHomepageCuration();
+}
+function curationRow(item,pins){
+  const row=node('div');
+  row.className='storage-row homepage-curation-row';
+  const details=node('div'),buttons=node('div');
+  buttons.className='archive-actions';
+  if(item.mime.startsWith('image/')){
+    const image=node('img');
+    image.className='homepage-curation-thumb';image.alt='';
+    previewImage(image,item.id,{thumbnail:true});
+    row.append(image);
+  }
+  const state=item.hidden?'Hidden from the homepage':!item.eligible?'Just for family':item.ready?'On the homepage':'Display copy pending';
+  details.append(node('strong',item.name),node('p',t(state)));
+  function change(label,action){
+    buttons.append(homepageButton(label,async()=>{
+      await homepageRequest({action,id:item.id,album:item.album});
+      await refreshHomepageCuration();homepageStatus('Homepage updated.');
+    }));
+  }
+  if(item.eligible){
+    change(item.hidden?'Restore to homepage':'Hide from homepage',item.hidden?'restore':'hide');
+    if(!item.ready&&item.contribution){
+      buttons.append(homepageButton('Prepare display copy',async()=>{
+        const url='/api/family/media/'+encodeURIComponent(item.id);
+        const blob=item.mime.startsWith('video/')?await retryVideoRendition(url,item.size):await makeRendition(await fullPhoto(item.id),'image');
+        const response=await fetch('/api/family/public-rendition?file='+encodeURIComponent(item.id),
+          {method:'PUT',headers:{'Content-Type':blob.type},body:blob});
+        if(!response.ok)throw Error('Display copy unavailable');
+        await refreshHomepageCuration();homepageStatus('Homepage updated.');
+      }));
+    }
+    if(item.ready&&!item.hidden){
+      change(item.pin===null?'Pin':'Unpin',item.pin===null?'pin':'unpin');
+      const index=pins.indexOf(item.id);
+      if(index>0)change('Move earlier','earlier');
+      if(index>=0&&index<pins.length-1)change('Move later','later');
+    }
+  }else if(item.mime.startsWith('image/')){
+    buttons.append(homepageButton('Show on homepage',()=>authorizeHomepagePhoto(item)));
+  }
+  row.append(details,buttons);
+  return row;
+}
+async function refreshHomepageCuration(loadSettings=false){
+  const state=await api('memorial-curation');
+  for(const [id,album] of [['homepageMemories','marco-memories'],['homepageArt','marco-art']]){
+    const items=state.items.filter(item=>item.album===album);
+    const pins=items.filter(item=>item.pin!==null&&item.eligible&&item.ready&&!item.hidden).map(item=>item.id);
+    $(id).replaceChildren(...items.map(item=>curationRow(item,pins)));
+  }
+  $('homepageStories').replaceChildren(...state.stories.map(item=>{
+    const row=node('div'),info=node('div');
+    row.className='storage-row homepage-curation-row';
+    info.append(node('strong',item.name||t('Anonymous')),node('p',item.story));
+    const button=homepageButton(item.hidden?'Restore to homepage':'Hide from homepage',async()=>{
+      await homepageRequest({action:'story',id:item.id,hidden:!item.hidden});
+      await refreshHomepageCuration();homepageStatus('Homepage updated.');
+    });
+    row.append(info,button);
+    return row;
+  }));
+  if(loadSettings){
+    liveVersion=state.live;
+    $('liveYoutube').value=state.youtube;
+    $('liveMusicName').value=state.music[0]?.label||'';
+    $('liveMusicUrl').value=state.music[0]?.url||'';
+  }
+}
+for(const [id,action] of [['liveMontage','montage'],['liveMusic','music']]){
+  $(id).onsubmit=async event=>{
+    event.preventDefault();
+    const button=event.currentTarget.querySelector('button');
+    button.disabled=true;
+    try{
+      const payload=action==='montage'?{youtube:$('liveYoutube').value}:
+        {music:$('liveMusicUrl').value?[{label:$('liveMusicName').value||t('Playlist'),url:$('liveMusicUrl').value}]:[]};
+      const result=await homepageRequest({action,expected_live:liveVersion,...payload});
+      liveVersion=result.live;
+      await refreshVersions();homepageStatus('Homepage updated.');
+    }catch{homepageStatus('Unable to save this link. Check the address or reload the page.');}
+    finally{button.disabled=false;}
+  };
+}
 load();

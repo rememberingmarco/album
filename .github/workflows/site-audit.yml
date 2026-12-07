@@ -31,7 +31,8 @@ jobs:
           node-version: '22'
       - run: npm install --no-audit --no-fund
       - run: npm run check && node --test
-      - run: node scripts/production-audit.mjs
+      - if: github.event_name == 'workflow_dispatch'
+        run: node scripts/production-audit.mjs
 
   desktop-browser:
     runs-on: ubuntu-latest
@@ -47,6 +48,7 @@ jobs:
       - run: npm install --no-save --no-audit --no-fund playwright@1.65.2 && npx playwright install --with-deps chromium
       - run: node scripts/prepare-photo-editor.mjs
       - run: node scripts/prepare-photo-decoder.mjs
+      - run: node scripts/prepare-transcription-assets.mjs
       - run: node scripts/gallery-photo-acceptance.mjs
       - run: node scripts/isolated-acceptance.mjs --photo-editor --backup
 
@@ -64,6 +66,7 @@ jobs:
       - run: command -v ffmpeg || brew install ffmpeg
       - run: npm install --no-save --no-audit --no-fund playwright@1.65.2 && npx playwright install webkit
       - run: node scripts/prepare-photo-decoder.mjs
+      - run: node scripts/prepare-transcription-assets.mjs
       - run: node scripts/prepare-photo-editor.mjs
       - run: node scripts/gallery-photo-acceptance.mjs --webkit
       - run: node scripts/isolated-acceptance.mjs --webkit
