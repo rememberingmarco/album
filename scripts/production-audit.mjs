@@ -60,7 +60,7 @@ for(const key of Object.keys(config))assert.doesNotMatch(key,/password|secret|to
 const privateRoutes=[
   '/family','/family/','/family.html','/family.js','/family-dates.js','/family-search.js',
   '/family-photo-previews.js','/family-ocr.js','/family-transcription.js','/audio-chunks.js',
-  '/family-similarity.js','/family-photo-editor.js','/family-photo-editor.html','/family-import.html',
+  '/family-similarity.js','/family-photo-editor.js','/family-photo-editor.html','/family-import.html','/family/add','/family/upload-folders',
   '/family-import.js','/vendor/filerobot-image-editor.min.js','/family-memorial.html','/family-memorial.js',
   '/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/locations','/family-location-suggestions.js','/api/family/index-status',
   '/api/family/semantic-search','/api/family/photo-date','/api/family/storage','/api/family/delete',

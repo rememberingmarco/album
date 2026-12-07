@@ -37,7 +37,7 @@ try{
   // Exercise browsers without the newer timeout API and with native image auth denied.
   await context.addInitScript(()=>{AbortSignal.timeout=undefined;});
   const page=await context.newPage();
-  await page.goto(origin+'/family-import.html');
+  await page.goto(origin+'/family/upload-folders');
   await page.locator('#files').setInputFiles(images);
   await page.locator('#date').fill('Summer 2015');
   await page.locator('#location').fill('Beach');

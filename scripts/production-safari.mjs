@@ -95,8 +95,13 @@ try{
     await button.click();
     await page.waitForFunction(view=>[...document.querySelectorAll('nav button')].some(button=>button.textContent===view&&button.getAttribute('aria-pressed')==='true'),view);
   }
-  stage='private import';
-  assert.equal((await page.goto(origin+'/family-import.html'))?.status(),200,'The private importer did not open.');
+  stage='family upload from a saved link';
+  assert.equal((await page.goto(origin+'/family-import.html?lang=en'))?.status(),200,'The regular family upload did not open.');
+  assert.equal(new URL(page.url()).pathname,'/family/add');
+  await page.locator('#memoryForm').waitFor();
+  assert.equal(await page.locator('#importForm').count(),0);
+  stage='folder upload';
+  assert.equal((await page.goto(origin+'/family/upload-folders'))?.status(),200,'The folder uploader did not open.');
   await page.locator('#importForm').waitFor();
   stage='private memorial draft';
   assert.equal((await page.goto(origin+'/family-memorial.html'))?.status(),200,'The private memorial editor did not open.');

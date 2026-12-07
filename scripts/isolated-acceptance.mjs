@@ -218,7 +218,7 @@ try{
  cpSync(audio,join(directory,'folder-voice.wav'));
  const importer=await family.newPage();
  importer.on('dialog',dialog=>dialog.accept());
- await importer.goto(origin+'/family-import.html');
+ await importer.goto(origin+'/family/upload-folders');
  await importer.locator('#folder').setInputFiles(directory);
  await importer.locator('#homepageSelection summary').click();
  await importer.getByRole('button',{name:'Keep all photos private',exact:true}).click();
@@ -552,7 +552,7 @@ try{
    execFileSync('ffmpeg',['-v','error','-f','lavfi','-i',
      "nullsrc=s=3200x2400,geq=lum='80+96*mod(X,2)':cb=128:cr=128",
      '-frames:v','1','-threads','1',fullRes]);
-   await editorPage.goto(origin+'/family-import.html');
+   await editorPage.goto(origin+'/family/upload-folders');
    await editorPage.locator('#files').setInputFiles(fullRes);
    await editorPage.locator('#submit').click();
    await editorPage.locator('#afterImport').waitFor({timeout:60000});

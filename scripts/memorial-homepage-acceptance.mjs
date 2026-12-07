@@ -288,12 +288,20 @@ try{
   console.log('PASS: responsive gallery limits, See all window, Photos and Videos filters, captions and return focus');
   const importer=await familyContext.newPage();
   importer.on('pageerror',error=>failures.push('Family upload: '+error.message));
-  assert.equal((await request('/family/add')).status,401);
-  assert.equal((await request('/api/family/upload-config')).status,401);
+  for(const path of ['/family/add','/family-import.html','/family/upload-folders','/api/family/upload-config']){
+    assert.equal((await request(path)).status,401);
+  }
   assert.equal(await familyGallery.locator('a.family-add').getAttribute('href'),'/family/add');
-  await importer.goto(origin+'/family/add');
+  const folderLink=familyGallery.locator('details.archive-downloads a[href="/family/upload-folders"]');
+  assert.equal(await folderLink.count(),1);
+  const folder=await request('/family/upload-folders',{headers:auth});
+  assert.equal(folder.status,200);
+  assert.match(await folder.text(),/id="importForm"/);
+  await importer.goto(origin+'/family-import.html?lang=en');
   assert.equal(new URL(importer.url()).pathname,'/family/add');
-  assert.equal(await importer.locator('#folder').count(),0);
+  assert.equal(new URL(importer.url()).search,'?lang=en');
+  assert.equal(await importer.locator('#importForm, #folder').count(),0);
+  assert.ok(!(await importer.locator('body').innerText()).includes('a name for this collection'));
   assert.equal(await importer.locator('#photos').getAttribute('multiple'),'');
   const saveButton=importer.locator('#submit');
   try{

@@ -1692,7 +1692,7 @@ export default {
         });
         if(p==='/vendor/FILEROBOT-LICENSE.txt')return response(head?null:editor.license,200,{'Content-Type':'text/plain; charset=utf-8'});
       }
-      const family=p==='/family/add'||p==='/api/family/upload-config'||p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-language.js'||p==='/family-location-suggestions.js'||p==='/family-style.css'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-tools.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
+      const family=p==='/family/add'||p==='/family/upload-folders'||p==='/api/family/upload-config'||p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-language.js'||p==='/family-location-suggestions.js'||p==='/family-style.css'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-tools.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p.startsWith('/memorial-photo/')&&['GET','HEAD'].includes(req.method)){await ready(env);return await publicMemorialPhoto(req,env,p.split('/').pop());}
       if(['GET','HEAD'].includes(req.method)){
@@ -1700,6 +1700,7 @@ export default {
           return response(null,302,{Location:'/'+url.search+(p.startsWith('/contribute')?'#contribute':'')});
         const display=p.match(/^\/memorial-media\/([^/]+)\/([^/]+)$/);
         if(display){await ready(env);return await publicMemorialMedia(req,env,display[1],display[2]);}
+        if(p==='/family-import.html')return response(null,302,{Location:'/family/add'+url.search});
         if(p==='/family/add'){
           const template=await env.ASSETS.fetch(new Request(new URL('/index.html',url.origin),{method:req.method}));
           const headers={'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy']
@@ -1779,7 +1780,8 @@ export default {
       }
       if(!['GET','HEAD'].includes(req.method))return response('Method not allowed',405);
       const publicVendor={'/display-image-decoder.js':'/vendor/heic-to.js','/display-video-codecs.mjs':'/vendor/transcription/mediabunny.mjs'};
-      const path=publicVendor[p]||(p==='/family'||p==='/family/'?'/family.html':p);
+      const familyPages={'/family':'/family.html','/family/':'/family.html','/family/upload-folders':'/family-import.html'};
+      const path=publicVendor[p]||familyPages[p]||p;
       const asset=await env.ASSETS.fetch(new Request(new URL(path,url.origin),{method:req.method}));
       const headers=new Headers(asset.headers);for(const [k,v] of Object.entries(security))headers.set(k,v);
       if(path==='/family.html'||path==='/family-memorial.html'||path==='/family-photo-editor.html'||path==='/family-import.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"));
