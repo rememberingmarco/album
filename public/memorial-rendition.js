@@ -1,4 +1,4 @@
-import {encodePreview} from './image-preview.js';
+import {encodePhotoDetail,encodePreview} from './image-preview.js';
 
 const videoLimit=32*1024*1024;
 export function displayKind(file){
@@ -37,9 +37,17 @@ async function videoRendition(file, size = file.size){
 }
 
 export async function makeRendition(file,kind=displayKind(file)){
-  if(kind==='image')return encodePreview(file,false,'/display-image-decoder.js');
+  if(kind==='image')return encodePreview(file,true,'/display-image-decoder.js');
   if(kind==='video')return videoRendition(file);
   return null;
 }
 
 export const retryVideoRendition=(url,size)=>videoRendition(new URL(url,location.origin).href,size);
+
+export async function savePhotoDetail(file,url,headers={},signal){
+  const detail=await encodePhotoDetail(file,'/display-image-decoder.js');
+  const response=await fetch(url+'&view=detail',{
+    method:'PUT',headers:{...headers,'Content-Type':detail.type},body:detail,signal
+  });
+  if(!response.ok)throw Error('Larger photo unavailable');
+}
