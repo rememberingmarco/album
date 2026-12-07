@@ -98,6 +98,7 @@ try{
   const editor=await familyContext.newPage();
   editor.on('pageerror',error=>failures.push(error.message));
   await editor.goto(origin+'/family-memorial.html');
+  await editor.getByText('Private draft ready.',{exact:true}).waitFor();
   await editor.getByText('Montage and playlist',{exact:true}).click();
   await editor.locator('#liveYoutube').fill('https://youtu.be/abcdefghijk');
   await editor.getByRole('button',{name:'Save montage'}).click();
@@ -205,6 +206,31 @@ try{
   await gallery.getByRole('button',{name:'Fotos',exact:true}).waitFor();
   await gallery.getByRole('button',{name:'Cerrar',exact:true}).click();
   console.log('PASS: responsive gallery limits, See all window, Photos and Videos filters, captions and return focus');
+  const importer=await familyContext.newPage();
+  importer.on('pageerror',error=>failures.push(error.message));
+  await importer.goto(origin+'/family-import.html');
+  await importer.locator('#files').setInputFiles(['default-public.png','deselected-private.png'].map(name=>({
+    name,mimeType:'image/png',buffer:png()
+  })));
+  await importer.locator('#homepageSelection summary').click();
+  const keepPrivate=importer.getByRole('checkbox',{name:'deselected-private.png',exact:true});
+  assert.equal(await keepPrivate.isChecked(),true);
+  assert.equal(await importer.getByRole('checkbox',{name:'default-public.png',exact:true}).isChecked(),true);
+  await keepPrivate.uncheck();
+  await importer.locator('#submit').click();
+  await importer.getByText('2 original files imported.',{exact:true}).waitFor();
+  const imports=(await parse(await curate())).items;
+  const publicPhoto=imports.find(item=>item.name==='default-public.png');
+  const privatePhoto=imports.find(item=>item.name==='deselected-private.png');
+  assert.ok(publicPhoto?.eligible&&publicPhoto?.ready);
+  assert.ok(privatePhoto&&!privatePhoto.eligible);
+  const display=id=>'/memorial-media/'+memoryAlbum+'/'+id;
+  assert.equal((await request(display(publicPhoto.id))).status,200);
+  assert.equal((await request(display(privatePhoto.id))).status,404);
+  await page.goto(origin+'/?lang=en&fixture=family-import');
+  assert.ok((await galleryTiles()).some(tile=>tile.href===display(publicPhoto.id)));
+  assert.ok(!(await galleryTiles()).some(tile=>tile.href===display(privatePhoto.id)));
+  console.log('PASS: family photos default to the homepage and deselected uploads stay private');
   assert.deepEqual(failures,[]);
   console.log('PASS: private artwork stays off the homepage until authorized, playlist embeds and fallback links');
 }finally{

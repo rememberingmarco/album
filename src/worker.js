@@ -6,7 +6,7 @@ import {AUDIO_RATE, MAX_AUDIO_CHUNK, validMonoWav} from '../public/audio-chunks.
 import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, MAX_VIDEO_THUMBNAIL_BYTES, ORIGINAL_AI_BYTES, needsCompatiblePreview} from '../public/photo-preview-policy.js';
 import {originalPhotoEvidence,quickTimeCaptureEvidence} from './photo-metadata.js';
 import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors,serializeVector} from './semantic-search.js';
-import {DEFAULT_PUBLIC_MEMORY} from './memorial-eligibility.js';
+import {DEFAULT_PUBLIC_MEMORY,FAMILY_PUBLIC_PHOTO} from './memorial-eligibility.js';
 import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial,playlistEmbed,youtubeId} from './memorial.js';
 import {eligibleImage,describeImage,suggestPhotoDate,captionTopics,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories,searchWords} from '../public/family-search.js';
@@ -103,6 +103,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_covers (album_id TEXT PRIMARY KEY, file_id TEXT NOT NULL, FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_files (album_id TEXT NOT NULL, file_id TEXT NOT NULL, PRIMARY KEY(album_id,file_id), FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_contributions (submission_id TEXT PRIMARY KEY REFERENCES submissions(id), kind TEXT NOT NULL CHECK(kind IN ('memory','story')), hidden INTEGER NOT NULL DEFAULT 0)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS family_public_photos (file_id TEXT PRIMARY KEY REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_curation (album_id TEXT NOT NULL REFERENCES family_albums(id), file_id TEXT NOT NULL REFERENCES files(id), hidden INTEGER NOT NULL DEFAULT 0, listed INTEGER NOT NULL DEFAULT 0, pin INTEGER, PRIMARY KEY(album_id,file_id))"),
     db(env,"INSERT OR IGNORE INTO family_albums(id,parent_id,name,created) VALUES(?,NULL,'Memories',0),(?,NULL,?,0)",MEMORIES,ARTWORK,"Marco's Art"),
     db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE f.state='complete' AND s.status IN ('submitted','partial') AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%')",MEMORIES),
@@ -189,7 +190,8 @@ async function start(req,env,privateImport=false){
   const manifest=data.files.map(f=>{
     requireThat(f&&Number.isSafeInteger(f.size)&&f.size>0&&f.size<=MAX_FILE,'too_large',413);
     const mime=typeFor(f);requireThat(mime,'unsupported');
-    return {id:crypto.randomUUID(),name:cleanName(f.name),mime,size:f.size,context:cleanContext(f.context)};
+    return {id:crypto.randomUUID(),name:cleanName(f.name),mime,size:f.size,context:cleanContext(f.context),
+      ...(privateImport&&f.show_on_homepage===true&&mime.startsWith('image/')?{showOnHomepage:true}:{})};
   });
   const bytes=manifest.reduce((a,f)=>a+f.size,0);requireThat(bytes<=MAX_SESSION,'too_large',413);
   const batchKey=privateImport&&data.batch_key!==undefined?data.batch_key:null;
@@ -233,6 +235,7 @@ async function start(req,env,privateImport=false){
     stmts.push(db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM submissions WHERE id=?)",f.id,id,f.name,f.mime,f.size,'memories/'+id+'/'+f.id,id));
     const c=f.context;
     if(Object.values(c).some(Boolean))stmts.push(db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.approximate_date,c.location,c.occasion,c.description,f.id));
+    if(f.showOnHomepage)stmts.push(db(env,"INSERT INTO family_public_photos(file_id) SELECT id FROM files WHERE id=?",f.id));
     if(c.people)stmts.push(db(env,"INSERT INTO memory_people(file_id,contributed) SELECT ?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.people,f.id));
   }
   if(contribution)stmts.push(db(env,"INSERT INTO memorial_contributions(submission_id,kind) SELECT id,? FROM submissions WHERE id=?",contribution,id));
@@ -651,6 +654,7 @@ async function permanentlyDelete(req,env,url){
     db(env,'DELETE FROM family_album_covers WHERE file_id=?',f.id),
     db(env,'DELETE FROM family_album_files WHERE file_id=?',f.id),
     db(env,'DELETE FROM memorial_curation WHERE file_id=?',f.id),
+    db(env,'DELETE FROM family_public_photos WHERE file_id=?',f.id),
     db(env,'DELETE FROM montage_notes WHERE file_id=?',f.id),
     db(env,'DELETE FROM montage_order WHERE item_id=?','f:'+f.id),
     db(env,'DELETE FROM memory_embeddings WHERE file_id=?',f.id),
@@ -918,12 +922,12 @@ async function publicMemorialMedia(req,env,album,id){
 async function savePublicRendition(req,env,url,family=false){
   requireThat(req.method==='PUT'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
   const id=url.searchParams.get('file');
-  const f=await first(env,`SELECT f.*,s.status,c.kind,${DEFAULT_PUBLIC_MEMORY} AS eligible
+  const f=await first(env,`SELECT f.*,s.status,c.kind,${FAMILY_PUBLIC_PHOTO} AS familyPublic,${DEFAULT_PUBLIC_MEMORY} AS eligible
     FROM files f JOIN submissions s ON s.id=f.submission_id
     LEFT JOIN memorial_contributions c ON c.submission_id=s.id
     LEFT JOIN memorial_photo_permission p ON p.file_id=f.id
     WHERE f.id=? AND f.state='complete'`,id);
-  requireThat(f&&(family?f.eligible:f.kind==='memory')&&(f.mime.startsWith('image/')||f.mime.startsWith('video/')),'not_found',404);
+  requireThat(f&&(family?f.eligible:f.kind==='memory'||f.familyPublic)&&(f.mime.startsWith('image/')||f.mime.startsWith('video/')),'not_found',404);
   if(!family){
     await session(req,env,f.submission_id);
     requireThat(['pending','submitted'].includes(f.status),'expired',409);
@@ -1657,7 +1661,7 @@ export default {
       const path=publicVendor[p]||(p==='/family'||p==='/family/'?'/family.html':p);
       const asset=await env.ASSETS.fetch(new Request(new URL(path,url.origin),{method:req.method}));
       const headers=new Headers(asset.headers);for(const [k,v] of Object.entries(security))headers.set(k,v);
-      if(path==='/family.html'||path==='/family-memorial.html'||path==='/family-photo-editor.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"));
+      if(path==='/family.html'||path==='/family-memorial.html'||path==='/family-photo-editor.html'||path==='/family-import.html')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:"));
       // Only the fingerprinted, open-source editor code is reusable in the browser.
       if(path==='/vendor/filerobot-image-editor.min.js'&&asset.ok&&/^[a-f0-9]{64}$/.test(url.searchParams.get('v')||''))headers.set('Cache-Control','private, max-age=86400, immutable');
       if(path==='/vendor/ocr/worker.min.js')headers.set('Content-Security-Policy',security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"));
