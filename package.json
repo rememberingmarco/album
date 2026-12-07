@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "dev": "node scripts/prepare-photo-editor.mjs && wrangler dev",
+    "deploy": "node scripts/prepare-photo-editor.mjs && wrangler deploy",
     "check": "node --check src/worker.js && node --check public/app.js && node --check public/family.js && node --check src/memorial.js && node --check public/family-memorial.js && node --check public/family-photo-editor.js && node --check public/family-import.js && node --check public/family-similarity.js && node --check src/semantic-search.js && node --check src/camera-date.js && node --check public/photo-preview-policy.js && node --check public/family-photo-previews.js && node --check public/family-ocr.js && node --check public/audio-chunks.js && node --check public/family-transcription.js && node --check src/display-jpeg.js && node --check public/memorial-framing.js && node --check src/upload-sizing.js && node --check src/photo-metadata.js"
   },
   "devDependencies": {

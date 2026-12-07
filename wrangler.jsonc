@@ -1,6 +1,6 @@
 {
   "name": "album",
-  "main": "src/worker.js",
+  "main": "src/edge.js",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./public",

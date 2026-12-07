@@ -10,3 +10,7 @@ public/vendor/HEIC-TO-LICENSE.txt
 public/vendor/ocr/
 
 public/vendor/transcription/
+
+/src/editor-vendor.generated.js
+/public/vendor/filerobot-image-editor.min.js
+/public/vendor/FILEROBOT-LICENSE.txt

@@ -1,3 +1,4 @@
+import {editorAsset} from '../public/editor-library-resource.js';
 import {CAP, RESERVED_BYTES} from './storage-budget.js';
 import {DEFAULT_PART_SIZE,uploadSizing} from './upload-sizing.js';
 import {stripJpegMetadata} from './display-jpeg.js';
@@ -1369,10 +1370,17 @@ async function cleanup(env){
   }
 }
 export default {
-  async fetch(req,env){
+  async fetch(req,env,ctx,editor){
     const url=new URL(req.url),p=url.pathname;
     if(url.protocol==='http:'&&['marcoforever.com','www.marcoforever.com','album.marcoarango1986.workers.dev'].includes(url.hostname)){url.protocol='https:';return new Response(null,{status:308,headers:{Location:url.href,'Cache-Control':'no-store'}});}
     try{
+      if(editor&&['GET','HEAD'].includes(req.method)){
+        const head=req.method==='HEAD';
+        if(p===editorAsset)return response(head?null:editor.source,200,{
+          'Content-Type':'application/javascript; charset=utf-8','Cache-Control':'public, max-age=31536000, immutable'
+        });
+        if(p==='/vendor/FILEROBOT-LICENSE.txt')return response(head?null:editor.license,200,{'Content-Type':'text/plain; charset=utf-8'});
+      }
       const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-language.js'||p==='/family-style.css'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/photo-preview-policy.js'||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-tools.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p.startsWith('/memorial-photo/')&&['GET','HEAD'].includes(req.method)){await ready(env);return await publicMemorialPhoto(req,env,p.split('/').pop());}

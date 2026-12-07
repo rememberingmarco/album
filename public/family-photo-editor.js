@@ -2,39 +2,26 @@ import {t, localizeFamilyPage} from './family-language.js';
 import {fullPhoto, prepareEditedPhotoPreview} from './family-photo-previews.js';
 import {openPrintTool} from './family-photo-tools.js';
 
-const editorDigest='6fcd7c93ecfca5e31f82c1b0f999ca55815af97763028d3fe822479d36bf2b2c';
-const editorAsset='/vendor/filerobot-image-editor.min.js?v='+editorDigest;
+import {editorAsset,editorIntegrity} from './editor-library-resource.js';
+
 let loading;
 
-async function loadEditorLibrary(){
-  const controller=new AbortController();
-  const timeout=setTimeout(()=>controller.abort(),25000);
-  let bytes;
-  try{
-    const response=await fetch(editorAsset,{credentials:'same-origin',signal:controller.signal});
-    if(!response.ok)throw Error('Editor asset unavailable');
-    bytes=await response.arrayBuffer();
-  }finally{clearTimeout(timeout);}
-  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
-  const hex=Array.from(digest,byte=>byte.toString(16).padStart(2,'0')).join('');
-  if(hex!==editorDigest)throw Error('Editor asset integrity check failed');
-  // The signed-in fetch reuses the page credentials. The pinned bundle alone is executed.
-  const url=URL.createObjectURL(new Blob([bytes],{type:'text/javascript'}));
-  try{
-    return await new Promise((resolve,reject)=>{
-      const script=document.createElement('script');
-      script.src=url;
-      const scriptTimeout=setTimeout(finish,10000);
-      function finish(){
-        clearTimeout(scriptTimeout);
-        script.remove();
-        if(typeof window.FilerobotImageEditor==='function')resolve(window.FilerobotImageEditor);
-        else reject(Error('Editor library unavailable'));
-      }
-      script.onload=script.onerror=finish;
-      document.head.append(script);
-    });
-  }finally{URL.revokeObjectURL(url);}
+function loadEditorLibrary(){
+  return new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src=editorAsset;
+    script.integrity=editorIntegrity;
+    const timeout=setTimeout(finish,15000);
+    function finish(){
+      clearTimeout(timeout);
+      script.onload=script.onerror=null;
+      script.remove();
+      if(typeof window.FilerobotImageEditor==='function')resolve(window.FilerobotImageEditor);
+      else reject(Error('Editor library unavailable'));
+    }
+    script.onload=script.onerror=finish;
+    document.head.append(script);
+  });
 }
 
 function library(){

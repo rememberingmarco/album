@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {cpSync,mkdtempSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
+import {cpSync,existsSync,mkdtempSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -26,7 +26,8 @@ export async function startIsolatedPortal(port=8787,prepare){
     cpSync(join(root,'src'),join(temp,'src'),{recursive:true});
     cpSync(join(root,'public'),join(temp,'public'),{recursive:true});
     symlinkSync(join(root,'node_modules'),join(temp,'node_modules'),'dir');
-    const main=prepare?.({temp,password})||'src/worker.js';
+    const fallback=existsSync(join(temp,'src/editor-vendor.generated.js'))?'src/edge.js':'src/worker.js';
+    const main=prepare?.({temp,password})||fallback;
     writeFileSync(join(temp,'wrangler.jsonc'),JSON.stringify({
       name:'marco-isolated-qa',main,compatibility_date:'2026-12-01',
       assets:{directory:'./public',binding:'ASSETS',run_worker_first:true,html_handling:'none'},

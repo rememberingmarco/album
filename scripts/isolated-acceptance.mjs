@@ -4,6 +4,7 @@ import {readFileSync,cpSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import {captureDateImages} from '../test/fixtures/capture-date-images.mjs';
+import {editorAsset,editorIntegrity} from '../public/editor-library-resource.js';
 import {startIsolatedPortal} from './isolated-portal.mjs';
 
 const safari=process.argv.includes('--webkit');
@@ -405,12 +406,9 @@ try{
      }
      return route.continue();
    });
-   let editorFetches=0,vendorAsset;
-   await editorPage.route('**/vendor/filerobot-image-editor.min.js?*',route=>{
-     // Native script subresources can lose Basic credentials. Simulate that
-     // plus a transient failure of the signed-in fetch.
-     if(route.request().resourceType()==='script')return route.fulfill({status:401});
-     vendorAsset=route.request().url();
+   let editorFetches=0;
+   await editorPage.route('**'+editorAsset,route=>{
+     assert.equal(route.request().resourceType(),'script');
      if(++editorFetches===1)return route.fulfill({status:503});
      return route.continue();
    });
@@ -423,9 +421,15 @@ try{
    await editorPage.getByRole('button',{name:'Retry opening editor',exact:true}).click();
    await editorPage.getByText('Changes are saved as a separate copy.',{exact:false}).waitFor();
    assert.equal(editorFetches,2);
-   assert.match((await fetch(vendorAsset,{headers:auth})).headers.get('Cache-Control'),/^private, max-age=86400/);
-   assert.equal((await fetch(vendorAsset)).status,401);
-   console.log('PASS: editor opens with a verified signed-in bundle after a transient failure, even when native script requests are denied.');
+   const vendor=await fetch(origin+editorAsset);
+   assert.equal(vendor.status,200);
+   assert.match(vendor.headers.get('Cache-Control'),/^public, max-age=31536000, immutable$/);
+   const scriptBytes=await vendor.arrayBuffer();
+   const digest=Buffer.from(await crypto.subtle.digest('SHA-256',scriptBytes)).toString('base64');
+   assert.equal('sha256-'+digest,editorIntegrity);
+   assert.equal((await fetch(origin+'/family-photo-editor.html')).status,401);
+   assert.equal((await fetch(origin+'/api/family/media/'+file.id)).status,401);
+   console.log('PASS: the editor loads its pinned script natively after a transient failure while the editor page and photos stay private.');
    await editorPage.locator('.FIE_rotate-tool-button').click();
    const slider=editorPage.locator('.FIE_rotate-slider input[type=range]');
    const undo=editorPage.locator('button[title="Undo last operation"]');

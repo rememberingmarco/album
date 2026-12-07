@@ -5,6 +5,8 @@ import './prepare-photo-editor.mjs';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {editorAsset,editorDigest} from '../public/editor-library-resource.js';
 
 const account=process.env.CLOUDFLARE_ACCOUNT_ID;
 const token=process.env.CLOUDFLARE_API_TOKEN;
@@ -120,6 +122,11 @@ for(let attempt=0;attempt<8;attempt++){
 }
 assert.equal(decoderLicense.status,200);
 assert.match(await decoderLicense.text(),/GNU LESSER GENERAL PUBLIC LICENSE/);
+const publishedEditor=await fetch(custom+editorAsset,{signal:AbortSignal.timeout(15000)});
+assert.equal(publishedEditor.status,200,'The live pinned editor bundle must be served.');
+assert.match(publishedEditor.headers.get('content-type')||'',/^application\/javascript/);
+assert.equal(createHash('sha256').update(Buffer.from(await publishedEditor.arrayBuffer())).digest('hex'),editorDigest);
+console.log('Live editor code matches the pinned bytes.');
 const privatePreview=await fetch(custom+'/api/family/media/synthetic-id?preview=1',{redirect:'manual'});
 assert.equal(privatePreview.status,401);
 const publicPreview=await fetch(custom+'/memorial-photo/synthetic-id',{redirect:'manual'});
