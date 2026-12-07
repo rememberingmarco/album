@@ -48,6 +48,7 @@ function json(body,status=200) { return response(JSON.stringify(body),status,{'C
 class Problem extends Error { constructor(code,status=400) { super(code); this.code=code; this.status=status; } }
 function requireThat(test,code,status=400){if(!test)throw new Problem(code,status);}
 const now=()=>Date.now();
+const databaseDailyLimit=error=>/exceeded D1's free tier daily row (read|write) limit/i.test(String(error?.message));
 const db=(env,sql,...args)=>env.DB.prepare(sql).bind(...args);
 const first=(env,sql,...args)=>db(env,sql,...args).first();
 const all=async(env,sql,...args)=>(await db(env,sql,...args).all()).results;
@@ -101,15 +102,20 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS montage_soundtrack (album_id TEXT PRIMARY KEY REFERENCES family_albums(id) ON DELETE CASCADE, note TEXT NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS montage_order (album_id TEXT NOT NULL, item_id TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(album_id,item_id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_covers (album_id TEXT PRIMARY KEY, file_id TEXT NOT NULL, FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS archive_migrations (name TEXT PRIMARY KEY)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_album_files (album_id TEXT NOT NULL, file_id TEXT NOT NULL, PRIMARY KEY(album_id,file_id), FOREIGN KEY(album_id) REFERENCES family_albums(id), FOREIGN KEY(file_id) REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_contributions (submission_id TEXT PRIMARY KEY REFERENCES submissions(id), kind TEXT NOT NULL CHECK(kind IN ('memory','story')), hidden INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS family_public_photos (file_id TEXT PRIMARY KEY REFERENCES files(id))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_curation (album_id TEXT NOT NULL REFERENCES family_albums(id), file_id TEXT NOT NULL REFERENCES files(id), hidden INTEGER NOT NULL DEFAULT 0, listed INTEGER NOT NULL DEFAULT 0, pin INTEGER, PRIMARY KEY(album_id,file_id))"),
     db(env,"INSERT OR IGNORE INTO family_albums(id,parent_id,name,created) VALUES(?,NULL,'Homepage Memories',0),(?,NULL,?,0)",MEMORIES,ARTWORK,"Marco's Art"),
     db(env,"UPDATE family_albums SET name='Homepage Memories' WHERE id=? AND name='Memories'",MEMORIES),
-    db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE f.state='complete' AND s.status IN ('submitted','partial') AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%')",MEMORIES),
+    db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE NOT EXISTS(SELECT 1 FROM archive_migrations WHERE name='homepage-album-v1') AND f.state='complete' AND s.status IN ('submitted','partial') AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%')",MEMORIES),
+    env.DB.prepare("INSERT OR IGNORE INTO archive_migrations VALUES ('homepage-album-v1')"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS admission_network_time ON admission(network,created)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS files_submission ON files(submission_id)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_recent ON submissions(created DESC,id DESC)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS photo_edits_original ON photo_edits(original_id)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS memory_fingerprints_digest ON memory_fingerprints(digest)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_updated ON submissions(status,updated)")
   ]).catch(e=>{schema=undefined;throw e;});
   await schema;
@@ -1695,7 +1701,10 @@ async function cleanup(env){
         await env.DB.batch([db(env,'DELETE FROM parts WHERE file_id=?',f.id),db(env,"UPDATE files SET state='abandoned' WHERE id=?",f.id)]);
       }catch{continue;}
     }
-    await run(env,"UPDATE submissions SET status='partial',reserved=(SELECT COALESCE(SUM(size),0) FROM files WHERE submission_id=? AND state='complete'),updated=? WHERE id=? AND NOT EXISTS(SELECT 1 FROM files WHERE submission_id=? AND state='pending')",s.id,now(),s.id,s.id);
+    await env.DB.batch([
+      db(env,"UPDATE submissions SET status='partial',reserved=(SELECT COALESCE(SUM(size),0) FROM files WHERE submission_id=? AND state='complete'),updated=? WHERE id=? AND NOT EXISTS(SELECT 1 FROM files WHERE submission_id=? AND state='pending')",s.id,now(),s.id,s.id),
+      db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE s.id=? AND s.status='partial' AND f.state='complete' AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%')",MEMORIES,s.id)
+    ]);
   }
 }
 export default {
@@ -1743,7 +1752,9 @@ export default {
               }else draft={...emptyMemorial(),youtube:draft.youtube,music:draft.music};
             }
             content=await memorialCollections(env,draft);
-          }catch{/* The homepage and contribution controls remain available during a database interruption. */}
+          }catch(error){
+            if(databaseDailyLimit(error))content={databaseUnavailable:true};
+          }
           return response(renderMemorial(html,draft,allowed,content),200,headers);
         }
       }
@@ -1752,6 +1763,16 @@ export default {
         if(!family){
           requireThat(configured(env),'not_ready',503);
           requireThat(req.headers.get('Origin')===url.origin,'unauthorized',403);
+        }
+        if(p==='/api/family'&&req.method==='GET'){
+          // Existing archives only need a read. Bootstrap a fresh database on
+          // demand without tying every cold family visit to the migration batch.
+          try{return await familyList(env,url);}
+          catch(error){
+            if(!/no such table/i.test(String(error?.message)))throw error;
+            await ready(env);
+            return await familyList(env,url);
+          }
         }
         await ready(env);
         if(p==='/api/ticket'&&req.method==='POST')return await ticket(req,env);
@@ -1763,7 +1784,7 @@ export default {
         if(p==='/api/family/memorial-curation')return await memorialCuration(req,env,url);
         if(p==='/api/finish'&&req.method==='POST')return await finish(req,env);
         if(p==='/api/family/semantic-search')return await semanticSearch(req,env,url);
-        if(p==='/api/family'&&req.method==='GET')return await familyList(env,url);
+
         if(p==='/api/family/index-status'&&req.method==='GET')return json({enabled:productionIndexingEnabled(env),providerConnected:typeof env.AI?.run==='function',automaticProcessing:productionIndexingEnabled(env),productionDailyBudget:productionBudget(env),acceptancePassed:env.MEMORY_AI_ACCEPTANCE_PASSED==='true'});
         if(p==='/api/family/import-organize')return await importOrganize(req,env,url);
         if(p==='/api/family/import'&&req.method==='POST'){requireThat(req.headers.get('Origin')===url.origin,'unauthorized',403);return await start(req,env,true);}
@@ -1810,7 +1831,15 @@ export default {
         .replace("script-src 'self'","script-src 'self' blob:")
         .replace("style-src 'self'","style-src 'self' 'unsafe-inline'"));
       return new Response(asset.body,{status:asset.status,headers});
-    }catch(e){return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);}
+    }catch(e){
+      if(databaseDailyLimit(e)){
+        const seconds=Math.ceil((86400000-Date.now()%86400000)/1000);
+        return response(JSON.stringify({error:'database_daily_limit'}),503,{
+          'Content-Type':'application/json; charset=utf-8','Retry-After':String(seconds)
+        });
+      }
+      return e instanceof Problem?json({error:e.code},e.status):json({error:'try_again'},500);
+    }
   },
   async scheduled(controller,env,ctx){if(controller.cron==='0 4 * * *')ctx.waitUntil(cleanup(env));ctx.waitUntil(recoverPhotoPreviews(env));ctx.waitUntil(recoverPhotoPreviews(env,'memorial_display_assets'));ctx.waitUntil(indexCameraDates(env));ctx.waitUntil(indexDuplicatePhotos(env));ctx.waitUntil(preparePublicEditedPreviews(env));ctx.waitUntil((async()=>{await scheduledVisualIndex(env);await indexSemanticCaptions(env);})());}
 };

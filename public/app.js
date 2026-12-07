@@ -28,6 +28,8 @@ Object.assign(copy.en,{
   artwork:'Marco’s art',playlist:'Playlist',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
   mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
   close:'Close',previous:'Previous',next:'Next',watchMontage:'Watch on YouTube',thanksSub:'Thank you for sharing a little piece of Marco.',
+  memorialUnavailable:'Shared memories and uploads are temporarily unavailable.',
+  database_daily_limit:'Sharing is temporarily unavailable. Please try again later.',
   preparingMedia:'Your files are saved. Keep this page open while we prepare them for the memorial.',mediaPending:'Your originals were received. Some photos or videos still need a display copy.'
 });
 Object.assign(copy.es,{
@@ -38,6 +40,8 @@ Object.assign(copy.es,{
   artwork:'El arte de Marco',playlist:'Lista de reproducción',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
   mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
   close:'Cerrar',previous:'Anterior',next:'Siguiente',watchMontage:'Ver en YouTube',thanksSub:'Gracias por compartir un pedacito de Marco.',
+  memorialUnavailable:'Los recuerdos compartidos y las cargas no están disponibles por ahora.',
+  database_daily_limit:'Por ahora no se pueden compartir recuerdos. Inténtalo más tarde.',
   preparingMedia:'Tus archivos se guardaron. Deja esta página abierta mientras los preparamos para el memorial.',mediaPending:'Recibimos tus archivos originales. Algunas fotos o videos aún necesitan una copia para mostrarse.'
 });
 Object.assign(copy.en,{
@@ -269,7 +273,12 @@ async function setup(){
     if(generation!==setupGeneration)return;
     challenge=result.ticket;verifyState('ready');
     verifyTimer=setTimeout(()=>{if(!busy&&!session)setup();},45*60*1000);
-  }catch{if(generation===setupGeneration)verifyState('failed');}
+  }catch(error){
+    if(generation===setupGeneration){
+      if(error.message==='database_daily_limit')setStatus(error.message);
+      verifyState('failed');
+    }
+  }
 }
 async function makeFamilyPhotoRendition(file){
   let timeout;

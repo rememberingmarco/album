@@ -18,6 +18,7 @@ export default {
     const started = Date.now();
     const listing = await familyList(env, new URL('https://marcoforever.com/api/family'));
     const listingBytes = (await listing.arrayBuffer()).byteLength;
+    const archiveCount=await env.DB.prepare("SELECT COUNT(*) AS completed FROM files WHERE state='complete'").first();
     const listingMs = Date.now() - started;
     const {results: sample} = await env.DB.prepare(
       "SELECT f.id,f.object_key,f.size FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND f.mime='image/jpeg' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id LIMIT 4"
@@ -45,6 +46,6 @@ export default {
       }
       checks.push(check);
     }
-    return Response.json({listingMs,listingBytes,checks});
+    return Response.json({listingStatus:listing.status,listingMs,listingBytes,completedFiles:archiveCount.completed,checks});
   }
 };

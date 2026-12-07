@@ -86,14 +86,15 @@ export function storyCard({story,name}){
   return '<article class="memorial-story"><p class="story">'+esc(story)+'</p>'+(name?'<cite>'+esc(name)+'</cite>':'')+'</article>';
 }
 
-export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwork=[]}={}){
+export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwork=[],databaseUnavailable=false}={}){
   const video=youtubeId(d.youtube);
   const image=d.shareImage&&allowed.has(d.shareImage)?'https://marcoforever.com/memorial-photo/'+encodeURIComponent(d.shareImage):'';
   const fragments={
     cover:photo(allowed,d.cover,'memorial-cover crop-'+d.coverPosition,'',d.frames?.cover),
     biography:d.biography?'<p class="memorial-bio">'+esc(d.biography)+'</p>':'',
     montage:video?'<section class="memorial-section" id="montage"><iframe class="memorial-video" title="Memorial montage" src="https://www.youtube-nocookie.com/embed/'+video+'" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe><a data-t="watchMontage" href="https://www.youtube.com/watch?v='+video+'">Watch on YouTube</a></section>':'',
-    memories:gallery('memories','memories','Memories',memories),
+    memories:databaseUnavailable?'<p role="status" data-t="memorialUnavailable">Shared memories and uploads are temporarily unavailable.</p>':
+      gallery('memories','memories','Memories',memories),
     stories:stories.length?'<section class="memorial-section" id="stories"><h2 data-t="stories">Stories</h2>'+stories.map(storyCard).join('')+'</section>':'',
     artwork:gallery('artwork','artwork','Marco’s art',artwork),
     playlist:d.music.length?'<section class="memorial-section" id="playlist"><h2 data-t="playlist">Playlist</h2>'+d.music.map(item=>{

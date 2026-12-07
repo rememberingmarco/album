@@ -18,13 +18,21 @@ const sourceLimit=128*1024*1024;
 const videoFormats={'video/mp4':'mov','video/quicktime':'mov','video/3gpp':'mov',
   'video/webm':'matroska','video/mpeg':'mpeg','video/x-msvideo':'avi'};
 
+function deferQuota(details){
+  if(!process.argv[2]&&/exceeded D1's free tier daily row (read|write) limit/i.test(details)){
+    console.log('Rendition backfill deferred because Cloudflare D1 reached its daily limit.');
+    process.exit(0);
+  }
+}
 async function request(path,options={}){
   const response=await fetch(api+path,{...options,headers:{...options.headers,Authorization:'Bearer '+token},signal:AbortSignal.timeout(45000)});
+  if(!response.ok)deferQuota(await response.clone().text());
   assert.ok(response.ok,'Archive request failed with HTTP '+response.status);
   return response;
 }
 async function json(path,options){
   const body=await (await request(path,options)).json();
+  if(!body.success)deferQuota(JSON.stringify(body.errors));
   assert.ok(body.success,'Archive request failed');
   return body.result;
 }
@@ -35,6 +43,7 @@ async function sql(statement,params=[]){
   const [result]=await json('/d1/database/'+database.uuid+'/query',{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sql:statement,params})
   });
+  if(!result.success)deferQuota(JSON.stringify(result));
   assert.ok(result.success,'Archive query failed');
   return result;
 }

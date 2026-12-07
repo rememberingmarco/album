@@ -416,7 +416,16 @@ try{
     archiveOriginalRequests++;
     return route.abort('failed');
   });
+  let failedListings=0;
+  await archiveAfterUpload.route('**/api/family?*',async route=>{
+    if(failedListings++<2)return route.fulfill({status:503,body:'Archive temporarily unavailable'});
+    return route.continue();
+  });
   await archiveAfterUpload.goto(origin+'/family?lang=en');
+  const retryArchive=archiveAfterUpload.getByRole('button',{name:'Try again',exact:true});
+  await retryArchive.waitFor({state:'visible'});
+  assert.equal(failedListings,2);
+  await retryArchive.click();
   const uploadedTile=archiveAfterUpload.locator('[data-memory-id="'+publicPhoto.id+'"]');
   await uploadedTile.scrollIntoViewIfNeeded();
   await archiveAfterUpload.waitForFunction(id=>{
