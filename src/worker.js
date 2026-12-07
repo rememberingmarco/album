@@ -7,7 +7,7 @@ import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, MAX_VIDEO_THUMBNAIL_BYTES, ORIGIN
 import {originalPhotoEvidence,quickTimeCaptureEvidence} from './photo-metadata.js';
 import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors,serializeVector} from './semantic-search.js';
 import {DEFAULT_PUBLIC_MEMORY,FAMILY_PUBLIC_PHOTO} from './memorial-eligibility.js';
-import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial,playlistEmbed,youtubeId} from './memorial.js';
+import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial,renderFamilyUpload,playlistEmbed,youtubeId} from './memorial.js';
 import {eligibleImage,describeImage,suggestPhotoDate,captionTopics,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories,searchWords} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
@@ -1692,7 +1692,7 @@ export default {
         });
         if(p==='/vendor/FILEROBOT-LICENSE.txt')return response(head?null:editor.license,200,{'Content-Type':'text/plain; charset=utf-8'});
       }
-      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-language.js'||p==='/family-location-suggestions.js'||p==='/family-style.css'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-tools.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
+      const family=p==='/family/add'||p==='/api/family/upload-config'||p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-language.js'||p==='/family-location-suggestions.js'||p==='/family-style.css'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-tools.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p.startsWith('/memorial-photo/')&&['GET','HEAD'].includes(req.method)){await ready(env);return await publicMemorialPhoto(req,env,p.split('/').pop());}
       if(['GET','HEAD'].includes(req.method)){
@@ -1700,6 +1700,12 @@ export default {
           return response(null,302,{Location:'/'+url.search+(p.startsWith('/contribute')?'#contribute':'')});
         const display=p.match(/^\/memorial-media\/([^/]+)\/([^/]+)$/);
         if(display){await ready(env);return await publicMemorialMedia(req,env,display[1],display[2]);}
+        if(p==='/family/add'){
+          const template=await env.ASSETS.fetch(new Request(new URL('/index.html',url.origin),{method:req.method}));
+          const headers={'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy']
+            .replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'")};
+          return response(req.method==='HEAD'||!template.ok?null:renderFamilyUpload(await template.text()),template.status,headers);
+        }
         if(p==='/'){
           const template=await env.ASSETS.fetch(new Request(new URL('/index.html',url.origin),{method:req.method}));
           const headers={'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy']
@@ -1722,7 +1728,7 @@ export default {
           return response(renderMemorial(html,draft,allowed,content),200,headers);
         }
       }
-      if(p==='/api/config'&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,storageBudgetBytes:CAP,manifestBatchSize:MAX_FILES,mediaContext:true,peopleContext:true});
+      if((p==='/api/config'||p==='/api/family/upload-config')&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,storageBudgetBytes:CAP,manifestBatchSize:MAX_FILES,mediaContext:true,peopleContext:true});
       if(p.startsWith('/api/')){
         if(!family){
           requireThat(configured(env),'not_ready',503);

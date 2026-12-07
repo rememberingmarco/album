@@ -152,6 +152,7 @@ const spanish = {
   "Holidays": "Días festivos",
   "Horizontal position": "Posición horizontal",
   "Import interrupted: ": "No pudimos terminar: ",
+  "Upload a folder": "Subir una carpeta",
   "Import memories": "Guardar recuerdos",
   "Import progress changed in another tab. Reload this page to recover the latest progress.": "El progreso cambió en otra pestaña. Vuelve a cargar esta página para continuar desde allí.",
   "Inside album": "Dentro del álbum",

@@ -120,7 +120,7 @@ try{
   // The family editor must paint its signed-in thumbnails without native public image requests.
   await editor.route('**/memorial-media/marco-memories/**',route=>
     route.request().resourceType()==='image'?route.abort():route.continue());
-  editor.on('pageerror',error=>failures.push(error.message));
+  editor.on('pageerror',error=>failures.push('Memorial editor: '+error.message));
   await editor.goto(origin+'/family');
   await editor.getByRole('link',{name:'Homepage Memories',exact:true}).click();
   assert.equal(new URL(editor.url()).hash,'#homepage-memories');
@@ -287,22 +287,52 @@ try{
   await gallery.getByRole('button',{name:'Cerrar',exact:true}).click();
   console.log('PASS: responsive gallery limits, See all window, Photos and Videos filters, captions and return focus');
   const importer=await familyContext.newPage();
-  importer.on('pageerror',error=>failures.push(error.message));
-  await importer.goto(origin+'/family-import.html');
-  await importer.locator('#files').setInputFiles(['default-public.png','deselected-private.png'].map(name=>({
+  importer.on('pageerror',error=>failures.push('Family upload: '+error.message));
+  assert.equal((await request('/family/add')).status,401);
+  assert.equal((await request('/api/family/upload-config')).status,401);
+  assert.equal(await familyGallery.locator('a.family-add').getAttribute('href'),'/family/add');
+  await importer.goto(origin+'/family/add');
+  assert.equal(new URL(importer.url()).pathname,'/family/add');
+  assert.equal(await importer.locator('#folder').count(),0);
+  assert.equal(await importer.locator('#photos').getAttribute('multiple'),'');
+  const saveButton=importer.locator('#submit');
+  try{
+    await importer.waitForFunction(()=>!document.getElementById('submit')?.disabled,{},{timeout:10000});
+    await importer.locator('#es').click();
+    await importer.waitForFunction(()=>document.documentElement.lang==='es');
+    assert.equal(await saveButton.textContent(),'Guardar recuerdos');
+    await importer.locator('#en').click();
+    await importer.waitForFunction(()=>document.documentElement.lang==='en');
+  }catch(error){
+    throw Error('Family upload setup: '+JSON.stringify(await importer.evaluate(()=>({
+      lang:document.documentElement.lang,open:document.getElementById('contribute')?.open,
+      submit:document.getElementById('submit')?.textContent,status:document.getElementById('status')?.textContent,
+      verification:document.getElementById('verificationNotice')?.textContent
+    })))+'; browser errors: '+failures.join(', '),{cause:error});
+  }
+  await importer.locator('#photos').setInputFiles(['default-public.png','deselected-private.png'].map(name=>({
     name,mimeType:'image/png',buffer:png()
   })));
-  await importer.locator('#homepageSelection summary').click();
-  const keepPrivate=importer.getByRole('checkbox',{name:'deselected-private.png',exact:true});
-  assert.equal(await keepPrivate.isChecked(),true);
-  assert.equal(await importer.getByRole('checkbox',{name:'default-public.png',exact:true}).isChecked(),true);
-  await keepPrivate.uncheck();
+  const shareOptions=importer.getByRole('checkbox',{name:'Show on the homepage',exact:true});
+  assert.equal(await shareOptions.first().isChecked(),true);
+  assert.equal(await shareOptions.last().isChecked(),true);
+  await shareOptions.last().uncheck();
+  await importer.getByRole('textbox',{name:'Photo name (optional)',exact:true}).first().fill('Family picnic');
+  let partFailures=0;
+  await importer.route('**/api/part?*', async route=>{
+    if(partFailures++<3)await route.abort('failed');
+    else await route.continue();
+  });
   await importer.locator('#submit').click();
-  await importer.getByText('2 original files imported.',{exact:true}).waitFor();
+  await importer.getByRole('button',{name:'Try again',exact:true}).click();
+  await importer.getByText('Your memories are saved.',{exact:true}).waitFor();
+  await importer.unroute('**/api/part?*');
   const imports=(await parse(await curate())).items;
   const publicPhoto=imports.find(item=>item.name==='default-public.png');
   const privatePhoto=imports.find(item=>item.name==='deselected-private.png');
   assert.ok(publicPhoto?.eligible&&publicPhoto?.ready);
+  assert.equal(publicPhoto.display_name,'Family picnic');
+  assert.equal(imports.filter(item=>item.name==='default-public.png').length,1);
   assert.ok(privatePhoto&&!privatePhoto.eligible);
   const display=id=>'/memorial-media/'+memoryAlbum+'/'+id;
   assert.equal((await request(display(publicPhoto.id))).status,200);
@@ -310,7 +340,17 @@ try{
   await page.goto(origin+'/?lang=en&fixture=family-import');
   assert.ok((await galleryTiles()).some(tile=>tile.href===display(publicPhoto.id)));
   assert.ok(!(await galleryTiles()).some(tile=>tile.href===display(privatePhoto.id)));
-  console.log('PASS: family photos default to the homepage and deselected uploads stay private');
+  await importer.getByRole('button',{name:'Add another memory',exact:true}).click();
+  await importer.locator('#photos').setInputFiles({name:'family-original-only.png',mimeType:'image/png',buffer:png()});
+  await importer.route('**/api/public-rendition?*',route=>route.abort('failed'));
+  await importer.getByRole('button',{name:'Save memories',exact:true}).click();
+  await importer.getByText('Your memories are saved.',{exact:true}).waitFor();
+  await importer.locator('#mediaPending').waitFor({state:'visible'});
+  const savedOriginal=(await parse(await curate())).items.find(item=>item.name==='family-original-only.png');
+  assert.ok(savedOriginal?.eligible&&!savedOriginal.ready);
+  const original=await request('/api/family/media/'+savedOriginal.id,{headers:auth});
+  assert.deepEqual(Buffer.from(await original.arrayBuffer()),png());
+  console.log('PASS: shared family form, multipart retry, public defaults, private selection, and original preservation on display failure');
   assert.deepEqual(failures,[]);
   console.log('PASS: private artwork stays off the homepage until authorized, playlist embeds and fallback links');
 }finally{
