@@ -95,7 +95,8 @@ for(let attempt=0;attempt<12;attempt++){
       fetch(custom+'/',{cache:'no-store',signal:AbortSignal.timeout(8000)})
     ]);
     shareHtml=await sharePage.text();
-    const galleryReady=!shareHtml.includes('id="memories"')||shareHtml.includes('data-open-gallery="memories"');
+    const galleryReady=!shareHtml.includes('id="memories"')||
+      (shareHtml.includes('data-open-gallery="memories"')&&!shareHtml.match(/<section class="memorial-section" id="memories">([\s\S]*?)<template data-gallery-items>/)?.[1]?.includes('data-view="video"'));
     if(contributionLink.status===302&&sharePage.ok&&shareHtml.includes('id="add-story"')&&galleryReady)break;
   }catch{/* The custom domain can lag behind the newly deployed Worker. */}
   await new Promise(resolve=>setTimeout(resolve,2500));
@@ -108,7 +109,9 @@ assert.match(shareHtml,/<details class="contribution" id="add-story"><summary/);
 assert.match(shareHtml,/mailto:Marcoarango1986@gmail\.com/);
 assert.doesNotMatch(shareHtml,/id="consent"|Nothing you submit is displayed publicly/);
 if(shareHtml.includes('id="memories"')){
-  assert.match(shareHtml,/class="public-gallery gallery-preview"/);
+  const preview=shareHtml.match(/<section class="memorial-section" id="memories">([\s\S]*?)<template data-gallery-items>/)?.[1];
+  assert.ok(preview);
+  assert.doesNotMatch(preview,/data-view="video"/);
   assert.match(shareHtml,/data-open-gallery="memories"/);
   assert.match(shareHtml,/<template data-gallery-items>/);
 }

@@ -447,7 +447,7 @@ document.addEventListener('click',event=>{
   openedFrom=tile;
   const inGallery=galleryItems.contains(tile);
   tiles=inGallery?[...galleryItems.querySelectorAll('[data-view]:not([hidden])')]:
-    [...tile.closest('.memorial-section').querySelector('[data-gallery-items]').content.querySelectorAll('[data-view]')];
+    [...tile.closest('.memorial-section').querySelector('[data-gallery-items]').content.querySelectorAll('[data-view=image]')];
   const href=tile.getAttribute('href');
   close.dataset.t=inGallery?'backToGallery':'close';
   close.textContent=translate(close.dataset.t);

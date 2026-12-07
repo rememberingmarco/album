@@ -74,8 +74,9 @@ function galleryTile(item){
 
 function gallery(id,key,label,items){
   if(!items.length)return '';
+  const photos=items.filter(item=>item.mime.startsWith('image/'));
   return '<section class="memorial-section" id="'+id+'"><h2 data-t="'+key+'">'+label+'</h2>'+
-    '<div class="public-gallery gallery-preview">'+items.slice(0,8).map(galleryTile).join('')+'</div>'+
+    (photos.length?'<div class="public-gallery gallery-preview">'+photos.slice(0,8).map(galleryTile).join('')+'</div>':'')+
     '<button class="small-button gallery-more" type="button" data-open-gallery="'+key+'" data-t="viewAll">See all</button>'+
     '<template data-gallery-items>'+items.map(galleryTile).join('')+'</template></section>';
 }

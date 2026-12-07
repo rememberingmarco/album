@@ -1,0 +1,28 @@
+name: Publish owner-approved existing memorial photos
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-existing-memorial-photos.yml'
+permissions:
+  contents: read
+concurrency:
+  group: marco-memorial-existing-photos
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+      - name: Prepare and publish the existing photo collection
+        env:
+          CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/backfill-memorial-renditions.mjs --publish-existing-photos-before=2026-12-07T03:08:00Z
