@@ -23,7 +23,7 @@ export default {
       "SELECT f.id,f.object_key,f.size FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.state='complete' AND f.mime='image/jpeg' AND COALESCE(m.trashed,0)=0 ORDER BY s.created DESC,f.id LIMIT 4"
     ).all();
     const {results: edits} = await env.DB.prepare(
-      "SELECT f.id,f.object_key,f.size,CAST(p.state IS NOT NULL AS INTEGER) AS hasPreview FROM photo_edits e JOIN files f ON f.id=e.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0 ORDER BY e.created DESC LIMIT 8"
+      "SELECT f.id,f.object_key,f.size,CAST(p.state IS NOT NULL AS INTEGER) AS hasPreview FROM photo_edits e JOIN files f ON f.id=e.file_id LEFT JOIN family_memory_details m ON m.file_id=f.id LEFT JOIN photo_previews p ON p.file_id=f.id WHERE f.state='complete' AND COALESCE(m.trashed,0)=0 ORDER BY e.created DESC LIMIT 2"
     ).all();
     const results=[...edits.map(row=>({...row, edited:true})),...sample];
     const checks=[];

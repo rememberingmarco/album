@@ -43,8 +43,8 @@ jobs:
           npx --no-install wrangler dev --remote --config probe.wrangler.json --ip 127.0.0.1 --port 8792 > "$RUNNER_TEMP/marco-probe.log" 2>&1 &
           probe_pid=$!
           trap 'kill "$probe_pid" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 25); do
-            if curl -fsS --max-time 8 http://127.0.0.1:8792/probe > "$RUNNER_TEMP/marco-probe.json" && jq -e '.checks | length > 0' "$RUNNER_TEMP/marco-probe.json"; then
+          for attempt in $(seq 1 8); do
+            if curl -fsS --max-time 18 http://127.0.0.1:8792/probe > "$RUNNER_TEMP/marco-probe.json" && jq -e 'any(.checks[]; .edited) and all(.checks[] | select(.edited); .original.status == 200 and .original.bytes == .size and .thumbnail.status == 200 and .thumbnail.jpeg)' "$RUNNER_TEMP/marco-probe.json"; then
               jq -c . "$RUNNER_TEMP/marco-probe.json"
               exit 0
             fi
