@@ -15,9 +15,9 @@
 <meta name="twitter:title" content="Marco Arango | Siempre con Nosotros">
 <meta name="twitter:description" content="Comparte fotos, videos y recuerdos. Share photos, videos and memories.">
 <meta name="twitter:image" content="https://marcoforever.com/marco-preview.jpg"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script><script type="module" src="/memorial-framing.js"></script></head>
-<body><main class="page"><nav class="languages" aria-label="Language / Idioma"><button id="en" type="button" lang="en" aria-pressed="true">English</button><button id="es" type="button" lang="es" aria-pressed="false">Español</button></nav>
+<body><main class="page"><!-- upload-language --><nav class="languages" aria-label="Language / Idioma"><button id="en" type="button" lang="en" aria-pressed="true">English</button><button id="es" type="button" lang="es" aria-pressed="false">Español</button></nav><!-- /upload-language -->
 <header class="hero" id="hero"><!-- cover --><!-- portrait --><div class="portrait"><img src="/marco-preview.jpg" alt="Marco Arango" width="1536" height="807"></div><!-- /portrait --><p class="eyebrow" data-t="inMemory">IN LOVING MEMORY</p><h1><!-- title -->Marco Arango<!-- /title --></h1><!-- subtitle --><p class="tagline" data-t="tagline">A little piece of him, from all of us.</p><!-- /subtitle --><span class="heart" aria-hidden="true">♡</span><p class="intro" data-t="intro">Every photo, every laugh, every story. We all carry a little piece of Marco with us. Help us bring those memories together and celebrate the life he shared with us.</p><!-- biography --></header><!-- montage --><!-- memories -->
-<details class="contribution" id="contribute"><summary data-t="addMemory">Add a memory</summary>
+<!-- memory-upload --><details class="contribution" id="contribute"><summary data-t="addMemory">Add a memory</summary>
 <form id="memoryForm"><section class="choices" aria-label="Memories / Recuerdos">
 <label class="choice" for="photos"><span class="choice-icon" aria-hidden="true">▧</span><span><strong data-t="photo">Share photos &amp; videos</strong><small data-t="photoSub">The big moments and the little ones.</small></span><span class="plus" aria-hidden="true">+</span></label>
 <input class="visually-hidden" type="file" id="photos" accept="image/*,video/*" multiple>
@@ -28,7 +28,7 @@
 <label class="field" for="name" data-t="name">Your name (optional)</label><input class="name-input" id="name" type="text" autocomplete="name" maxlength="150" data-placeholder="namePlaceholder" placeholder="With love, from…">
 <div id="challenge"></div><p id="status" role="status" aria-live="polite"></p><progress id="progress" max="100" value="0" hidden></progress><button class="primary" id="submit" type="submit" disabled data-t="submit">Share a little piece of Marco ♡</button></form>
 <section id="thankYou" class="thanks" hidden><span class="heart">♡</span><h2 data-t="thanks">Thank you for remembering Marco.</h2><p data-t="thanksSub">Thank you for sharing a little piece of Marco.</p><p id="mediaPending" role="status" data-t="mediaPending" hidden></p><button class="small-button" id="again" data-t="again">Share another memory</button></section>
-</details>
+</details><!-- /memory-upload -->
 <!-- stories -->
 <details class="contribution" id="add-story"><summary data-t="addStory">Add a story</summary>
 <form id="storyForm">
