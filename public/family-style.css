@@ -154,14 +154,21 @@
 .import-photo-list label{display:flex;align-items:center;gap:.6rem;margin:0;padding:.4rem 0;overflow-wrap:anywhere}
 .import-photo-list input{width:auto;flex:none}
 
-.homepage-grid-modes,.homepage-card-controls{display:flex;gap:5px;flex-wrap:wrap}
+.homepage-grid-toolbar{position:sticky;top:0;z-index:3;background:#f3e3d9;padding:8px 0 9px;margin-bottom:10px;border-bottom:1px solid #ded3c5}
+.homepage-back{display:inline-block;margin-bottom:7px;color:#705842;text-underline-offset:3px;font-size:14px}
+.homepage-grid-modes,.homepage-grid-actions{display:flex;gap:5px;flex-wrap:wrap}
 .homepage-grid-modes [aria-pressed=true]{background:#705842;color:#fff;border-color:#705842}
-.homepage-curation-card{min-width:0;outline-offset:2px}
+.homepage-curation-card{min-width:0;position:relative;border-radius:9px}
+.homepage-curation-card.is-selected,.homepage-curation-card.drop-before,.homepage-curation-card.drop-after{outline:2px solid #876853;outline-offset:2px}
 .homepage-curation-card.is-dragging{opacity:.45}
-.homepage-curation-card.drop-before,.homepage-curation-card.drop-after{outline:2px solid #876853}
-.homepage-curation-name{margin:5px 0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.homepage-card-controls{margin-bottom:3px}
-.homepage-card-controls .small-button{padding:4px 6px;font-size:12px;min-height:30px}
-.homepage-drag{touch-action:none;cursor:grab}
+.homepage-select{width:100%;display:block;padding:0;border:0;background:transparent;text-align:left;color:inherit;font:inherit}
+.homepage-curation-name{display:block;margin:5px 0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.homepage-selected-name{font-size:14px;font-weight:650;overflow-wrap:anywhere;margin:0 0 6px}
+.homepage-grid-toolbar .meta{margin:6px 0 4px}
+.homepage-drag{position:absolute;top:4px;right:4px;min-width:38px;min-height:38px;padding:0;touch-action:none;cursor:grab}
 .homepage-drag:active{cursor:grabbing}
+.homepage-preview-message{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:5px;color:#705842}
 #homepage-memories .gallery-preview{margin-top:10px}
+
+#homepageOrderStatus:empty{display:none}
+#offHomepage{scroll-margin-top:10rem}

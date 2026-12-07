@@ -158,6 +158,7 @@ async function load(){try{const [data,media]=await Promise.all([api('memorial'),
 
 const homepageRequest=data=>api('memorial-curation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
 const homepageStatus=message=>{$('homepageStatus').textContent=t(message);};
+const collectionStatus=message=>{$('homepageOrderStatus').textContent=t(message);};
 function homepageButton(label,action){
   const button=node('button',t(label));
   button.type='button';
@@ -229,7 +230,7 @@ function curationRow(item,pins){
   row.append(details,buttons);
   return row;
 }
-let publicMemories=[],savingOrder=false,showingHomepagePreview=false;
+let publicMemories=[],savingOrder=false,showingHomepagePreview=false,selectedMemoryId=null,choosingDestination=false;
 const samePinGroup=(first,second)=>Boolean(first&&second&&(first.pin===null)===(second.pin===null));
 
 function publicMemoryTile(item){
@@ -245,53 +246,115 @@ function publicMemoryTile(item){
     tile.append(media,play);
   }else{
     media.alt=item.display_name||'';
-    media.loading='lazy';media.draggable=false;media.src=url;
-    if(item.frame)applyPhotoFrame(media,item.frame);
+    media.loading='lazy';media.draggable=false;
+    media.addEventListener('preview-unavailable',()=>{
+      tile.classList.add('preview-missing');
+      if(!tile.querySelector('.homepage-preview-message')){
+        const note=node('small',t('Preview unavailable'));note.className='homepage-preview-message';tile.append(note);
+      }
+    });
+    media.addEventListener('preview-loaded',()=>{
+      tile.classList.remove('preview-missing');
+      tile.querySelector('.homepage-preview-message')?.remove();
+    });
     tile.append(media);
+    previewImage(media,item.id,{thumbnail:true});
+    if(item.frame)applyPhotoFrame(media,item.frame);
   }
   return tile;
+}
+
+function memoryAction(item,action,label){
+  return homepageButton(label,async()=>{
+    try{
+      await homepageRequest({action,id:item.id,album:item.album});
+      await refreshHomepageCuration();
+      collectionStatus('Homepage updated.');
+    }catch{
+      collectionStatus('Unable to update the homepage. Try again.');
+    }
+  });
+}
+
+function updateHomepageSelection(){
+  const selected=publicMemories.find(item=>item.id===selectedMemoryId);
+  if(!selected){selectedMemoryId=null;choosingDestination=false;}
+  const active=selected&&!showingHomepagePreview;
+  const toolbar=$('selectedMemoryTools'),actions=$('selectedMemoryActions'),hint=$('arrangeHint');
+  toolbar.hidden=!active;
+  hint.hidden=showingHomepagePreview||!publicMemories.length;
+  hint.textContent=t(choosingDestination?'Tap where this memory should go. Pinned memories stay first.':
+    active?'Drag the selected memory or tap Move.':'Tap a memory to arrange it.');
+  actions.replaceChildren();
+  for(const card of $('homepageMemories').querySelectorAll('.homepage-curation-card')){
+    const current=active&&card.dataset.itemId===selectedMemoryId;
+    card.classList.toggle('is-selected',Boolean(current));
+    card.querySelector('.homepage-select').setAttribute('aria-pressed',String(Boolean(current)));
+    card.querySelector('.homepage-drag').hidden=!current||choosingDestination;
+  }
+  if(!active)return;
+  $('selectedMemoryName').textContent=selected.display_name||selected.name;
+  const index=publicMemories.indexOf(selected);
+  const canMove=samePinGroup(selected,publicMemories[index-1])||samePinGroup(selected,publicMemories[index+1]);
+  if(choosingDestination){
+    const cancel=homepageButton('Cancel move',()=>{choosingDestination=false;updateHomepageSelection();});
+    actions.append(cancel);
+    return;
+  }
+  if(canMove){
+    actions.append(homepageButton('Move',()=>{choosingDestination=true;updateHomepageSelection();}));
+    for(const [step,label,icon] of [[-1,'Move earlier','←'],[1,'Move later','→']]){
+      const neighbor=publicMemories[index+step];
+      const button=homepageButton(label,()=>moveHomepageItem(selected,neighbor,step>0));
+      button.setAttribute('aria-label',t(label));button.textContent=icon;button.disabled=!samePinGroup(selected,neighbor);
+      actions.append(button);
+    }
+  }
+  actions.append(
+    memoryAction(selected,selected.pin===null?'pin':'unpin',selected.pin===null?'Pin':'Unpin'),
+    memoryAction(selected,'hide','Hide from homepage'),
+    homepageButton('Done',()=>{selectedMemoryId=null;updateHomepageSelection();})
+  );
 }
 
 function renderHomepageGrid(){
   const grid=$('homepageMemories');
   $('arrangeMemories').setAttribute('aria-pressed',String(!showingHomepagePreview));
   $('previewMemories').setAttribute('aria-pressed',String(showingHomepagePreview));
-  $('arrangeHint').hidden=showingHomepagePreview||publicMemories.length<2;
   grid.classList.toggle('gallery-preview',showingHomepagePreview);
   if(showingHomepagePreview){
-    const tiles=publicMemories.filter(item=>item.mime.startsWith('image/')).slice(0,8).map(publicMemoryTile);
-    grid.replaceChildren(...tiles);
+    grid.replaceChildren(...publicMemories.filter(item=>item.mime.startsWith('image/')).slice(0,8).map(publicMemoryTile));
+    updateHomepageSelection();
     return;
   }
   grid.replaceChildren(...publicMemories.map((item,index)=>{
     const card=node('article');card.className='homepage-curation-card homepage-curation-row';card.dataset.itemId=item.id;
-    const tile=publicMemoryTile(item),name=node('p',item.display_name||item.name);
-    name.className='homepage-curation-name';name.title=name.textContent;
-    const controls=node('div');controls.className='homepage-card-controls';
+    const name=item.display_name||item.name;
+    const select=node('button');select.type='button';select.className='homepage-select';
+    select.setAttribute('aria-label',t('Select memory')+' · '+name);
+    const caption=node('span',name);caption.className='homepage-curation-name';
+    select.append(publicMemoryTile(item),caption);
+    select.onclick=()=>{
+      if(savingOrder)return;
+      if(choosingDestination){
+        const selected=publicMemories.find(photo=>photo.id===selectedMemoryId);
+        if(item===selected){choosingDestination=false;updateHomepageSelection();return;}
+        if(!samePinGroup(selected,item)){collectionStatus('Pinned memories stay first.');return;}
+        const after=publicMemories.indexOf(selected)<index;
+        choosingDestination=false;moveHomepageItem(selected,item,after);
+        return;
+      }
+      selectedMemoryId=selectedMemoryId===item.id?null:item.id;
+      updateHomepageSelection();
+    };
     const drag=node('button','↕');drag.type='button';drag.className='small-button homepage-drag';
-    drag.setAttribute('aria-label',t('Drag to move')+' · '+name.textContent);
+    drag.setAttribute('aria-label',t('Drag to move')+' · '+name);
     drag.disabled=!samePinGroup(publicMemories[index-1],item)&&!samePinGroup(publicMemories[index+1],item);
     drag.onpointerdown=event=>startHomepageDrag(event,item,card);
-    for(const [step,label,icon] of [[-1,'Move earlier','←'],[1,'Move later','→']]){
-      const neighbor=publicMemories[index+step];
-      const move=homepageButton(label,()=>moveHomepageItem(item,neighbor,step>0));
-      move.setAttribute('aria-label',t(label));move.textContent=icon;move.dataset.move=String(step);
-      move.disabled=!samePinGroup(item,neighbor);
-      controls.append(move);
-    }
-    controls.prepend(drag);
-    const actions=node('div');actions.className='homepage-card-controls';
-    for(const [label,action] of [[item.pin===null?'Pin':'Unpin',item.pin===null?'pin':'unpin'],['Hide from homepage','hide']]){
-      const button=homepageButton(label,async()=>{
-        await homepageRequest({action,id:item.id,album:item.album});
-        await refreshHomepageCuration();homepageStatus('Homepage updated.');
-      });
-      if(action==='hide'){button.textContent=t('Hide');button.setAttribute('aria-label',t(label));}
-      actions.append(button);
-    }
-    card.append(tile,name,controls,actions);
+    card.append(select,drag);
     return card;
   }));
+  updateHomepageSelection();
 }
 
 async function moveHomepageItem(item,target,after){
@@ -302,20 +365,19 @@ async function moveHomepageItem(item,target,after){
   if(items.every((id,index)=>id===expected[index]))return;
   savingOrder=true;
   $('homepageMemories').setAttribute('aria-busy','true');
-  const control=document.activeElement?.dataset.move;
+  selectedMemoryId=item.id;
   try{
     await homepageRequest({action:'arrange',expected,items});
     await refreshHomepageCuration();
-    homepageStatus('Homepage updated.');
+    collectionStatus('Order saved.');
   }catch{
     try{await refreshHomepageCuration();}catch{/* Leave the last rendered order available. */}
-    homepageStatus('Unable to update the homepage. Try again.');
+    collectionStatus('Unable to update the homepage. Try again.');
   }finally{
     savingOrder=false;
     $('homepageMemories').removeAttribute('aria-busy');
     const card=[...$('homepageMemories').children].find(node=>node.dataset.itemId===item.id);
-    const sameControl=control&&card?.querySelector('[data-move="'+control+'"]:not([disabled])');
-    (sameControl||card?.querySelector('button:not([disabled])'))?.focus({preventScroll:true});
+    card?.querySelector('.homepage-select')?.focus({preventScroll:true});
   }
 }
 
@@ -365,15 +427,20 @@ function startHomepageDrag(event,item,card){
   frame=requestAnimationFrame(scrollAndTarget);
 }
 
-$('arrangeMemories').onclick=()=>{showingHomepagePreview=false;renderHomepageGrid();};
-$('previewMemories').onclick=()=>{showingHomepagePreview=true;renderHomepageGrid();};
+$('arrangeMemories').onclick=()=>{showingHomepagePreview=false;choosingDestination=false;renderHomepageGrid();};
+$('previewMemories').onclick=()=>{showingHomepagePreview=true;choosingDestination=false;renderHomepageGrid();};
+$('findOffHomepage').onclick=()=>{
+  $('offHomepage').open=true;
+  $('offHomepage').scrollIntoView();
+  $('offHomepage').querySelector('summary').focus({preventScroll:true});
+};
 
 async function refreshHomepageCuration(loadSettings=false){
   const state=await api('memorial-curation');
   const homepage=state.items.filter(item=>item.album==='marco-memories');
   publicMemories=homepage.filter(item=>item.eligible&&item.ready&&!item.hidden);
   const offHomepage=homepage.filter(item=>!publicMemories.includes(item));
-  $('offHomepage').hidden=!offHomepage.length;
+  $('offHomepage').hidden=$('findOffHomepage').hidden=!offHomepage.length;
   $('offHomepageMemories').replaceChildren(...offHomepage.map(item=>curationRow(item,[])));
   renderHomepageGrid();
   const art=state.items.filter(item=>item.album==='marco-art');
