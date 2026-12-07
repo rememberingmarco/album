@@ -1,4 +1,4 @@
-import {MAX_PREVIEW_BYTES, MAX_VIDEO_THUMBNAIL_BYTES} from './photo-preview-policy.js';
+import {MAX_PHOTO_DETAIL_BYTES, MAX_PREVIEW_BYTES, MAX_VIDEO_THUMBNAIL_BYTES, PHOTO_DETAIL_EDGES} from './photo-preview-policy.js';
 
 const THUMBNAIL_EDGE = 480;
 
@@ -27,20 +27,29 @@ export async function decode(blob, decoderPath = '/vendor/heic-to.js') {
   }
 }
 
-export async function encodePreview(blob, compact = false, decoderPath = '/vendor/heic-to.js') {
+export function encodePreview(blob, compact = false, decoderPath = '/vendor/heic-to.js') {
+  return encodeJpeg(blob,decoderPath,compact?[THUMBNAIL_EDGE,320,240]:[2048,1536,1024],
+    compact?0.78:0.86,compact?MAX_VIDEO_THUMBNAIL_BYTES:MAX_PREVIEW_BYTES);
+}
+
+export function encodePhotoDetail(blob, decoderPath = '/vendor/heic-to.js') {
+  return encodeJpeg(blob,decoderPath,PHOTO_DETAIL_EDGES,0.92,MAX_PHOTO_DETAIL_BYTES);
+}
+
+async function encodeJpeg(blob,decoderPath,edges,quality,maxBytes) {
   const {image, width, height, release} = await decode(blob, decoderPath);
   const canvas = document.createElement('canvas');
   try {
     const context = canvas.getContext('2d', {alpha: false});
-    for (const edge of compact ? [THUMBNAIL_EDGE, 320, 240] : [2048, 1536, 1024]) {
+    for (const edge of edges) {
       const scale = Math.min(1, edge / Math.max(width, height));
       canvas.width = Math.max(1, Math.round(width * scale));
       canvas.height = Math.max(1, Math.round(height * scale));
       context.fillStyle = '#fff';
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const preview = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', compact ? 0.78 : 0.86));
-      if (preview?.size && preview.size <= (compact ? MAX_VIDEO_THUMBNAIL_BYTES : MAX_PREVIEW_BYTES)) return preview;
+      const preview = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (preview?.size && preview.size <= maxBytes) return preview;
     }
     throw Error('Unable to encode a compatible preview');
   } finally {

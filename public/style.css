@@ -87,3 +87,7 @@ body:has(.public-gallery-dialog[open],.memorial-gallery-dialog[open]){overflow:h
 .file-heading span{overflow-wrap:anywhere;padding-top:8px}
 .file-heading button{min-height:44px;padding:5px;flex:none}
 .upload-file-info .upload-photo-name{margin:0}
+
+.gallery-viewer-stage{overflow:auto;max-height:72dvh}
+.gallery-viewer-stage.is-zoomed img{width:auto;height:auto;max-width:none;max-height:none}
+.memorial-gallery-dialog .gallery-viewer-stage+button{margin-top:8px}

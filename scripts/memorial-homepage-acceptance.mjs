@@ -22,7 +22,7 @@ const parse=async response=>{
 
 let browser;
 try{
-  execFileSync('ffmpeg',['-y','-f','lavfi','-i','color=c=blue:s=160x120:d=1','-frames:v','1','-threads','1',image],{stdio:'ignore'});
+  execFileSync('ffmpeg',['-y','-f','lavfi','-i','color=c=blue:s=1200x900:d=1','-frames:v','1','-threads','1',image],{stdio:'ignore'});
   execFileSync('ffmpeg',['-y','-f','lavfi','-i','color=c=red:s=160x120:d=1','-frames:v','1','-threads','1',secondPhoto],{stdio:'ignore'});
   execFileSync('ffmpeg',['-y','-f','lavfi','-i','testsrc=size=160x120:rate=15','-t','1','-c:v','libx264','-pix_fmt','yuv420p',
     '-metadata','comment=PRIVATE ORIGINAL METADATA',video],{stdio:'ignore'});
@@ -33,6 +33,12 @@ try{
   const page=await publicContext.newPage();
   const failures=[];
   page.on('pageerror',error=>failures.push(error.message));
+  const detailLoads=[];
+  page.on('request',request=>{
+    if(request.method()==='GET'&&new URL(request.url()).searchParams.get('view')==='detail'){
+      detailLoads.push(new URL(request.url()).pathname);
+    }
+  });
   await page.route(/https:\/\/(www\.youtube-nocookie\.com|open\.spotify\.com)\//,route=>route.fulfill({body:'Embedded provider fixture'}));
   await page.goto(origin+'/contribute?lang=es');
   assert.equal(new URL(page.url()).hash,'#contribute');
@@ -152,8 +158,14 @@ try{
   const range=await request(videoUrl,{headers:{Range:'bytes=0-19'}});
   assert.equal(range.status,206);
   assert.equal((await range.arrayBuffer()).byteLength,20);
+  assert.equal(detailLoads.length,0,'The homepage grid must not request high-resolution photos');
+  assert.ok(await page.locator('#memories .gallery-preview img').evaluate(img=>Math.max(img.naturalWidth,img.naturalHeight)<=480));
   await page.locator('#memories [data-view=image]').click();
-  await page.locator('dialog[open] img').waitFor({state:'visible'});
+  await page.waitForFunction(()=>document.querySelector('.memorial-gallery-dialog[open] img')?.naturalWidth===1200);
+  assert.deepEqual(detailLoads,[photoUrl]);
+  await page.getByRole('button',{name:'Actual size',exact:true}).click();
+  assert.equal(await page.locator('.gallery-viewer-stage.is-zoomed').count(),1);
+  await page.getByRole('button',{name:'Fit photo',exact:true}).click();
   assert.equal(await page.locator('dialog[open] .viewer-caption').innerText(),'Marco at the picnic <3');
   assert.equal(await page.locator('dialog[open] .viewer-photo-title').innerText(),photoName);
   await page.getByRole('button',{name:'Close'}).click();
@@ -260,7 +272,11 @@ try{
   await controls.getByRole('button',{name:'Hide from homepage'}).click();
   await editor.getByRole('button',{name:'Off the homepage',exact:true}).click();
   await photoRow.getByRole('button',{name:'Restore to homepage'}).waitFor();
-  for(const method of ['GET','HEAD'])assert.equal((await request(photoUrl,{method,headers:{'If-None-Match':etag}})).status,404);
+  for(const method of ['GET','HEAD']){
+    for(const format of ['', '?view=thumb','?view=detail']){
+      assert.equal((await request(photoUrl+format,{method,headers:{'If-None-Match':etag}})).status,404);
+    }
+  }
   await page.goto(origin+'/?lang=en&fixture=update-2');
   assert.equal((await galleryTiles()).length,1);
   assert.equal(await page.locator('#memories .gallery-preview').count(),0);
@@ -325,6 +341,7 @@ try{
 
   const seeAll=page.locator('#memories').getByRole('button',{name:'See all',exact:true});
   await page.locator('.public-gallery-dialog').evaluate(dialog=>{dialog.style.maxHeight='190px';});
+  const beforeGallery=detailLoads.length;
   await seeAll.click();
   const gallery=page.locator('.public-gallery-dialog[open]');
   assert.equal(await gallery.locator('[data-view]:visible').count(),10);
@@ -342,6 +359,18 @@ try{
   await gallery.evaluate(dialog=>{dialog.style.maxHeight='';dialog.scrollTop=0;});
   assert.equal(await gallery.locator('[data-view=image]:visible').count(),9);
   assert.equal(await gallery.locator('[data-view=video]:visible').count(),0);
+  assert.equal(detailLoads.length,beforeGallery);
+  const photos=gallery.locator('[data-view=image]:visible');
+  const openingPhoto=await photos.first().getAttribute('href');
+  const nextPhoto=await photos.nth(1).getAttribute('href');
+  await photos.first().click();
+  await page.waitForFunction(()=>document.querySelector('.memorial-gallery-dialog[open] img')?.naturalWidth===1200);
+  await page.getByRole('button',{name:'Next',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.memorial-gallery-dialog[open] img')?.naturalWidth===1200);
+  await page.getByRole('button',{name:'Previous',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.memorial-gallery-dialog[open] img')?.naturalWidth===1200);
+  assert.deepEqual(detailLoads.slice(beforeGallery),[openingPhoto,nextPhoto,openingPhoto]);
+  await page.getByRole('button',{name:'Back to gallery',exact:true}).click();
   await gallery.getByRole('button',{name:'Videos',exact:true}).click();
   assert.equal(await gallery.locator('[data-view]:visible').count(),1);
   const videoTile=gallery.locator('[data-view=video]:visible');

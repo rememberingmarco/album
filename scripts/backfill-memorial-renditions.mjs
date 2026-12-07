@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {MAX_PREVIEW_BYTES} from '../public/photo-preview-policy.js';
+import {MAX_PHOTO_DETAIL_BYTES,MAX_VIDEO_THUMBNAIL_BYTES,PHOTO_DETAIL_EDGES} from '../public/photo-preview-policy.js';
 import {stripJpegMetadata} from '../src/display-jpeg.js';
 import {DEFAULT_PUBLIC_MEMORY} from '../src/memorial-eligibility.js';
 import {CAP,RESERVED_BYTES} from '../src/storage-budget.js';
@@ -71,24 +71,47 @@ async function readObject(key,size){
   return bytes;
 }
 
-async function preparePhoto(file){
-  if(file.preview_key){
-    try{
-      const safe=stripJpegMetadata(await readObject(file.preview_key,file.preview_size));
-      if(safe&&safe.length<=MAX_PREVIEW_BYTES)return safe;
-    }catch{/* Fall back to the original if a referenced preview is unavailable. */}
-  }
-  const bytes=await readObject(file.object_key,file.size);
-  for(const edge of [2048,1536,1024]){
+function jpegEdge(bytes){
+  const result=execFileSync('ffprobe',['-v','error','-select_streams','v:0',
+    '-show_entries','stream=width,height','-of','csv=s=x:p=0','-i','pipe:0'],
+    {input:bytes,encoding:'utf8',stdio:['pipe','pipe','ignore'],timeout:10000}).trim();
+  const dimensions=result.split('x').map(Number);
+  assert.ok(dimensions.length===2&&dimensions.every(value=>Number.isFinite(value)&&value>0));
+  return Math.max(...dimensions);
+}
+function encodePublicPhoto(source,edges,maxBytes){
+  for(const edge of edges){
     const jpeg=execFileSync('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','pipe','-i','pipe:0',
       '-map','0:v:0','-frames:v','1','-map_metadata','-1','-vf',
       `scale='min(${edge},iw)':'min(${edge},ih)':force_original_aspect_ratio=decrease`,
-      '-c:v','mjpeg','-q:v','4','-threads','1','-f','image2pipe','pipe:1'],
-    {input:bytes,maxBuffer:MAX_PREVIEW_BYTES*4,timeout:20000,stdio:['pipe','pipe','ignore']});
+      '-c:v','mjpeg','-q:v','3','-threads','1','-f','image2pipe','pipe:1'],
+    {input:source,maxBuffer:maxBytes*8,timeout:20000,stdio:['pipe','pipe','ignore']});
     const safe=stripJpegMetadata(jpeg);
-    if(safe&&safe.length<=MAX_PREVIEW_BYTES)return safe;
+    if(safe&&safe.length<=maxBytes)return safe;
   }
   throw Error('Photo display copy could not be prepared');
+}
+async function encodeOriginal(file,edges,maxBytes){
+  const source=await readObject(file.object_key,file.size);
+  try{return encodePublicPhoto(source,edges,maxBytes);}
+  catch(error){
+    if(!['image/heic','image/heif'].includes(file.mime))throw error;
+    const dir=mkdtempSync(join(tmpdir(),'marco-heif-'));
+    try{
+      const input=join(dir,'original.heic'),output=join(dir,'converted.jpg');
+      writeFileSync(input,source);
+      execFileSync('heif-convert',['-q','95',input,output],{timeout:20000,stdio:'ignore'});
+      return encodePublicPhoto(readFileSync(output),edges,maxBytes);
+    }finally{rmSync(dir,{recursive:true,force:true});}
+  }
+}
+async function preparePhoto(file){
+  if(file.preview_key){
+    try{
+      return encodePublicPhoto(await readObject(file.preview_key,file.preview_size),[480,320,240],MAX_VIDEO_THUMBNAIL_BYTES);
+    }catch{/* Fall back to the original if a referenced preview is unavailable. */}
+  }
+  return encodeOriginal(file,[480,320,240],MAX_VIDEO_THUMBNAIL_BYTES);
 }
 
 async function prepareVideo(file){
@@ -115,24 +138,70 @@ async function prepareVideo(file){
   }finally{rmSync(temp,{recursive:true,force:true});}
 }
 
-async function saveRendition(file,eligibility,args){
-  const existing=(await sql('SELECT state FROM memorial_display_assets WHERE file_id=?',[file.id])).results[0];
+async function saveRendition(file,eligibility,args,{table='memorial_display_assets',encode}={}){
+  const existing=(await sql('SELECT state FROM '+table+' WHERE file_id=?',[file.id])).results[0];
   if(existing)return existing.state==='ready'?'ready':'deferred';
   const video=file.mime.startsWith('video/'),mime=video?'video/mp4':'image/jpeg';
   let bytes;
-  try{bytes=await (video?prepareVideo(file):preparePhoto(file));}
+  try{bytes=await (encode?encode():video?prepareVideo(file):preparePhoto(file));}
   catch{return 'deferred';}
   const key='prepared-media/'+randomUUID();
-  const claim=await sql(`INSERT INTO memorial_display_assets(file_id,object_key,size,created,state)
+  const claim=await sql(`INSERT INTO ${table}(file_id,object_key,size,created,state)
     SELECT f.id,?,?,?,'writing' ${eligibility} AND f.id=? AND ${RESERVED_BYTES}+?<=?
     ON CONFLICT(file_id) DO NOTHING`,[key,bytes.length,Date.now(),...args,file.id,bytes.length,CAP]);
   if(!claim.meta.changes)return 'deferred';
   await request(objectPath(key),{method:'PUT',headers:{'Content-Type':mime},body:bytes});
   const stored=await readObject(key,bytes.length);
   assert.ok(stored.equals(bytes),'Display copy storage verification failed');
-  const done=await sql("UPDATE memorial_display_assets SET state='ready' WHERE file_id=? AND object_key=? AND state='writing'",[file.id,key]);
+  const done=await sql("UPDATE "+table+" SET state='ready' WHERE file_id=? AND object_key=? AND state='writing'",[file.id,key]);
   assert.ok(done.meta.changes>0,'Display copy state was not updated');
   return 'created';
+}
+
+const publicPhotos=`
+  FROM family_album_files af JOIN files f ON f.id=af.file_id
+  JOIN submissions s ON s.id=f.submission_id
+  JOIN memorial_display_assets d ON d.file_id=f.id AND d.state='ready'
+  LEFT JOIN family_memory_details m ON m.file_id=f.id
+  LEFT JOIN memorial_contributions c ON c.submission_id=s.id
+  LEFT JOIN memorial_photo_permission p ON p.file_id=f.id
+  LEFT JOIN memorial_display_permission x ON x.file_id=f.id AND x.object_key=d.object_key
+  LEFT JOIN memorial_curation h ON h.album_id=af.album_id AND h.file_id=f.id
+  WHERE f.state='complete' AND f.mime LIKE 'image/%' AND s.status IN ('submitted','partial')
+    AND COALESCE(m.trashed,0)=0 AND COALESCE(h.hidden,0)=0
+    AND ((af.album_id='marco-memories' AND ${DEFAULT_PUBLIC_MEMORY})
+      OR (p.granted=1 AND x.file_id IS NOT NULL AND (af.album_id='marco-art'
+        OR (af.album_id='marco-memories' AND (h.listed=1 OR f.id IN (
+          SELECT j.value FROM memorial_live l JOIN memorial_versions v ON v.id=l.version_id
+          JOIN json_each(v.content,'$.gallery') j WHERE json_extract(v.content,'$.mode')<>'gathering'
+        ))))))
+`;
+
+async function backfillPhotoQuality(){
+  const {results:photos}=await sql(`SELECT DISTINCT f.id,f.object_key,f.size,f.mime,
+      d.object_key AS grid_key,d.size AS grid_size ${publicPhotos}
+      AND NOT EXISTS(SELECT 1 FROM memorial_viewer_assets a WHERE a.file_id=f.id)
+    ORDER BY f.id`);
+  let detailed=0, smallerGrids=0, pending=0;
+  for(const photo of photos){
+    let base,edge;
+    try{
+      base=await readObject(photo.grid_key,photo.grid_size);
+      edge=jpegEdge(base);
+    }catch{pending++;continue;}
+    if(edge>480||base.length>MAX_VIDEO_THUMBNAIL_BYTES){
+      const result=await saveRendition(photo,publicPhotos,[],{
+        table:'memorial_thumbnail_assets',encode:()=>encodePublicPhoto(base,[480,320,240],MAX_VIDEO_THUMBNAIL_BYTES)
+      });
+      if(result==='created')smallerGrids++;
+      if(result==='deferred'){pending++;continue;}
+    }
+    const result=await saveRendition(photo,publicPhotos,[],{
+      table:'memorial_viewer_assets',encode:()=>encodeOriginal(photo,PHOTO_DETAIL_EDGES,MAX_PHOTO_DETAIL_BYTES)
+    });
+    if(result==='created')detailed++;else if(result==='deferred')pending++;
+  }
+  console.log(JSON.stringify({detailed,smallerGrids,pendingPhotoDetails:pending}));
 }
 
 const photoSnapshot=process.argv[2];
@@ -213,4 +282,5 @@ if(photoSnapshot){
     LEFT JOIN family_memory_details m ON m.file_id=f.id
     WHERE f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0`);
   console.log(JSON.stringify(photoInventory));
+  await backfillPhotoQuality();
 }

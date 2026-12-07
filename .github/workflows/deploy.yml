@@ -31,7 +31,7 @@ jobs:
       - name: Validate source
         run: npm run check && node --test && node --check scripts/deploy.mjs
       - name: Install the display media encoder
-        run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg libheif-examples
       - name: Provision, deploy and check
         env:
           CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8

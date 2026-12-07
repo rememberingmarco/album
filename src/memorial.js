@@ -63,13 +63,16 @@ export function playlistEmbed(value){
 
 function galleryTile(item,deferred=false){
   const id=encodeURIComponent(item.id),video=item.mime.startsWith('video/');
-  const url=item.legacy?'/memorial-photo/'+id:'/memorial-media/'+item.album+'/'+id;
+  const media='/memorial-media/'+item.album+'/'+id;
+  const url=item.legacy?'/memorial-photo/'+id:media;
+  const thumb=media+'?view=thumb';
   let image=item.legacy&&item.frame?
-    photo(new Set([item.id]),item.id,'memorial-gallery-frame','',item.frame):
-    '<img loading="lazy" decoding="async" src="'+url+'" alt="">';
+    photo(new Set([item.id]),item.id,'memorial-gallery-frame','',item.frame).replace(url,thumb):
+    '<img loading="lazy" decoding="async" src="'+thumb+'" alt="">';
   if(deferred)image=image.replace(' loading="lazy"','').replace(' src="',' data-gallery-src="');
   return '<a class="public-tile" href="'+url+'" data-view="'+(video?'video':'image')+
-    '" data-description="'+esc(item.description||'')+'" data-photo-name="'+esc(item.display_name||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
+    '"'+(video?'':' data-photo-thumb="'+thumb+'" data-photo-detail="'+media+'?view=detail"')+
+    ' data-description="'+esc(item.description||'')+'" data-photo-name="'+esc(item.display_name||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
     (video?'<img data-gallery-src="'+url+'?poster=1" decoding="async" alt=""><span aria-hidden="true">▶</span>':image)+'</a>';
 }
 

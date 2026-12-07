@@ -1,8 +1,8 @@
 import {t, localizeFamilyPage} from './family-language.js';
 import {videoThumbnail} from './video-thumbnail.js';
-import {makeRendition,retryVideoRendition} from './memorial-rendition.js';
+import {makeRendition,retryVideoRendition,savePhotoDetail} from './memorial-rendition.js';
 import {applyPhotoFrame} from '/memorial-framing.js';
-import {encodePreview, fullPhoto, previewImage} from '/family-photo-previews.js';
+import {encodePreview, fullPhoto, originalPhotoForEditing, previewImage} from '/family-photo-previews.js';
 localizeFamilyPage();
 const $=id=>document.getElementById(id),node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 let liveVersion=null,revision=0,dirty=false,photos=[],gallery=[],frames={gallery:[]};
@@ -19,6 +19,16 @@ async function prepareDisplay(f){
   });
   if(!response.ok)throw Error('Unable to prepare a compatible display copy. The original is still available.');
   f.display_ready=1;
+}
+
+async function preparePublicDetail(id){
+  try{
+    const {file}=await originalPhotoForEditing(id);
+    const url='/api/family/public-rendition?file='+encodeURIComponent(id);
+    const thumbnail=await makeRendition(file,'image');
+    await fetch(url+'&view=thumb',{method:'PUT',headers:{'Content-Type':thumbnail.type},body:thumbnail,signal:AbortSignal.timeout?.(15000)});
+    await savePhotoDetail(file,url,{},AbortSignal.timeout?.(15000));
+  }catch{/* The current display image remains available. */}
 }
 
 function inspectDisplay(f){
@@ -56,6 +66,7 @@ function renderPermissions(){
        await prepareDisplay(f);
        if(!await inspectDisplay(f))return;
        await api('memorial-permission',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_id:id,granted:true,evidence,confirmed:true})});
+       void preparePublicDetail(id);
        f.public_permission=1;f.display_authorized=1;f.permission_evidence=evidence;renderPermissions();
      }catch(e){$('status').textContent=e.message;}finally{record.disabled=false;}
    };
@@ -182,6 +193,7 @@ async function authorizeHomepagePhoto(photo){
   await api('memorial-permission',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({file_id:f.id,granted:true,evidence,confirmed:true})});
   if(photo.album==='marco-memories')await homepageRequest({action:'show',album:photo.album,id:f.id});
+  void preparePublicDetail(f.id);
   f.public_permission=f.display_authorized=1;
   f.permission_evidence=evidence;
   renderPermissions();
@@ -221,6 +233,7 @@ function curationRow(item,pins){
         const response=await fetch('/api/family/public-rendition?file='+encodeURIComponent(item.id),
           {method:'PUT',headers:{'Content-Type':blob.type},body:blob});
         if(!response.ok)throw Error('Display copy unavailable');
+        if(!video)void preparePublicDetail(item.id);
         if(video){
           try{
             const poster=await videoThumbnail(blob);

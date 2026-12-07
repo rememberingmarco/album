@@ -1,3 +1,4 @@
+import {savePhotoDetail} from './memorial-rendition.js';
 import {decode, decodeImageElement, encodePreview} from './image-preview.js';
 export {encodePreview} from './image-preview.js';
 import {videoThumbnail} from './video-thumbnail.js';
@@ -31,9 +32,14 @@ export async function prepareEditedPhotoPreview(blob) {
       }
     }
     const writes = [persist(signal => putPhotoPreview(id, image, compact, {signal}))];
-    if (publicCopy) writes.push(persist(signal => fetch('/api/family/public-rendition?file=' + encodeURIComponent(id), {
-      method:'PUT', headers:{'Content-Type':'image/jpeg'}, body:image, signal
-    })));
+    if(publicCopy){
+      const url='/api/family/public-rendition?file='+encodeURIComponent(id);
+      writes.push((async()=>{
+        const thumbnail=compact?image:await encodePreview(blob,true);
+        await persist(signal=>fetch(url,{method:'PUT',headers:{'Content-Type':'image/jpeg'},body:thumbnail,signal}));
+        await savePhotoDetail(blob,url,{},AbortSignal.timeout?.(12000));
+      })().catch(()=>{}));
+    }
     await Promise.all(writes);
   };
 }

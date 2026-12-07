@@ -1,7 +1,7 @@
 import {selectedFilePreviews} from './upload-previews.js';
 import {videoThumbnail} from './video-thumbnail.js';
 import {applyPhotoFrame} from './memorial-framing.js';
-import {displayKind,makeRendition} from './memorial-rendition.js';
+import {displayKind,makeRendition,savePhotoDetail} from './memorial-rendition.js';
 
 const $=id=>document.getElementById(id);
 const familyUpload=document.body.hasAttribute('data-family-upload');
@@ -24,7 +24,7 @@ Object.assign(copy.en,{undoRemove:'Undo removal',fileRemoved:'File removed.',rec
 Object.assign(copy.es,{undoRemove:'Deshacer eliminación',fileRemoved:'Archivo quitado.',recordingEmpty:'No se grabó audio. Intenta grabar otra vez.'});
 Object.assign(copy.en,{
   photoName:'Photo name (optional)',photoNameExample:'e.g. Marco at the beach',
-  selectedPhoto:'Photo',selectedVideo:'Video',
+  selectedPhoto:'Photo',selectedVideo:'Video',zoomPhoto:'Actual size',fitPhoto:'Fit photo',
   addMemory:'Add a memory',addStory:'Add a story',storyLabel:'Your story',shareStory:'Share story',
   storyPlaceholder:'Something about Marco you’ll always remember…',storySaved:'Thank you for sharing your story.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',supportFamily:'Please support the family if you can!',memories:'Memories',stories:'Stories',
@@ -37,7 +37,7 @@ Object.assign(copy.en,{
 });
 Object.assign(copy.es,{
   photoName:'Nombre de la foto (opcional)',photoNameExample:'P. ej., Marco en la playa',
-  selectedPhoto:'Foto',selectedVideo:'Video',
+  selectedPhoto:'Foto',selectedVideo:'Video',zoomPhoto:'Tamaño real',fitPhoto:'Ajustar foto',
   addMemory:'Agrega un recuerdo',addStory:'Agrega una historia',storyLabel:'Tu historia',shareStory:'Compartir historia',
   storyPlaceholder:'Algo de Marco que siempre recordarás…',storySaved:'Gracias por compartir tu historia.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',supportFamily:'¡Si puedes, apoya a la familia!',memories:'Recuerdos',stories:'Historias',
@@ -363,6 +363,10 @@ function prepareGalleryAfterSave(jobs){
           },familyUpload?0:2);
         }catch{needsPreview=true;}
       }
+      if(kind==='image'&&rendition){
+        try{await savePhotoDetail(file,url,headers,AbortSignal.timeout?.(30000));}
+        catch{needsPreview=true;}
+      }
       if(kind==='video'){
         try{
           const poster=await videoThumbnail(rendition||file);
@@ -589,24 +593,73 @@ viewer.dataset.title='memories';
 const viewerControls=document.createElement('div');
 viewerControls.className='viewer-top';
 const viewerMedia=document.createElement('div');
+viewerMedia.className='gallery-viewer-stage';
+const zoomPhoto=galleryButton('zoomPhoto');
+zoomPhoto.hidden=true;
 const viewerPhotoName=document.createElement('h2');
 viewerPhotoName.className='viewer-photo-title';
 const viewerCaption=document.createElement('p');
 viewerCaption.className='viewer-caption';
 const [previous,close,next]=['previous','close','next'].map(key=>galleryButton(key));
 viewerControls.append(previous,close,next);
-viewer.append(viewerControls,viewerMedia,viewerPhotoName,viewerCaption);
+viewer.append(viewerControls,viewerMedia,zoomPhoto,viewerPhotoName,viewerCaption);
 document.body.append(viewer);
-let tiles=[],selected=0,openedFrom;
+let tiles=[],selected=0,openedFrom,detailController,detailUrl;
+function resetViewerImage(){
+  detailController?.abort();
+  detailController=null;
+  viewerMedia.replaceChildren();
+  if(detailUrl)URL.revokeObjectURL(detailUrl);
+  detailUrl=null;
+  viewerMedia.classList.remove('is-zoomed');
+  zoomPhoto.hidden=true;
+  zoomPhoto.dataset.t='zoomPhoto';
+  zoomPhoto.textContent=translate('zoomPhoto');
+}
+zoomPhoto.onclick=()=>{
+  const zoomed=viewerMedia.classList.toggle('is-zoomed');
+  zoomPhoto.dataset.t=zoomed?'fitPhoto':'zoomPhoto';
+  zoomPhoto.textContent=translate(zoomPhoto.dataset.t);
+  if(!zoomed)viewerMedia.scrollTo(0,0);
+};
+async function openPhotoDetail(tile){
+  const controller=new AbortController();
+  detailController=controller;
+  const timer=setTimeout(()=>controller.abort(),15000);
+  let url;
+  try{
+    const response=await fetch(tile.dataset.photoDetail,{signal:controller.signal});
+    if(!response.ok||!response.headers.get('Content-Type')?.startsWith('image/'))return;
+    const blob=await response.blob();
+    if(controller.signal.aborted)return;
+    url=URL.createObjectURL(blob);
+    const media=new Image();
+    media.className='viewer-media';
+    media.alt=tile.dataset.photoName||'';
+    media.src=url;
+    await media.decode();
+    if(controller.signal.aborted||detailController!==controller)return;
+    viewerMedia.replaceChildren(media);
+    detailUrl=url;
+    url=null;
+    zoomPhoto.hidden=false;
+  }catch{/* The smaller photograph stays visible if the detail copy is unavailable. */}
+  finally{
+    clearTimeout(timer);
+    if(url)URL.revokeObjectURL(url);
+  }
+}
 function showMedia(index){
   selected=index;
   const tile=tiles[index];
+  resetViewerImage();
   const media=document.createElement(tile.dataset.view==='video'?'video':'img');
   media.className='viewer-media';
   if(media.tagName==='VIDEO'){media.controls=true;media.playsInline=true;}
-  else media.alt='';
-  media.src=tile.getAttribute('href');
+  else media.alt=tile.dataset.photoName||'';
+  media.src=tile.dataset.photoThumb||tile.getAttribute('href');
   viewerMedia.replaceChildren(media);
+  if(tile.dataset.photoDetail)void openPhotoDetail(tile);
   viewerPhotoName.textContent=tile.dataset.photoName||'';
   viewerPhotoName.hidden=!viewerPhotoName.textContent;
   viewerCaption.textContent=tile.dataset.description;
@@ -617,7 +670,7 @@ function showMedia(index){
 previous.onclick=()=>showMedia(selected-1);
 next.onclick=()=>showMedia(selected+1);
 close.onclick=()=>viewer.close();
-viewer.addEventListener('close',()=>{viewerMedia.replaceChildren();openedFrom?.focus();});
+viewer.addEventListener('close',()=>{resetViewerImage();openedFrom?.focus();});
 viewer.addEventListener('keydown',event=>{
   if(event.target.tagName==='VIDEO')return;
   if(event.key==='ArrowLeft'&&!previous.disabled)previous.click();
