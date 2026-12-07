@@ -459,29 +459,28 @@ const filters=new Map([
   ['image',galleryButton('photosOnly')],
   ['video',galleryButton('videosOnly')]
 ]);
-let galleryOpener;
+let galleryOpener, galleryLoadingFrame;
 let galleryFilter='all';
-function loadTileMedia(media){
-  if(media.tagName==='VIDEO')media.preload='metadata';
-  media.src=media.dataset.gallerySrc;
-  delete media.dataset.gallerySrc;
-}
-const galleryLoading=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
-  for(const {isIntersecting,target} of entries){
-    if(!isIntersecting||!gallery.open||target.closest('[hidden]')||!target.dataset.gallerySrc)continue;
-    galleryLoading.unobserve(target);
-    loadTileMedia(target);
-  }
-},{root:gallery,rootMargin:'96px 0px'}):null;
 function loadGalleryMedia(){
-  galleryLoading?.disconnect();
+  cancelAnimationFrame(galleryLoadingFrame);
   if(!gallery.open)return;
-  for(const media of galleryItems.querySelectorAll('[data-gallery-src]')){
-    if(media.closest('[hidden]')||(media.tagName==='VIDEO'&&galleryFilter!=='video'))continue;
-    if(galleryLoading)galleryLoading.observe(media);
-    else loadTileMedia(media);
-  }
+  galleryLoadingFrame=requestAnimationFrame(()=>{
+    if(!gallery.open)return;
+    const viewport=gallery.getBoundingClientRect();
+    const visible=[...galleryItems.querySelectorAll('[data-gallery-src]')].filter(media=>{
+      if(media.closest('[hidden]')||(media.tagName==='VIDEO'&&galleryFilter!=='video'))return false;
+      const bounds=media.getBoundingClientRect();
+      return bounds.height>0&&bounds.bottom>=viewport.top-48&&bounds.top<=viewport.bottom+48;
+    });
+    for(const media of visible){
+      if(media.tagName==='VIDEO')media.preload='metadata';
+      media.src=media.dataset.gallerySrc;
+      delete media.dataset.gallerySrc;
+    }
+  });
 }
+gallery.addEventListener('scroll',loadGalleryMedia,{passive:true});
+window.addEventListener('resize',loadGalleryMedia);
 function filterGallery(kind){
   galleryFilter=kind;
   for(const [value,button] of filters)button.setAttribute('aria-pressed',String(kind===value));
@@ -503,7 +502,7 @@ gallery.append(galleryHeader,galleryFilters,galleryItems,galleryEmpty);
 document.body.append(gallery);
 closeGallery.onclick=()=>gallery.close();
 gallery.addEventListener('close',()=>{
-  galleryLoading?.disconnect();
+  cancelAnimationFrame(galleryLoadingFrame);
   galleryItems.replaceChildren();
   galleryOpener?.focus();
 });
