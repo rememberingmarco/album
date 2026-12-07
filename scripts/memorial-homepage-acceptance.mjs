@@ -120,7 +120,7 @@ try{
   // The family editor must paint its signed-in thumbnails without native public image requests.
   await editor.route('**/memorial-media/marco-memories/**',route=>
     route.request().resourceType()==='image'?route.abort():route.continue());
-  editor.on('pageerror',error=>failures.push(error.message));
+  editor.on('pageerror',error=>failures.push('Memorial editor: '+error.message));
   await editor.goto(origin+'/family');
   await editor.getByRole('link',{name:'Homepage Memories',exact:true}).click();
   assert.equal(new URL(editor.url()).hash,'#homepage-memories');
@@ -287,11 +287,11 @@ try{
   await gallery.getByRole('button',{name:'Cerrar',exact:true}).click();
   console.log('PASS: responsive gallery limits, See all window, Photos and Videos filters, captions and return focus');
   const importer=await familyContext.newPage();
-  importer.on('pageerror',error=>failures.push(error.message));
+  importer.on('pageerror',error=>failures.push('Family upload: '+error.message));
   assert.equal((await request('/family/add')).status,401);
   assert.equal((await request('/api/family/upload-config')).status,401);
-  await importer.goto(origin+'/family');
-  await importer.locator('a[href="/family/add"]').click();
+  assert.equal(await familyGallery.locator('a.family-add').getAttribute('href'),'/family/add');
+  await importer.goto(origin+'/family/add');
   assert.equal(new URL(importer.url()).pathname,'/family/add');
   assert.equal(await importer.locator('#folder').count(),0);
   assert.equal(await importer.locator('#photos').getAttribute('multiple'),'');
