@@ -421,6 +421,13 @@ const spanish = {
   "Unable to save this link. Check the address or reload the page.": "No se pudo guardar el enlace. Revisa la dirección o recarga la página.",
   "Manage homepage gallery": "Administrar la galería pública",
   "Playlist": "Lista de reproducción",
+  "Add photos, videos, or recordings of Marco. Photos are shared on the homepage by default.": "Agrega fotos, videos o grabaciones de Marco. Las fotos se comparten en la página principal de forma predeterminada.",
+  "Uncheck any photos you want to keep just for family.": "Desmarca las fotos que quieras guardar solo para la familia.",
+  "Select all photos": "Seleccionar todas las fotos",
+  "Keep all photos private": "Guardar todas las fotos en privado",
+  "Show photos on the homepage ({count} of {total})": "Mostrar fotos en la página principal ({count} de {total})",
+  "{count} original files imported.": "Se importaron {count} archivos originales.",
+  "Some photos still need a display copy. You can retry from the memorial editor.": "Algunas fotos aún necesitan una copia para mostrarse. Puedes volver a intentarlo desde el editor del homenaje.",
 };
 
 let language = 'en';

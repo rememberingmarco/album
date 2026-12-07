@@ -106,31 +106,93 @@ async function prepareVideo(file){
   }finally{rmSync(temp,{recursive:true,force:true});}
 }
 
-let after='',created=0,deferred=0;
-for(;;){
-  const {results}=await sql(`SELECT f.id,f.object_key,f.size,f.mime,pp.object_key AS preview_key,pp.size AS preview_size
-    ${missing} AND f.id>? ORDER BY f.id LIMIT 20`,[after]);
-  if(!results.length)break;
-  for(const file of results){
-    after=file.id;
-    const video=file.mime.startsWith('video/'),mime=video?'video/mp4':'image/jpeg';
-    let bytes;
-    try{bytes=await (video?prepareVideo(file):preparePhoto(file));}
-    catch{deferred++;continue;}
-    const key='prepared-media/'+randomUUID();
-    const claim=await sql(`INSERT INTO memorial_display_assets(file_id,object_key,size,created,state)
-      SELECT f.id,?,?,?,'writing' ${missing} AND f.id=? AND ${RESERVED_BYTES}+?<=?
-      ON CONFLICT(file_id) DO NOTHING`,[key,bytes.length,Date.now(),file.id,bytes.length,CAP]);
-    if(claim.meta.changes!==1)continue;
-    await request(objectPath(key),{method:'PUT',headers:{'Content-Type':mime},body:bytes});
-    const stored=await readObject(key,bytes.length);
-    assert.ok(stored.equals(bytes),'Display copy storage verification failed');
-    const done=await sql("UPDATE memorial_display_assets SET state='ready' WHERE file_id=? AND object_key=? AND state='writing'",[file.id,key]);
-    assert.equal(done.meta.changes,1);
-    created++;
-  }
+async function saveRendition(file,eligibility,args){
+  const existing=(await sql('SELECT state FROM memorial_display_assets WHERE file_id=?',[file.id])).results[0];
+  if(existing)return existing.state==='ready'?'ready':'deferred';
+  const video=file.mime.startsWith('video/'),mime=video?'video/mp4':'image/jpeg';
+  let bytes;
+  try{bytes=await (video?prepareVideo(file):preparePhoto(file));}
+  catch{return 'deferred';}
+  const key='prepared-media/'+randomUUID();
+  const claim=await sql(`INSERT INTO memorial_display_assets(file_id,object_key,size,created,state)
+    SELECT f.id,?,?,?,'writing' ${eligibility} AND f.id=? AND ${RESERVED_BYTES}+?<=?
+    ON CONFLICT(file_id) DO NOTHING`,[key,bytes.length,Date.now(),...args,file.id,bytes.length,CAP]);
+  if(claim.meta.changes!==1)return 'deferred';
+  await request(objectPath(key),{method:'PUT',headers:{'Content-Type':mime},body:bytes});
+  const stored=await readObject(key,bytes.length);
+  assert.ok(stored.equals(bytes),'Display copy storage verification failed');
+  const done=await sql("UPDATE memorial_display_assets SET state='ready' WHERE file_id=? AND object_key=? AND state='writing'",[file.id,key]);
+  assert.equal(done.meta.changes,1);
+  return 'created';
 }
-const {results:[summary]}=await sql(`SELECT COUNT(*) AS eligible,
-  COUNT(*) FILTER (WHERE NOT EXISTS(SELECT 1 FROM memorial_display_assets d WHERE d.file_id=f.id AND d.state='ready')) AS pending
-  ${candidates}`);
-console.log(JSON.stringify({created,deferred,...summary}));
+
+const photoSnapshot=process.argv[2];
+if(photoSnapshot){
+  assert.match(photoSnapshot,/^--publish-existing-photos-before=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  const cutoff=Date.parse(photoSnapshot.split('=')[1]);
+  assert.ok(Number.isFinite(cutoff)&&cutoff<Date.now());
+  const scope=`
+    FROM family_album_files af JOIN files f ON f.id=af.file_id
+    JOIN submissions s ON s.id=f.submission_id
+    LEFT JOIN photo_edits edit ON edit.file_id=f.id
+    LEFT JOIN family_memory_details m ON m.file_id=f.id
+    LEFT JOIN memorial_photo_permission p ON p.file_id=f.id
+    LEFT JOIN memorial_curation h ON h.album_id=af.album_id AND h.file_id=f.id
+    LEFT JOIN photo_previews pp ON pp.file_id=f.id AND pp.state='ready'
+    WHERE af.album_id='marco-memories' AND f.state='complete' AND f.mime LIKE 'image/%'
+      AND s.status IN ('submitted','partial') AND s.token_hash<>'restored-closed'
+      AND COALESCE(m.trashed,0)=0 AND s.created<=? AND s.updated<=? AND COALESCE(edit.created,0)<=?
+  `;
+  const safe=scope+" AND COALESCE(h.hidden,0)=0 AND COALESCE(p.granted,1)=1";
+  const args=[cutoff,cutoff,cutoff];
+  const {results:photos}=await sql(`
+    WITH RECURSIVE lineage(file_id,root_id) AS (
+      SELECT id,id FROM files WHERE NOT EXISTS(SELECT 1 FROM photo_edits e WHERE e.file_id=files.id)
+      UNION ALL
+      SELECT e.file_id,l.root_id FROM photo_edits e JOIN lineage l ON e.original_id=l.file_id
+    ), versions AS (
+      SELECT f.id,f.object_key,f.mime,f.size,pp.object_key AS preview_key,pp.size AS preview_size,
+        ROW_NUMBER() OVER(PARTITION BY lineage.root_id ORDER BY COALESCE(edit.created,0) DESC,f.id DESC) AS version_rank,
+        MAX(CASE WHEN h.hidden=1 OR p.granted=0 THEN 1 ELSE 0 END) OVER(PARTITION BY lineage.root_id) AS withheld
+      ${scope.replace(' JOIN submissions',' JOIN lineage ON lineage.file_id=f.id JOIN submissions')}
+    ) SELECT * FROM versions WHERE version_rank=1 AND withheld=0 ORDER BY id
+  `,args);
+  let published=0,pending=0;
+  const evidence='Owner confirmed these existing uploaded photos are public on December 6, 2026.';
+  for(const file of photos){
+    const state=await saveRendition(file,safe,args);
+    if(state==='deferred'){pending++;continue;}
+    await sql(`INSERT INTO memorial_photo_permission(file_id,granted,evidence,updated)
+      SELECT f.id,1,?,? ${safe} AND f.id=? ON CONFLICT(file_id) DO NOTHING`,[evidence,Date.now(),...args,file.id]);
+    await sql(`INSERT INTO memorial_display_permission(file_id,object_key)
+      SELECT f.id,(SELECT d.object_key FROM memorial_display_assets d WHERE d.file_id=f.id AND d.state='ready')
+      ${safe} AND f.id=? AND p.granted=1 AND EXISTS(SELECT 1 FROM memorial_display_assets d WHERE d.file_id=f.id AND d.state='ready')
+      ON CONFLICT(file_id) DO NOTHING`,[...args,file.id]);
+    await sql(`INSERT INTO memorial_curation(album_id,file_id,listed)
+      SELECT af.album_id,f.id,1 ${safe} AND f.id=? AND p.granted=1
+      AND EXISTS(SELECT 1 FROM memorial_display_assets d JOIN memorial_display_permission x
+        ON x.file_id=d.file_id AND x.object_key=d.object_key WHERE d.file_id=f.id AND d.state='ready')
+      ON CONFLICT(album_id,file_id) DO UPDATE SET listed=1 WHERE memorial_curation.hidden=0`,[...args,file.id]);
+    const {results:[listed]}=await sql(`SELECT h.listed ${safe} AND f.id=? AND p.granted=1`,[...args,file.id]);
+    if(listed?.listed)published++;else pending++;
+  }
+  console.log(JSON.stringify({existingPhotos:photos.length,published,pending}));
+  assert.equal(pending,0,'Some approved photos still need display copies');
+}else{
+  let after='',created=0,deferred=0;
+  for(;;){
+    const {results}=await sql(`SELECT f.id,f.object_key,f.size,f.mime,pp.object_key AS preview_key,pp.size AS preview_size
+      ${missing} AND f.id>? ORDER BY f.id LIMIT 20`,[after]);
+    if(!results.length)break;
+    for(const file of results){
+      after=file.id;
+      const state=await saveRendition(file,missing,[]);
+      if(state==='created')created++;
+      if(state==='deferred')deferred++;
+    }
+  }
+  const {results:[summary]}=await sql(`SELECT COUNT(*) AS eligible,
+    COUNT(*) FILTER (WHERE NOT EXISTS(SELECT 1 FROM memorial_display_assets d WHERE d.file_id=f.id AND d.state='ready')) AS pending
+    ${candidates}`);
+  console.log(JSON.stringify({created,deferred,...summary}));
+}

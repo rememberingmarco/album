@@ -70,10 +70,14 @@ try{
   await page.locator('#submit').click();
   await page.locator('#thankYou').waitFor({state:'visible',timeout:90000});
   assert.equal(await page.locator('#mediaPending').isVisible(),false);
-  await page.waitForFunction(()=>document.querySelectorAll('#memories [data-view]').length===2);
+  const galleryTiles=()=>page.locator('#memories template[data-gallery-items]').evaluate(template=>
+    Array.from(template.content.querySelectorAll('[data-view]'),tile=>({kind:tile.dataset.view,href:tile.getAttribute('href')})));
+  await page.waitForFunction(()=>document.querySelector('#memories template[data-gallery-items]')?.content.querySelectorAll('[data-view]').length===2);
+  assert.equal(await page.locator('#memories .gallery-preview [data-view=video]').count(),0);
+  assert.equal(await page.locator('#memories .gallery-preview [data-view=image]').count(),1);
   await page.waitForFunction(()=>document.querySelector('#memories img')?.naturalWidth>0);
   const photoUrl=await page.locator('#memories [data-view=image]').getAttribute('href');
-  const videoUrl=await page.locator('#memories [data-view=video]').getAttribute('href');
+  const videoUrl=(await galleryTiles()).find(tile=>tile.kind==='video').href;
   const imageResponse=await request(photoUrl);
   assert.equal(imageResponse.headers.get('content-type'),'image/jpeg');
   assert.notDeepEqual(Buffer.from(await imageResponse.arrayBuffer()),png());
@@ -94,6 +98,7 @@ try{
   const editor=await familyContext.newPage();
   editor.on('pageerror',error=>failures.push(error.message));
   await editor.goto(origin+'/family-memorial.html');
+  await editor.getByText('Private draft ready.',{exact:true}).waitFor();
   await editor.getByText('Montage and playlist',{exact:true}).click();
   await editor.locator('#liveYoutube').fill('https://youtu.be/abcdefghijk');
   await editor.getByRole('button',{name:'Save montage'}).click();
@@ -112,17 +117,19 @@ try{
   await videoRow.getByRole('button',{name:'Move earlier'}).click();
   await videoRow.getByRole('button',{name:'Move later'}).waitFor();
   await page.goto(origin+'/?lang=en&fixture=update-1');
-  assert.equal(await page.locator('#memories [data-view]').first().getAttribute('href'),videoUrl);
+  assert.equal((await galleryTiles())[0].href,videoUrl);
   await photoRow.getByRole('button',{name:'Hide from homepage'}).click();
   await photoRow.getByRole('button',{name:'Restore to homepage'}).waitFor();
   for(const method of ['GET','HEAD'])assert.equal((await request(photoUrl,{method})).status,404);
   await page.goto(origin+'/?lang=en&fixture=update-2');
-  assert.equal(await page.locator('#memories [data-view]').count(),1);
+  assert.equal((await galleryTiles()).length,1);
+  assert.equal(await page.locator('#memories .gallery-preview').count(),0);
   await photoRow.getByRole('button',{name:'Restore to homepage'}).click();
   await photoRow.getByRole('button',{name:'Hide from homepage'}).waitFor();
   await page.goto(origin+'/?lang=en&fixture=update-3');
-  assert.equal(await page.locator('#memories [data-view]').count(),2);
-  assert.equal(await page.locator('#memories [data-view]').first().getAttribute('href'),videoUrl);
+  assert.equal((await galleryTiles()).length,2);
+  assert.equal(await page.locator('#memories .gallery-preview [data-view=video]').count(),0);
+  assert.equal((await galleryTiles())[0].href,videoUrl);
   const fileId=photoUrl.split('/').pop();
   assert.equal((await request('/api/family/media/'+fileId)).status,401);
   assert.deepEqual(Buffer.from(await (await request('/api/family/media/'+fileId,{headers:auth})).arrayBuffer()),png());
@@ -147,7 +154,8 @@ try{
   await page.goto(origin+'/?lang=en&fixture=artwork');
   await page.locator('#artwork .gallery-preview img').scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>document.querySelector('#artwork .gallery-preview img')?.naturalWidth>0);
-  assert.equal(await page.locator('#memories [data-view]').count(),2);
+  assert.equal((await galleryTiles()).length,2);
+  assert.equal(await page.locator('#memories .gallery-preview [data-view=video]').count(),0);
 
   let settings=await parse(await curate());
   await parse(await curate({action:'music',expected_live:settings.live,music:[{label:'Marco’s playlist',url:'https://open.spotify.com/playlist/0123456789abcdefghijkl'}]}));
@@ -167,7 +175,8 @@ try{
   await page.locator('#thankYou').waitFor({state:'visible',timeout:90000});
   const preview=page.locator('#memories .gallery-preview');
   await preview.locator('[data-view]').nth(7).waitFor({state:'attached'});
-  assert.equal(await preview.locator('[data-view]:visible').count(),mobile?6:8);
+  assert.equal(await preview.locator('[data-view=image]:visible').count(),mobile?6:8);
+  assert.equal(await preview.locator('[data-view=video]').count(),0);
 
   const seeAll=page.locator('#memories').getByRole('button',{name:'See all',exact:true});
   await seeAll.click();
@@ -197,6 +206,31 @@ try{
   await gallery.getByRole('button',{name:'Fotos',exact:true}).waitFor();
   await gallery.getByRole('button',{name:'Cerrar',exact:true}).click();
   console.log('PASS: responsive gallery limits, See all window, Photos and Videos filters, captions and return focus');
+  const importer=await familyContext.newPage();
+  importer.on('pageerror',error=>failures.push(error.message));
+  await importer.goto(origin+'/family-import.html');
+  await importer.locator('#files').setInputFiles(['default-public.png','deselected-private.png'].map(name=>({
+    name,mimeType:'image/png',buffer:png()
+  })));
+  await importer.locator('#homepageSelection summary').click();
+  const keepPrivate=importer.getByRole('checkbox',{name:'deselected-private.png',exact:true});
+  assert.equal(await keepPrivate.isChecked(),true);
+  assert.equal(await importer.getByRole('checkbox',{name:'default-public.png',exact:true}).isChecked(),true);
+  await keepPrivate.uncheck();
+  await importer.locator('#submit').click();
+  await importer.getByText('2 original files imported.',{exact:true}).waitFor();
+  const imports=(await parse(await curate())).items;
+  const publicPhoto=imports.find(item=>item.name==='default-public.png');
+  const privatePhoto=imports.find(item=>item.name==='deselected-private.png');
+  assert.ok(publicPhoto?.eligible&&publicPhoto?.ready);
+  assert.ok(privatePhoto&&!privatePhoto.eligible);
+  const display=id=>'/memorial-media/'+memoryAlbum+'/'+id;
+  assert.equal((await request(display(publicPhoto.id))).status,200);
+  assert.equal((await request(display(privatePhoto.id))).status,404);
+  await page.goto(origin+'/?lang=en&fixture=family-import');
+  assert.ok((await galleryTiles()).some(tile=>tile.href===display(publicPhoto.id)));
+  assert.ok(!(await galleryTiles()).some(tile=>tile.href===display(privatePhoto.id)));
+  console.log('PASS: family photos default to the homepage and deselected uploads stay private');
   assert.deepEqual(failures,[]);
   console.log('PASS: private artwork stays off the homepage until authorized, playlist embeds and fallback links');
 }finally{

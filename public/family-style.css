@@ -149,3 +149,7 @@
 .homepage-curation-row .archive-actions{margin-left:auto}
 .homepage-curation-row p{margin:4px 0}
 .homepage-curation-thumb{width:52px;height:52px;object-fit:cover;border-radius:7px}
+
+.import-photo-list{max-height:16rem;overflow:auto;margin:.5rem 0}
+.import-photo-list label{display:flex;align-items:center;gap:.6rem;margin:0;padding:.4rem 0;overflow-wrap:anywhere}
+.import-photo-list input{width:auto;flex:none}

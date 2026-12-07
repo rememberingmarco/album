@@ -220,6 +220,8 @@ try{
  importer.on('dialog',dialog=>dialog.accept());
  await importer.goto(origin+'/family-import.html');
  await importer.locator('#folder').setInputFiles(directory);
+ await importer.locator('#homepageSelection summary').click();
+ await importer.getByRole('button',{name:'Keep all photos private',exact:true}).click();
  await importer.locator('#preserveFolders').check();
  await importer.locator('#name').fill('Isolated recovered folder');
  await importer.locator('#location').fill('sample bay');
@@ -235,7 +237,7 @@ try{
  await importer.getByText('An unfinished import was saved.',{exact:false}).waitFor();
  await importer.locator('#folder').setInputFiles(directory);
  await importer.getByRole('button',{name:'Resume import'}).click();
- await importer.getByText('2 original files imported privately.').waitFor();
+ await importer.getByText('2 original files imported.').waitFor();
  const recovered=await (await fetch(origin+'/api/family',{headers:auth})).json();
  const imports=recovered.submissions.filter(s=>s.name==='Isolated recovered folder');
  assert.equal(imports.length,1);
