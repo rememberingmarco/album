@@ -116,6 +116,10 @@ try{
   await page.getByRole('button',{name:'Close',exact:true}).click();
   console.log('PASS: contributor photo name survives language changes, family can rename it, and the public photo shows the saved title');
   const editor=await familyContext.newPage();
+  if(!mobile)await editor.setViewportSize({width:390,height:844});
+  // The family editor must paint its signed-in thumbnails without native public image requests.
+  await editor.route('**/memorial-media/marco-memories/**',route=>
+    route.request().resourceType()==='image'?route.abort():route.continue());
   editor.on('pageerror',error=>failures.push(error.message));
   await editor.goto(origin+'/family');
   await editor.getByRole('link',{name:'Homepage Memories',exact:true}).click();
@@ -135,10 +139,19 @@ try{
   const photoId=photoUrl.split('/').pop(),videoId=videoUrl.split('/').pop();
   const photoRow=editor.locator('[data-item-id="'+photoId+'"]');
   const videoRow=editor.locator('[data-item-id="'+videoId+'"]');
-  await photoRow.getByRole('button',{name:'Pin',exact:true}).click();
-  await photoRow.getByRole('button',{name:'Unpin',exact:true}).waitFor();
-  await videoRow.getByRole('button',{name:'Pin',exact:true}).click();
-  await videoRow.getByRole('button',{name:'Move earlier'}).click();
+  const controls=editor.locator('#selectedMemoryActions');
+  const select=row=>row.getByRole('button',{name:/^Select memory/}).click();
+  await photoRow.scrollIntoViewIfNeeded();
+  await editor.waitForFunction(id=>document.querySelector('[data-item-id="'+id+'"] img')?.naturalWidth>0,photoId);
+  assert.equal(await editor.locator('#homepageMemories button:visible').count(),2);
+  assert.equal(await editor.locator('.homepage-grid-toolbar').evaluate(node=>getComputedStyle(node).position),'sticky');
+  assert.ok(await editor.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await select(photoRow);
+  await controls.getByRole('button',{name:'Pin',exact:true}).click();
+  await controls.getByRole('button',{name:'Unpin',exact:true}).waitFor();
+  await select(videoRow);
+  await controls.getByRole('button',{name:'Pin',exact:true}).click();
+  await controls.getByRole('button',{name:'Move earlier'}).click();
   await editor.waitForFunction(id=>document.querySelector('#homepageMemories .homepage-curation-card')?.dataset.itemId===id,videoId);
   const order=()=>editor.locator('#homepageMemories .homepage-curation-card').evaluateAll(cards=>cards.map(card=>card.dataset.itemId));
   assert.deepEqual(await order(),[videoId,photoId]);
@@ -169,8 +182,10 @@ try{
     }
     await editor.waitForFunction(id=>document.querySelector('#homepageMemories .homepage-curation-card')?.dataset.itemId===id,first);
   }
-  await dragCard(videoRow,photoRow,photoId);
-  await page.goto(origin+'/?lang=en&fixture=drag-photos-first');
+  await controls.getByRole('button',{name:'Move',exact:true}).click();
+  await select(photoRow);
+  await editor.waitForFunction(id=>document.querySelector('#homepageMemories .homepage-curation-card')?.dataset.itemId===id,photoId);
+  await page.goto(origin+'/?lang=en&fixture=tap-photos-first');
   assert.equal((await galleryTiles())[0].href,photoUrl);
   await dragCard(videoRow,photoRow,videoId,!mobile);
   await editor.getByRole('button',{name:'Homepage preview',exact:true}).click();
@@ -181,15 +196,16 @@ try{
 
   await page.goto(origin+'/?lang=en&fixture=update-1');
   assert.equal((await galleryTiles())[0].href,videoUrl);
-  await photoRow.getByRole('button',{name:'Hide from homepage'}).click();
-  await editor.locator('#offHomepage > summary').click();
+  await select(photoRow);
+  await controls.getByRole('button',{name:'Hide from homepage'}).click();
+  await editor.getByRole('button',{name:'Off the homepage',exact:true}).click();
   await photoRow.getByRole('button',{name:'Restore to homepage'}).waitFor();
   for(const method of ['GET','HEAD'])assert.equal((await request(photoUrl,{method})).status,404);
   await page.goto(origin+'/?lang=en&fixture=update-2');
   assert.equal((await galleryTiles()).length,1);
   assert.equal(await page.locator('#memories .gallery-preview').count(),0);
   await photoRow.getByRole('button',{name:'Restore to homepage'}).click();
-  await photoRow.getByRole('button',{name:'Hide from homepage'}).waitFor();
+  await editor.locator('#homepageMemories .homepage-curation-card[data-item-id="'+photoId+'"]').waitFor();
   await page.goto(origin+'/?lang=en&fixture=update-3');
   assert.equal((await galleryTiles()).length,2);
   assert.equal(await page.locator('#memories .gallery-preview [data-view=video]').count(),0);

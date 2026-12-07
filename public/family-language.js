@@ -434,6 +434,15 @@ const spanish = {
   "Off the homepage": "Fuera de la página principal",
   "Drag to move": "Arrastra para mover",
   "Hide": "Ocultar",
+  "Order saved.": "Orden guardado.",
+  "Tap a memory to arrange it.": "Toca un recuerdo para ordenarlo.",
+  "Drag the selected memory or tap Move.": "Arrastra el recuerdo seleccionado o toca Mover.",
+  "Tap where this memory should go. Pinned memories stay first.": "Toca donde quieras colocar el recuerdo. Los recuerdos fijados quedan primero.",
+  "Select memory": "Seleccionar recuerdo",
+  "Cancel move": "Cancelar movimiento",
+  "Pinned memories stay first.": "Los recuerdos fijados quedan primero.",
+  "Preview unavailable": "Vista previa no disponible",
+  "Move": "Mover",
 };
 
 let language = 'en';
