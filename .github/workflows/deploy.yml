@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/deploy.yml'
       - 'scripts/deploy.mjs'
+      - 'scripts/backfill-memorial-renditions.mjs'
       - 'scripts/production-editor-browser.mjs'
 permissions:
   contents: read
@@ -15,7 +16,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,11 +28,13 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Validate source
         run: npm run check && node --test && node --check scripts/deploy.mjs
+      - name: Install the display media encoder
+        run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
       - name: Provision, deploy and check
         env:
           CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node scripts/deploy.mjs
+        run: node scripts/deploy.mjs && node scripts/backfill-memorial-renditions.mjs
 
   production-editor-webkit:
     name: Open production editor code in Safari WebKit
