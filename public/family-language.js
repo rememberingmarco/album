@@ -25,6 +25,7 @@ const spanish = {
   "Sharpen": "Mejorar nitidez",
   "Sharpness": "Nitidez",
   "Rotate left": "Girar a la izquierda",
+  "Saved locations": "Lugares guardados",
   "Full resolution · {width} × {height}": "Resolución completa · {width} × {height}",
   "Full-resolution detail": "Detalle a resolución completa",
   "Drag the photo or use arrow keys to inspect detail.": "Arrastra la foto o usa las flechas para revisar los detalles.",

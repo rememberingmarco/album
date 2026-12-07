@@ -62,7 +62,7 @@ const privateRoutes=[
   '/family-photo-previews.js','/family-ocr.js','/family-transcription.js','/audio-chunks.js',
   '/family-similarity.js','/family-photo-editor.js','/family-photo-editor.html','/family-import.html',
   '/family-import.js','/vendor/filerobot-image-editor.min.js','/family-memorial.html','/family-memorial.js',
-  '/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/index-status',
+  '/api/family','/api/family/albums','/api/family/details','/api/family/people','/api/family/locations','/family-location-suggestions.js','/api/family/index-status',
   '/api/family/semantic-search','/api/family/photo-date','/api/family/storage','/api/family/delete',
   '/api/family/duplicates','/api/family/similarity','/api/family/photo-edit','/api/family/photo-versions',
   '/api/family/photo-preview','/api/family/photo-text','/api/family/transcript','/api/family/import',

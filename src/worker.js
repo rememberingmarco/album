@@ -1110,6 +1110,21 @@ async function peopleSuggestions(env){
   }
   return json({names:[...names.values()].sort((a,b)=>a.localeCompare(b))});
 }
+async function locationSuggestions(env){
+  const rows=await all(env,`SELECT trim(COALESCE(m.location,c.location,'')) AS saved_location
+    FROM files f JOIN submissions s ON s.id=f.submission_id
+    LEFT JOIN file_context c ON c.file_id=f.id
+    LEFT JOIN family_memory_details m ON m.file_id=f.id
+    WHERE f.state='complete' AND s.status IN ('submitted','partial')
+      AND COALESCE(m.trashed,0)=0 AND trim(COALESCE(m.location,c.location,''))<>''
+    GROUP BY saved_location ORDER BY count(*) DESC, saved_location COLLATE NOCASE, saved_location`);
+  const locations=new Map();
+  for(const {saved_location:location} of rows){
+    const key=location.toLocaleLowerCase();
+    if(!locations.has(key))locations.set(key,location);
+  }
+  return json({locations:[...locations.values()]});
+}
 async function photoDateSuggestion(req,env,url){
  requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
  requireThat(productionIndexingEnabled(env),'ai_unavailable',503);
@@ -1556,7 +1571,7 @@ export default {
         });
         if(p==='/vendor/FILEROBOT-LICENSE.txt')return response(head?null:editor.license,200,{'Content-Type':'text/plain; charset=utf-8'});
       }
-      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-language.js'||p==='/family-style.css'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-tools.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
+      const family=p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-language.js'||p==='/family-location-suggestions.js'||p==='/family-style.css'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-tools.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
       if(p.startsWith('/memorial-photo/')&&['GET','HEAD'].includes(req.method)){await ready(env);return await publicMemorialPhoto(req,env,p.split('/').pop());}
       if(['GET','HEAD'].includes(req.method)){
@@ -1623,6 +1638,7 @@ export default {
         if(p==='/api/family/memorial')return await memorialDraft(req,env,url);
         if(p==='/api/family/memorial-photos'&&req.method==='GET')return await memorialPhotos(env);
         if(p==='/api/family/people'&&req.method==='GET')return await peopleSuggestions(env);
+        if(p==='/api/family/locations'&&req.method==='GET')return await locationSuggestions(env);
         if(p==='/api/family/photo-date')return await photoDateSuggestion(req,env,url);
         if(p==='/api/family/details')return await memoryDetails(req,env,url);
         if(p==='/api/family/album-export'&&req.method==='GET')return await albumExport(env,url);

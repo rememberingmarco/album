@@ -1,3 +1,4 @@
+import {attachLocationSuggestions} from './family-location-suggestions.js';
 import {t, localizeFamilyPage} from './family-language.js';
 const $=id=>document.getElementById(id);
 export function manifestBatches(files,size){if(!Number.isSafeInteger(size)||size<1)throw Error('Invalid batch size');const batches=[];for(let i=0;i<files.length;i+=size)batches.push(files.slice(i,i+size));return batches;}
@@ -35,6 +36,7 @@ export async function withImportLock(locks,task,onBusy){
 }
 function boot(){
  localizeFamilyPage();
+ attachLocationSuggestions($('location'));
  let observedCheckpoint=readCheckpoint();
  let files=[],config=null,batches=null,index=0,session=null,done=0,total=0,busy=false,readingDrop=false,details=null,jobId=null,recovery=readCheckpoint(),batchSize=0;
  function checkpoint(){try{const value={version:1,identities:files.map(fileIdentity),batchSize,index,session,done,total,details,jobId};localStorage.setItem(checkpointKey,JSON.stringify(value));observedCheckpoint=readCheckpoint();return true;}catch{return false;}}

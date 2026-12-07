@@ -149,6 +149,12 @@ try{
  const editor=gallery.locator('.album-dialog[open]');
  const dateField=editor.getByLabel('When was this taken?');
  const peopleField=editor.getByLabel('Who is in this photo?');
+ const locationField=editor.getByLabel('Where was this taken?');
+ await locationField.fill('TEST loc');
+ const existingLocation=editor.getByRole('button',{name:'Test location',exact:true});
+ if(safari)await existingLocation.tap();else await existingLocation.click();
+ assert.equal(await locationField.inputValue(),'Test location');
+
  await peopleField.fill('Synth');
  await editor.getByRole('button',{name:'Synthetic Person',exact:true}).click();
  assert.match(await peopleField.inputValue(),/Synthetic Person/);
@@ -175,6 +181,8 @@ try{
    return archive.submissions.flatMap(submission=>submission.files).find(file=>file.id===p.id);
  }
  assert.equal((await savedPhoto()).date_source,'contributor');
+ const savedLocation='Synthetic School, Sample Bay';
+ await locationField.fill(savedLocation);
  await editor.getByRole('button',{name:'Save details',exact:true}).click();
  await editor.waitFor({state:'detached'});
  await gallery.locator('.memory-viewer[open]').locator('.archive-context').getByText(/2012-2014/).waitFor();
@@ -190,7 +198,11 @@ try{
  const edited=await savedPhoto();
  assert.equal(edited.date_source,'ai_estimate');
  assert.equal(edited.context.approximate_date,'2012-2014');
- assert.equal(edited.context.location,'Test location');
+ assert.equal(edited.context.location,savedLocation);
+ assert.equal((await fetch(origin+'/api/family/locations')).status,401);
+ const suggestions=await (await fetch(origin+'/api/family/locations',{headers:auth})).json();
+ assert.deepEqual(suggestions.locations,[savedLocation],'The saved family edit replaces the contributed location in suggestions');
+
  await gallery.unroute(datingRoute);
  console.log('PASS: dating abstention, decline, reconsideration, confirmed replacement and provenance on save');
  if(safari){
@@ -210,7 +222,10 @@ try{
  await importer.locator('#folder').setInputFiles(directory);
  await importer.locator('#preserveFolders').check();
  await importer.locator('#name').fill('Isolated recovered folder');
- await importer.locator('#location').fill('Synthetic family archive');
+ await importer.locator('#location').fill('sample bay');
+ const rememberedLocation=importer.getByRole('button',{name:savedLocation,exact:true});
+ if(safari)await rememberedLocation.tap();else await rememberedLocation.click();
+ assert.equal(await importer.locator('#location').inputValue(),savedLocation);
  const intercept='**/api/finish';
  await importer.route(intercept,route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'synthetic_interruption'})}));
  await importer.locator('#submit').click();
@@ -228,7 +243,10 @@ try{
  assert.equal(imports[0].files.length,2);
  const importedPhoto=imports[0].files.find(file=>file.name==='folder-image.png');
  assert.ok(importedPhoto);
- assert.equal(importedPhoto.context.location,'Synthetic family archive');
+ assert.equal(importedPhoto.context.location,savedLocation);
+ const reusedLocations=await (await fetch(origin+'/api/family/locations',{headers:auth})).json();
+ assert.deepEqual(reusedLocations.locations,[savedLocation],'Reusing a place does not create duplicate suggestions');
+ console.log('PASS: saved places are suggested privately, searched case-insensitively and reused intact in edits and batch imports.');
  const storedAlbums=await (await fetch(origin+'/api/family/albums',{headers:auth})).json();
  const parent=storedAlbums.albums.find(album=>album.name==='Recovered family photos');
  const sub=storedAlbums.albums.find(album=>album.name==='Childhood'&&album.parent_id===parent?.id);

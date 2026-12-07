@@ -1,3 +1,4 @@
+import {attachLocationSuggestions} from './family-location-suggestions.js';
 import {t, localizeFamilyPage} from './family-language.js';
 import {scanArchiveTranscripts} from '/family-transcription.js';
 import {scanArchivePhotoText} from '/family-ocr.js';
@@ -206,6 +207,7 @@ function editMemory(f,refreshViewer){
   }
   for(const [key,label,,length] of memoryFields){
     const wrap=node('label',t(label),'memory-edit-label'),input=node(key==='description'?'textarea':'input');input.value=valueFor(key);input.maxLength=length;fields[key]=input;wrap.append(input);body.append(wrap);if(key==='people'){input.placeholder=t("Names separated by commas");attachPeopleSuggestions(input,wrap);}
+    if(key==='location')attachLocationSuggestions(input);
   }
   const sourceLabels={family:t("Date supplied by family"),contributor:t("Date supplied by contributor"),ai_estimate:t("AI estimate accepted by family"),camera_exif:t("Verified original capture date")};
   const source=sourceLabels[f.date_source];
