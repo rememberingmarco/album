@@ -53,6 +53,30 @@ const db=(env,sql,...args)=>env.DB.prepare(sql).bind(...args);
 const first=(env,sql,...args)=>db(env,sql,...args).first();
 const all=async(env,sql,...args)=>(await db(env,sql,...args).all()).results;
 const run=(env,sql,...args)=>db(env,sql,...args).run();
+// The media snapshot contains only authorization decisions and display keys.
+const visibilityTables={
+  files:'state,mime,submission_id',
+  submissions:'status,consent,token_hash,created',
+  family_memory_details:'trashed',
+  family_album_files:'',
+  memorial_display_assets:'',
+  memorial_photo_permission:'granted',
+  memorial_display_permission:'',
+  memorial_contributions:'kind,hidden',
+  memorial_curation:'hidden,listed,pin',
+  memorial_live:'',
+  photo_edits:'',
+  memory_fingerprints:'',
+  family_import_sources:'',
+  import_batches:''
+};
+function visibilityTriggers(env){
+  return Object.entries(visibilityTables).flatMap(([table,columns])=>['INSERT','UPDATE','DELETE'].map(action=>{
+    const event=action==='UPDATE'&&columns?'UPDATE OF '+columns:action;
+    return env.DB.prepare(`CREATE TRIGGER IF NOT EXISTS visibility_${table}_${action.toLowerCase()}
+      AFTER ${event} ON ${table} BEGIN UPDATE memorial_media_revision SET revision=revision+1 WHERE id=1; END`);
+  }));
+}
 let schema;
 async function ready(env){
   if(!schema) schema=env.DB.batch([
@@ -116,7 +140,10 @@ async function ready(env){
     env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_recent ON submissions(created DESC,id DESC)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS photo_edits_original ON photo_edits(original_id)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS memory_fingerprints_digest ON memory_fingerprints(digest)"),
-    env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_updated ON submissions(status,updated)")
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_updated ON submissions(status,updated)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_media_revision (id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL)"),
+    env.DB.prepare("INSERT OR IGNORE INTO memorial_media_revision VALUES (1,0)"),
+    ...visibilityTriggers(env)
   ]).catch(e=>{schema=undefined;throw e;});
   await schema;
 }
@@ -224,7 +251,7 @@ async function start(req,env,privateImport=false){
       await run(env,"UPDATE submissions SET updated=? WHERE id=? AND status='pending'",now(),saved.submission_id);
     }else if(s.status==='partial'){
       const reservation=await run(env,"UPDATE submissions SET status='pending',updated=?,reserved=(SELECT COALESCE(SUM(size),0) FROM files WHERE submission_id=? AND state IN ('complete','abandoned')) WHERE id=? AND status='partial' AND "+RESERVED_BYTES+"+(SELECT COALESCE(SUM(size),0) FROM files WHERE submission_id=? AND state='abandoned')<=? AND NOT EXISTS(SELECT 1 FROM files WHERE submission_id=? AND state NOT IN ('complete','abandoned'))",now(),saved.submission_id,saved.submission_id,saved.submission_id,CAP,saved.submission_id);
-      if(reservation.meta.changes===1){
+      if(reservation.meta.changes>0){
         // Reset only abandoned uploads; completed originals, context and album references are retained.
         await run(env,"UPDATE files SET state='pending',upload_id=NULL WHERE submission_id=? AND state='abandoned' AND EXISTS(SELECT 1 FROM submissions WHERE id=? AND status='pending')",saved.submission_id,saved.submission_id);
       }else{
@@ -308,7 +335,7 @@ async function finish(req,env){
     db(env,"UPDATE submissions SET status='submitted',updated=? WHERE id=? AND status='pending' AND NOT EXISTS(SELECT 1 FROM files WHERE submission_id=? AND state!='complete')",now(),s.id,s.id),
     db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE s.id=? AND s.status='submitted' AND f.state='complete' AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%')",MEMORIES,s.id)
   ]);
-  requireThat(result.meta.changes===1||(await first(env,"SELECT id FROM submissions WHERE id=? AND status='submitted'",s.id)),'incomplete',409);
+  requireThat(result.meta.changes>0||(await first(env,"SELECT id FROM submissions WHERE id=? AND status='submitted'",s.id)),'incomplete',409);
   return json({ok:true});
 }
 async function semanticEmbedding(env,texts){
@@ -458,7 +485,7 @@ async function savePreparedJpeg(env,id,bytes,table){
 async function savePreparedAsset(env,id,bytes,table,mime,{pending=false}={}){
   const key='prepared-media/'+crypto.randomUUID();
   const claim=await run(env,"INSERT INTO "+table+"(file_id,object_key,size,created,state) SELECT f.id,?,?,?,'writing' FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN family_memory_details m ON m.file_id=f.id WHERE f.id=? AND f.state='complete' AND (s.status IN ('submitted','partial') OR (?=1 AND s.status='pending')) AND COALESCE(m.trashed,0)=0 AND "+RESERVED_BYTES+"+?<=? ON CONFLICT(file_id) DO NOTHING",key,bytes.length,now(),id,Number(pending),bytes.length,CAP);
-  requireThat(claim.meta.changes===1,'preview_unavailable',409);
+  requireThat(claim.meta.changes>0,'preview_unavailable',409);
   await env.MEDIA.put(key,bytes,{httpMetadata:{contentType:mime}});
   const saved=await run(env,"UPDATE "+table+" SET state='ready' WHERE file_id=? AND object_key=? AND state='writing'",id,key);
   if(!saved.meta.changes){await env.MEDIA.delete(key);throw new Problem('try_again',409);}
@@ -654,7 +681,7 @@ async function permanentlyDelete(req,env,url){
   requireThat(f.trashed&&['complete','deleting'].includes(f.state)&&['submitted','partial'].includes(f.submission_status),'not_in_trash',409);
   if(f.state==='complete'){
     const claimed=await run(env,"UPDATE files SET state='deleting' WHERE id=? AND state='complete' AND EXISTS(SELECT 1 FROM family_memory_details WHERE file_id=? AND trashed=1) AND EXISTS(SELECT 1 FROM submissions WHERE id=? AND status IN ('submitted','partial')) AND NOT EXISTS(SELECT 1 FROM photo_previews WHERE file_id=? AND state<>'ready') AND NOT EXISTS(SELECT 1 FROM memorial_display_assets WHERE file_id=? AND state<>'ready')",f.id,f.id,f.submission_id,f.id,f.id);
-    requireThat(claimed.meta.changes===1,'try_again',409);
+    requireThat(claimed.meta.changes>0,'try_again',409);
   }
   // Only an explicitly requested deletion enters this state. Retrying is idempotent.
   const derivatives=await all(env,"SELECT object_key FROM photo_previews WHERE file_id=? UNION ALL SELECT object_key FROM memorial_display_assets WHERE file_id=?",f.id,f.id);
@@ -1020,20 +1047,46 @@ async function revalidatablePhoto(objectKey){
 function isCurrentPhoto(req,etag){
   return !req.headers.has('Range')&&(req.headers.get('If-None-Match')||'').split(',').some(tag=>tag.trim().replace(/^W\//,'')===etag);
 }
+const publicMediaSnapshots=new WeakMap();
+async function mediaRevision(env){
+  const row=await first(env,'SELECT revision FROM memorial_media_revision WHERE id=1');
+  return row.revision;
+}
+async function publicMediaSnapshot(env){
+  let revision=await mediaRevision(env);
+  for(let attempt=0;attempt<3;attempt++){
+    const cached=publicMediaSnapshots.get(env.DB);
+    if(cached?.revision===revision)return cached;
+    const live=await liveMemorial(env);
+    const assets=new Map();
+    for(const item of await memorialCollectionItems(env,live?.draft||emptyMemorial())){
+      if(visibleMemory(item)){
+        assets.set(item.album+'/'+item.id,{object_key:item.object_key,size:item.display_size,mime:item.mime});
+      }
+    }
+    const fresh=await mediaRevision(env);
+    if(revision===fresh){
+      const snapshot={revision,assets};
+      publicMediaSnapshots.set(env.DB,snapshot);
+      return snapshot;
+    }
+    revision=fresh;
+  }
+  throw new Problem('try_again',503);
+}
 async function publicMemorialMedia(req,env,album,id){
   requireThat([MEMORIES,ARTWORK].includes(album),'not_found',404);
-  async function readAsset(){
-    const live=await liveMemorial(env);
-    const rows=await memorialCollectionItems(env,live?.draft||emptyMemorial(),album);
-    const item=rows.find(item=>item.id===id&&visibleMemory(item));
-    return item?{object_key:item.object_key,size:item.display_size,mime:item.mime}:null;
-  }
-  const asset=await readAsset();
+  const key=album+'/'+id;
+  const snapshot=await publicMediaSnapshot(env);
+  const asset=snapshot.assets.get(key);
   requireThat(asset,'not_found',404);
   const mime=asset.mime.startsWith('video/')?'video/mp4':'image/jpeg';
   const headers=mime==='image/jpeg'?await revalidatablePhoto(asset.object_key):{};
   if(headers.ETag&&isCurrentPhoto(req,headers.ETag))return response(null,304,headers);
-  return serveStoredMedia(req,env,asset,mime,async()=>(await readAsset())?.object_key===asset.object_key,headers);
+  return serveStoredMedia(req,env,asset,mime,async()=>{
+    if(await mediaRevision(env)===snapshot.revision)return true;
+    return (await publicMediaSnapshot(env)).assets.get(key)?.object_key===asset.object_key;
+  },headers);
 }
 
 async function savePublicRendition(req,env,url,family=false){
@@ -1075,7 +1128,7 @@ async function memorialCuration(req,env,url){
     requireThat(typeof data.hidden==='boolean','invalid_request');
     const updated=await run(env,"UPDATE memorial_contributions SET hidden=? WHERE kind='story' AND submission_id=?",
       Number(data.hidden),data.id);
-    requireThat(updated.meta.changes===1,'not_found',404);
+    requireThat(updated.meta.changes>0,'not_found',404);
     return json({ok:true});
   }
   if(data.action==='montage'||data.action==='music'){
@@ -1198,7 +1251,7 @@ async function publishMemorialVersion(env,live,draft){
   db(env,'INSERT INTO memorial_versions(id,content,created) VALUES(?,?,?)',id,JSON.stringify(draft),now()),
   db(env,"INSERT INTO memorial_live(id,version_id) SELECT 1,? WHERE COALESCE((SELECT version_id FROM memorial_live WHERE id=1),'')=? ON CONFLICT(id) DO UPDATE SET version_id=excluded.version_id WHERE memorial_live.version_id=?",id,live?.id||'',live?.id||'')
  ]);
- requireThat(result[1].meta.changes===1,'revision_conflict',409);
+ requireThat(result[1].meta.changes>0,'revision_conflict',409);
  return json({ok:true,live:id,mode:draft.mode});
 }
 async function publicMemorialPhoto(req,env,id){

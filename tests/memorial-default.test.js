@@ -12,7 +12,13 @@ test('older eligible media show automatically and private states still control p
   const origin='https://example.test',password='synthetic-family-password-1234';
   const authorization='Basic '+btoa('family:'+password);
   const template=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
-  const env={DB:makeD1(sql),MEDIA:makeMedia(),ASSETS:{fetch:()=>new Response(template)},
+  const DB=makeD1(sql),prepare=DB.prepare.bind(DB);
+  let galleryScans=0;
+  DB.prepare=statement=>{
+    if(statement.includes('WITH RECURSIVE versions')&&statement.includes('montage_order'))galleryScans++;
+    return prepare(statement);
+  };
+  const env={DB,MEDIA:makeMedia(),ASSETS:{fetch:()=>new Response(template)},
     TURNSTILE_SECRET:'synthetic',FAMILY_PASSWORD:password};
   const req=(path,options={})=>worker.fetch(new Request(origin+path,options),env);
   const family=(path,data)=>req('/api/family/'+path,data?
@@ -75,6 +81,12 @@ test('older eligible media show automatically and private states still control p
     assert.ok(!html.includes(display(id)));
     assert.equal((await req(display(id),{method:'HEAD'})).status,404);
   }
+  const scansAfterFirstMedia=galleryScans;
+  for(let i=0;i<12;i++){
+    assert.equal((await req(display('older-photo'))).status,200);
+    assert.equal((await req(display('older-video'),{headers:{Range:'bytes=0-0'}})).status,206);
+  }
+  assert.equal(galleryScans,scansAfterFirstMedia,'Warm media requests must not rescan the gallery');
   for(const id of ['older-photo','older-video']){
     assert.equal((await family('memorial-curation',{action:'hide',album:'marco-memories',id})).status,200);
     assert.equal((await req(display(id))).status,404);
