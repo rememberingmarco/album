@@ -61,24 +61,25 @@ export function playlistEmbed(value){
   return '';
 }
 
-function galleryTile(item){
+function galleryTile(item,deferred=false){
   const id=encodeURIComponent(item.id),video=item.mime.startsWith('video/');
   const url=item.legacy?'/memorial-photo/'+id:'/memorial-media/'+item.album+'/'+id;
-  const image=item.legacy&&item.frame?
+  let image=item.legacy&&item.frame?
     photo(new Set([item.id]),item.id,'memorial-gallery-frame','',item.frame):
     '<img loading="lazy" decoding="async" src="'+url+'" alt="">';
+  if(deferred)image=image.replace(' loading="lazy"','').replace(' src="',' data-gallery-src="');
   return '<a class="public-tile" href="'+url+'" data-view="'+(video?'video':'image')+
     '" data-description="'+esc(item.description||'')+'" data-photo-name="'+esc(item.display_name||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
-    (video?'<video src="'+url+'#t=0.001" preload="metadata" muted playsinline aria-hidden="true"></video><span aria-hidden="true">▶</span>':image)+'</a>';
+    (video?'<video data-gallery-src="'+url+'#t=0.001" preload="none" muted playsinline aria-hidden="true"></video><span aria-hidden="true">▶</span>':image)+'</a>';
 }
 
 function gallery(id,key,label,items){
   if(!items.length)return '';
   const photos=items.filter(item=>item.mime.startsWith('image/'));
   return '<section class="memorial-section" id="'+id+'"><h2 data-t="'+key+'">'+label+'</h2>'+
-    (photos.length?'<div class="public-gallery gallery-preview">'+photos.slice(0,8).map(galleryTile).join('')+'</div>':'')+
+    (photos.length?'<div class="public-gallery gallery-preview">'+photos.slice(0,8).map(item=>galleryTile(item)).join('')+'</div>':'')+
     '<button class="small-button gallery-more" type="button" data-open-gallery="'+key+'" data-t="viewAll">See all</button>'+
-    '<template data-gallery-items>'+items.map(galleryTile).join('')+'</template></section>';
+    '<template data-gallery-items>'+items.map(item=>galleryTile(item,true)).join('')+'</template></section>';
 }
 
 export function storyCard({story,name}){

@@ -1008,6 +1008,12 @@ async function memorialCollections(env,draft){
     artwork:items.filter(item=>item.album===ARTWORK).map(item=>({...item,description:'',display_name:''}))};
 }
 
+async function revalidatablePhoto(objectKey){
+  return {'Cache-Control':'private, no-cache',ETag:'"'+await hash(objectKey)+'"'};
+}
+function isCurrentPhoto(req,etag){
+  return !req.headers.has('Range')&&(req.headers.get('If-None-Match')||'').split(',').some(tag=>tag.trim().replace(/^W\//,'')===etag);
+}
 async function publicMemorialMedia(req,env,album,id){
   requireThat([MEMORIES,ARTWORK].includes(album),'not_found',404);
   async function readAsset(){
@@ -1019,7 +1025,9 @@ async function publicMemorialMedia(req,env,album,id){
   const asset=await readAsset();
   requireThat(asset,'not_found',404);
   const mime=asset.mime.startsWith('video/')?'video/mp4':'image/jpeg';
-  return serveStoredMedia(req,env,asset,mime,async()=>(await readAsset())?.object_key===asset.object_key);
+  const headers=mime==='image/jpeg'?await revalidatablePhoto(asset.object_key):{};
+  if(headers.ETag&&isCurrentPhoto(req,headers.ETag))return response(null,304,headers);
+  return serveStoredMedia(req,env,asset,mime,async()=>(await readAsset())?.object_key===asset.object_key,headers);
 }
 
 async function savePublicRendition(req,env,url,family=false){
