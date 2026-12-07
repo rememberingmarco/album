@@ -87,12 +87,21 @@ assert.equal(preview.status,200);assert.match(preview.headers.get('content-type'
 const imageBytes=Buffer.from(await preview.arrayBuffer());
 assert.deepEqual(imageBytes,readFileSync('public/marco-preview.jpg'),'Published banner must match approved original bytes');
 assert.equal(imageBytes.length,325022);
-const contributionLink=await fetch(custom+'/contribute?lang=es',{redirect:'manual',cache:'no-store'});
-assert.equal(contributionLink.status,302);
+let contributionLink,sharePage,shareHtml='';
+for(let attempt=0;attempt<12;attempt++){
+  try{
+    [contributionLink,sharePage]=await Promise.all([
+      fetch(custom+'/contribute?lang=es',{redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(8000)}),
+      fetch(custom+'/',{cache:'no-store',signal:AbortSignal.timeout(8000)})
+    ]);
+    shareHtml=await sharePage.text();
+    if(contributionLink.status===302&&sharePage.ok&&shareHtml.includes('id="add-story"'))break;
+  }catch{/* The custom domain can lag behind the newly deployed Worker. */}
+  await new Promise(resolve=>setTimeout(resolve,2500));
+}
+assert.equal(contributionLink?.status,302);
 assert.equal(contributionLink.headers.get('location'),'/?lang=es#contribute');
-const sharePage=await fetch(custom+'/',{cache:'no-store'});
-assert.equal(sharePage.status,200);
-const shareHtml=await sharePage.text();
+assert.equal(sharePage?.status,200);
 assert.match(shareHtml,/<details class="contribution" id="contribute"><summary/);
 assert.match(shareHtml,/<details class="contribution" id="add-story"><summary/);
 assert.match(shareHtml,/mailto:Marcoarango1986@gmail\.com/);
