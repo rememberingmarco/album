@@ -18,7 +18,15 @@ if(!Buffer.from(upstream).equals(bytes)||
 // size export. Draw the original directly, or cache native pixels for filters.
 const previewCache='E=(S.cache(),{x:x.width()/o.width,y:x.height()/o.height})';
 const nativeCache='E=(S.filters()?.length&&S.cache({pixelRatio:Math.max(1,x.width()/o.width,x.height()/o.height)}),{x:x.width()/o.width,y:x.height()/o.height})';
-const source=upstream.replace(previewCache,nativeCache);
+// Use the editor's native rotation action so crop, undo and export share
+// the same state. Four left turns cycle back to the original orientation.
+const rotationTool='function $T(e){var t=e.selectTool,n=e.isSelected;e=e.t;return se.createElement($S,{className:"FIE_rotate-tool-button",id:Ub.ROTATE,label:e("rotateTool"),Icon:LP,onClick:t,isSelected:n})}';
+const leftTurnTool='function $T(e){const editor=bC();return se.createElement($S,{className:"FIE_rotate-tool-button",id:Ub.ROTATE,label:e.t("rotateTool"),Icon:IP,onClick:function(){if(!editor.designLayer)return;const current=editor.adjustments.rotation||0;const rotation=current===-180?90:current-90;editor.dispatch({type:QA,payload:{rotation}})}})}';
+const rotationOptions=/Ub\.ROTATE,\{id:Ub\.ROTATE,Item:\$T,ItemOptions:function\(\)\{.*?\}\}\),Ub\.FLIP_X/;
+const source=upstream.replace(previewCache,nativeCache)
+  .replace(rotationTool,leftTurnTool)
+  .replace(rotationOptions,'Ub.ROTATE,{id:Ub.ROTATE,Item:$T}),Ub.FLIP_X')
+  .replace('rotateTool:"Rotate"','rotateTool:"Rotate left"');
 if(source===upstream||createHash('sha256').update(source).digest('hex')!==editorDigest||
    'sha256-'+createHash('sha256').update(source).digest('base64')!==editorIntegrity){
   throw Error('Full-resolution photo editor integrity check failed');

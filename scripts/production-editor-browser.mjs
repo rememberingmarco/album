@@ -33,6 +33,8 @@ try {
     context.fillRect(0,0,3200,2400);
     context.fillStyle='#b0b0b0';
     for(let x=1;x<3200;x+=2)context.fillRect(x,0,1,2400);
+    context.fillStyle='#d02020';
+    context.fillRect(0,0,48,48);
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
     const editor=new window.FilerobotImageEditor(document.getElementById('editor'),{
       source:URL.createObjectURL(blob),
@@ -58,8 +60,25 @@ try {
   const native=await rendered.jsonValue();
   assert.deepEqual([native.width,native.height],[3200,2400]);
   assert.ok(native.contrast>80,'The production editor must export actual one-pixel detail at full resolution');
+  // A mark in the top left moves to the bottom left after the first left
+  // turn. Check each corner and the native dimensions across a full cycle.
+  const rotate=page.locator('.FIE_rotate-tool-button');
+  await rotate.getByText('Rotate left',{exact:true}).waitFor();
+  for(const turn of [1,2,3,4]){
+    await rotate.click();
+    await page.waitForFunction(count=>{
+      const canvas=window.syntheticEditor.getCurrentImgData({extension:'png'},1).imageData.imageCanvas;
+      const {width,height}=canvas;
+      if(width!==(count%2?2400:3200)||height!==(count%2?3200:2400))return false;
+      const x=count===2||count===3?width-11:10;
+      const y=count===1||count===2?height-11:10;
+      const pixel=canvas.getContext('2d').getImageData(x,y,1,1).data;
+      return pixel[0]>180&&pixel[1]<80&&pixel[2]<80;
+    },turn,{timeout:10000,polling:250});
+  }
+  assert.equal(await page.locator('.FIE_rotate-slider,.FIE_rotate_button_right').count(),0);
   assert.equal((await page.request.get(origin+'/family-photo-editor.html')).status(),401);
-  console.log('PASS: iPhone-profile WebKit loaded the real production script and rendered editing tools and verified a 3200 × 2400 native-detail export from a synthetic photograph in '+Math.round(performance.now()-started)+' ms.');
+  console.log('PASS: iPhone-profile WebKit loaded the real production script and rendered editing tools and verified a 3200 × 2400 native-detail export and four left quarter turns on a synthetic photograph in '+Math.round(performance.now()-started)+' ms.');
 } finally {
   await browser.close();
 }

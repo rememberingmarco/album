@@ -255,3 +255,5 @@ if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY
 // Release live sharpening and native-detail photo editing.
 
 // Keep the selected sharpening strength fixed while applying the edit.
+
+// Release the left-only quarter-turn photo control.

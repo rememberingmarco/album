@@ -92,7 +92,7 @@ async function boot(){
     const url=URL.createObjectURL(file);
     instance?.terminate();
     try{
-      instance=new Editor(host,{source:url,observePluginContainerSize:true,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,savingPixelRatio:1,tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
+      instance=new Editor(host,{source:url,observePluginContainerSize:true,defaultSavedImageType:'jpeg',defaultSavedImageQuality:0.95,savingPixelRatio:1,translations:{rotateTool:t("Rotate left")},tabsIds:[Editor.TABS.ADJUST,Editor.TABS.FINETUNE,Editor.TABS.FILTERS],defaultTabId:Editor.TABS.ADJUST,defaultToolId:Editor.TOOLS.CROP,onSave:async image=>{
         if(saving)return;
         try{const blob=await imageBlob(image);await send(blob,crypto.randomUUID(),prepareEditedPhotoPreview(blob).catch(()=>null));}
         catch{status.textContent=t("The editor could not prepare a copy. Your original is still available.");}
