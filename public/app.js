@@ -1,3 +1,4 @@
+import {applyPhotoFrame} from './memorial-framing.js';
 import {displayKind,makeRendition} from './memorial-rendition.js';
 
 const $=id=>document.getElementById(id);
@@ -21,7 +22,8 @@ Object.assign(copy.en,{
   addMemory:'Add a memory',addStory:'Add a story',storyLabel:'Your story',shareStory:'Share story',
   storyPlaceholder:'Something about Marco you’ll always remember…',storySaved:'Thank you for sharing your story.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',memories:'Memories',stories:'Stories',
-  artwork:'Marco’s art',playlist:'Playlist',viewAll:'View all',openPhoto:'Open photo',openVideo:'Open video',
+  artwork:'Marco’s art',playlist:'Playlist',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
+  mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
   close:'Close',previous:'Previous',next:'Next',watchMontage:'Watch on YouTube',thanksSub:'Thank you for sharing a little piece of Marco.',
   preparingMedia:'Getting your photos and videos ready…',mediaPending:'Your originals were received. Some photos or videos still need a display copy.'
 });
@@ -29,7 +31,8 @@ Object.assign(copy.es,{
   addMemory:'Agrega un recuerdo',addStory:'Agrega una historia',storyLabel:'Tu historia',shareStory:'Compartir historia',
   storyPlaceholder:'Algo de Marco que siempre recordarás…',storySaved:'Gracias por compartir tu historia.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',memories:'Recuerdos',stories:'Historias',
-  artwork:'El arte de Marco',playlist:'Lista de reproducción',viewAll:'Ver todo',openPhoto:'Abrir foto',openVideo:'Abrir video',
+  artwork:'El arte de Marco',playlist:'Lista de reproducción',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
+  mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
   close:'Cerrar',previous:'Anterior',next:'Siguiente',watchMontage:'Ver en YouTube',thanksSub:'Gracias por compartir un pedacito de Marco.',
   preparingMedia:'Preparando tus fotos y videos…',mediaPending:'Recibimos tus archivos originales. Algunas fotos o videos aún necesitan una copia para mostrarse.'
 });
@@ -326,19 +329,76 @@ $('storyForm').addEventListener('submit',async event=>{
 });
 $('story').addEventListener('input',()=>setStoryStatus(''));
 
+function galleryButton(key,labelOnly=false){
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='small-button';
+  if(labelOnly){
+    button.dataset.title=key;
+    button.textContent='×';
+  }else button.dataset.t=key;
+  return button;
+}
+
+const gallery=document.createElement('dialog');
+gallery.className='memory-viewer public-gallery-dialog';
+gallery.setAttribute('aria-labelledby','public-gallery-title');
+const galleryHeader=document.createElement('header');
+galleryHeader.className='gallery-header';
+const galleryTitle=document.createElement('h2');
+galleryTitle.id='public-gallery-title';
+const closeGallery=galleryButton('close',true);
+closeGallery.classList.add('gallery-close');
+galleryHeader.append(galleryTitle,closeGallery);
+const galleryFilters=document.createElement('div');
+galleryFilters.className='gallery-filters';
+galleryFilters.setAttribute('role','group');
+galleryFilters.dataset.title='mediaFilter';
+const galleryItems=document.createElement('div');
+galleryItems.className='public-gallery';
+const galleryEmpty=document.createElement('p');
+galleryEmpty.className='gallery-empty';
+galleryEmpty.setAttribute('role','status');
+const filters=new Map([
+  ['all',galleryButton('allMedia')],
+  ['image',galleryButton('photosOnly')],
+  ['video',galleryButton('videosOnly')]
+]);
+let galleryOpener;
+function filterGallery(kind){
+  for(const [value,button] of filters)button.setAttribute('aria-pressed',String(kind===value));
+  let hasItems=false;
+  for(const tile of galleryItems.children){
+    tile.hidden=kind!=='all'&&tile.dataset.view!==kind;
+    hasItems ||= !tile.hidden;
+  }
+  galleryEmpty.dataset.t=kind==='video'?'emptyVideos':'emptyPhotos';
+  galleryEmpty.textContent=translate(galleryEmpty.dataset.t);
+  galleryEmpty.hidden=hasItems;
+}
+for(const [kind,button] of filters){
+  button.onclick=()=>filterGallery(kind);
+  galleryFilters.append(button);
+}
+gallery.append(galleryHeader,galleryFilters,galleryItems,galleryEmpty);
+document.body.append(gallery);
+closeGallery.onclick=()=>gallery.close();
+gallery.addEventListener('close',()=>{
+  galleryItems.replaceChildren();
+  galleryOpener?.focus();
+});
+
 const viewer=document.createElement('dialog');
 viewer.className='memory-viewer memorial-gallery-dialog';
+viewer.dataset.title='memories';
 const viewerControls=document.createElement('div');
 viewerControls.className='viewer-top';
 const viewerMedia=document.createElement('div');
-const viewerButtons=['previous','close','next'].map(key=>{
-  const button=document.createElement('button');
-  button.type='button';button.className='small-button';button.dataset.t=key;
-  viewerControls.append(button);
-  return button;
-});
-const [previous,close,next]=viewerButtons;
-viewer.append(viewerControls,viewerMedia);
+const viewerCaption=document.createElement('p');
+viewerCaption.className='viewer-caption';
+const [previous,close,next]=['previous','close','next'].map(key=>galleryButton(key));
+viewerControls.append(previous,close,next);
+viewer.append(viewerControls,viewerMedia,viewerCaption);
 document.body.append(viewer);
 let tiles=[],selected=0,openedFrom;
 function showMedia(index){
@@ -347,9 +407,11 @@ function showMedia(index){
   const media=document.createElement(tile.dataset.view==='video'?'video':'img');
   media.className='viewer-media';
   if(media.tagName==='VIDEO'){media.controls=true;media.playsInline=true;}
-  else media.alt=translate('openPhoto');
-  media.src=tile.href;
+  else media.alt='';
+  media.src=tile.getAttribute('href');
   viewerMedia.replaceChildren(media);
+  viewerCaption.textContent=tile.dataset.description;
+  viewerCaption.hidden=!viewerCaption.textContent.trim();
   previous.disabled=index===0;
   next.disabled=index===tiles.length-1;
 }
@@ -363,13 +425,35 @@ viewer.addEventListener('keydown',event=>{
   if(event.key==='ArrowRight'&&!next.disabled)next.click();
 });
 document.addEventListener('click',event=>{
+  const opener=event.target.closest('[data-open-gallery]');
+  if(opener){
+    galleryOpener=opener;
+    galleryTitle.dataset.t=opener.dataset.openGallery;
+    galleryFilters.hidden=opener.dataset.openGallery!=='memories';
+    const items=opener.closest('.memorial-section').querySelector('[data-gallery-items]');
+    galleryItems.replaceChildren(items.content.cloneNode(true));
+    for(const image of galleryItems.querySelectorAll('[data-frame-x]')){
+      applyPhotoFrame(image,{x:image.dataset.frameX,y:image.dataset.frameY,zoom:image.dataset.frameZoom});
+    }
+    filterGallery('all');
+    translateMemorial(gallery);
+    gallery.showModal();
+    closeGallery.focus();
+    return;
+  }
   const tile=event.target.closest('[data-view]');
   if(!tile||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
   event.preventDefault();
   openedFrom=tile;
-  tiles=[...tile.closest('.memorial-section').querySelectorAll('[data-view]')];
-  showMedia(tiles.indexOf(tile));
-  viewer.showModal();close.focus();
+  const inGallery=galleryItems.contains(tile);
+  tiles=inGallery?[...galleryItems.querySelectorAll('[data-view]:not([hidden])')]:
+    [...tile.closest('.memorial-section').querySelector('[data-gallery-items]').content.querySelectorAll('[data-view]')];
+  const href=tile.getAttribute('href');
+  close.dataset.t=inGallery?'backToGallery':'close';
+  close.textContent=translate(close.dataset.t);
+  showMedia(tiles.findIndex(item=>item.getAttribute('href')===href));
+  viewer.showModal();
+  close.focus();
 });
 
 setLanguage(lang);setup();

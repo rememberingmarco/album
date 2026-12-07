@@ -35,9 +35,16 @@ test('older eligible media show automatically and private states still control p
     await env.MEDIA.put('display/'+id,Uint8Array.of(9));
   }
   sql.exec("INSERT INTO family_import_sources VALUES ('private-import'); INSERT INTO memorial_photo_permission VALUES ('revoked',0,'',1)");
+  sql.exec(`INSERT INTO file_context(file_id,description,location) VALUES
+    ('older-photo','Public <caption>','Internal location'),
+    ('private-import','Family-only caption','Internal location'),
+    ('revoked','Revoked caption','Internal location')`);
   const display=id=>'/memorial-media/marco-memories/'+id;
   const homepage=async()=>(await req('/')).text();
-  let html=await homepage();
+  const html=await homepage();
+  assert.match(html,/data-description="Public &lt;caption&gt;"/);
+  assert.doesNotMatch(html,/Family-only caption|Revoked caption|Internal location/);
+  assert.match(html,/data-open-gallery="memories"/);
   for(const id of ['older-photo','older-video']){
     assert.ok(html.includes(display(id)));
     assert.deepEqual(new Uint8Array(await (await req(display(id))).arrayBuffer()),Uint8Array.of(9));

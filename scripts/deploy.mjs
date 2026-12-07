@@ -95,7 +95,8 @@ for(let attempt=0;attempt<12;attempt++){
       fetch(custom+'/',{cache:'no-store',signal:AbortSignal.timeout(8000)})
     ]);
     shareHtml=await sharePage.text();
-    if(contributionLink.status===302&&sharePage.ok&&shareHtml.includes('id="add-story"'))break;
+    const galleryReady=!shareHtml.includes('id="memories"')||shareHtml.includes('data-open-gallery="memories"');
+    if(contributionLink.status===302&&sharePage.ok&&shareHtml.includes('id="add-story"')&&galleryReady)break;
   }catch{/* The custom domain can lag behind the newly deployed Worker. */}
   await new Promise(resolve=>setTimeout(resolve,2500));
 }
@@ -106,6 +107,11 @@ assert.match(shareHtml,/<details class="contribution" id="contribute"><summary/)
 assert.match(shareHtml,/<details class="contribution" id="add-story"><summary/);
 assert.match(shareHtml,/mailto:Marcoarango1986@gmail\.com/);
 assert.doesNotMatch(shareHtml,/id="consent"|Nothing you submit is displayed publicly/);
+if(shareHtml.includes('id="memories"')){
+  assert.match(shareHtml,/class="public-gallery gallery-preview"/);
+  assert.match(shareHtml,/data-open-gallery="memories"/);
+  assert.match(shareHtml,/<template data-gallery-items>/);
+}
 let framing;
 for(let attempt=0;attempt<8;attempt++){
   framing=await fetch(custom+'/memorial-framing.js',{cache:'no-store'});
