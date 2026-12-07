@@ -6,6 +6,7 @@ import {AUDIO_RATE, MAX_AUDIO_CHUNK, validMonoWav} from '../public/audio-chunks.
 import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, MAX_VIDEO_THUMBNAIL_BYTES, ORIGINAL_AI_BYTES, needsCompatiblePreview} from '../public/photo-preview-policy.js';
 import {originalPhotoEvidence,quickTimeCaptureEvidence} from './photo-metadata.js';
 import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors,serializeVector} from './semantic-search.js';
+import {DEFAULT_PUBLIC_MEMORY} from './memorial-eligibility.js';
 import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial,playlistEmbed,youtubeId} from './memorial.js';
 import {eligibleImage,describeImage,suggestPhotoDate,captionTopics,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories,searchWords} from '../public/family-search.js';
@@ -104,7 +105,7 @@ async function ready(env){
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_contributions (submission_id TEXT PRIMARY KEY REFERENCES submissions(id), kind TEXT NOT NULL CHECK(kind IN ('memory','story')), hidden INTEGER NOT NULL DEFAULT 0)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS memorial_curation (album_id TEXT NOT NULL REFERENCES family_albums(id), file_id TEXT NOT NULL REFERENCES files(id), hidden INTEGER NOT NULL DEFAULT 0, listed INTEGER NOT NULL DEFAULT 0, pin INTEGER, PRIMARY KEY(album_id,file_id))"),
     db(env,"INSERT OR IGNORE INTO family_albums(id,parent_id,name,created) VALUES(?,NULL,'Memories',0),(?,NULL,?,0)",MEMORIES,ARTWORK,"Marco's Art"),
-    db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE f.state='complete' AND s.status IN ('submitted','partial') AND (f.mime LIKE 'image/%' OR (f.mime LIKE 'video/%' AND EXISTS(SELECT 1 FROM memorial_contributions c WHERE c.submission_id=s.id AND c.kind='memory')))",MEMORIES),
+    db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE f.state='complete' AND s.status IN ('submitted','partial') AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%')",MEMORIES),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS admission_network_time ON admission(network,created)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS files_submission ON files(submission_id)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_updated ON submissions(status,updated)")
@@ -288,7 +289,7 @@ async function finish(req,env){
   requireThat(s.status==='pending','expired',409);
   const [result]=await env.DB.batch([
     db(env,"UPDATE submissions SET status='submitted',updated=? WHERE id=? AND status='pending' AND NOT EXISTS(SELECT 1 FROM files WHERE submission_id=? AND state!='complete')",now(),s.id,s.id),
-    db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE s.id=? AND s.status='submitted' AND f.state='complete' AND (f.mime LIKE 'image/%' OR (f.mime LIKE 'video/%' AND EXISTS(SELECT 1 FROM memorial_contributions c WHERE c.submission_id=s.id AND c.kind='memory')))",MEMORIES,s.id)
+    db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE s.id=? AND s.status='submitted' AND f.state='complete' AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%')",MEMORIES,s.id)
   ]);
   requireThat(result.meta.changes===1||(await first(env,"SELECT id FROM submissions WHERE id=? AND status='submitted'",s.id)),'incomplete',409);
   return json({ok:true});
@@ -870,7 +871,7 @@ const COLLECTION_FROM=`
 `;
 const COLLECTION_CANDIDATE="f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND (f.mime LIKE 'image/%' OR (af.album_id=? AND f.mime LIKE 'video/%'))";
 const COLLECTION_ALLOWED=`(
-  (af.album_id=? AND c.kind='memory' AND c.hidden=0 AND s.status='submitted' AND COALESCE(p.granted,1)=1)
+  (af.album_id=? AND ${DEFAULT_PUBLIC_MEMORY})
   OR (p.granted=1 AND x.file_id IS NOT NULL AND (af.album_id=? OR h.listed=1 OR f.id IN (SELECT value FROM json_each(?))))
 )`;
 const COLLECTION_VISIBLE="COALESCE(h.hidden,0)=0 AND d.file_id IS NOT NULL AND "+COLLECTION_ALLOWED;
@@ -915,8 +916,12 @@ async function publicMemorialMedia(req,env,album,id){
 async function savePublicRendition(req,env,url,family=false){
   requireThat(req.method==='PUT'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
   const id=url.searchParams.get('file');
-  const f=await first(env,"SELECT f.*,s.status,c.kind FROM files f JOIN submissions s ON s.id=f.submission_id LEFT JOIN memorial_contributions c ON c.submission_id=s.id WHERE f.id=? AND f.state='complete'",id);
-  requireThat(f&&f.kind==='memory'&&(f.mime.startsWith('image/')||f.mime.startsWith('video/')),'not_found',404);
+  const f=await first(env,`SELECT f.*,s.status,c.kind,${DEFAULT_PUBLIC_MEMORY} AS eligible
+    FROM files f JOIN submissions s ON s.id=f.submission_id
+    LEFT JOIN memorial_contributions c ON c.submission_id=s.id
+    LEFT JOIN memorial_photo_permission p ON p.file_id=f.id
+    WHERE f.id=? AND f.state='complete'`,id);
+  requireThat(f&&(family?f.eligible:f.kind==='memory')&&(f.mime.startsWith('image/')||f.mime.startsWith('video/')),'not_found',404);
   if(!family){
     await session(req,env,f.submission_id);
     requireThat(['pending','submitted'].includes(f.status),'expired',409);
@@ -937,7 +942,7 @@ async function memorialCuration(req,env,url){
   const live=await liveMemorial(env),draft=live?.draft||emptyMemorial();
   if(req.method==='GET'){
     const items=await all(env,`SELECT f.id,f.name,f.mime,f.size,af.album_id AS album,h.pin,COALESCE(h.hidden,0) AS hidden,
-      d.file_id IS NOT NULL AS ready,COALESCE(c.kind='memory',0) AS contribution,p.granted=1 AND x.file_id IS NOT NULL AS permitted,`+COLLECTION_ALLOWED+" AS eligible"+
+      d.file_id IS NOT NULL AS ready,${DEFAULT_PUBLIC_MEMORY} AS contribution,p.granted=1 AND x.file_id IS NOT NULL AS permitted,`+COLLECTION_ALLOWED+" AS eligible"+
       COLLECTION_FROM+" WHERE af.album_id IN (?,?) AND "+COLLECTION_CANDIDATE+" ORDER BY h.pin IS NULL,h.pin,s.created DESC,f.id",
       MEMORIES,ARTWORK,JSON.stringify(draft.gallery),MEMORIES,ARTWORK,MEMORIES);
     const stories=await all(env,"SELECT s.id,s.name,s.story,c.hidden"+STORY_FROM+" ORDER BY s.created DESC,s.id");

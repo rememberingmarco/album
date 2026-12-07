@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import worker from '../src/worker.js';
+import {makeD1,makeMedia} from '../test/fixtures/worker-storage.mjs';
+
+test('older eligible media show automatically and private states still control public access',async t=>{
+  const sql=new DatabaseSync(':memory:');
+  t.after(()=>sql.close());
+  sql.exec('PRAGMA foreign_keys=ON');
+  const origin='https://example.test',password='synthetic-family-password-1234';
+  const authorization='Basic '+btoa('family:'+password);
+  const template=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+  const env={DB:makeD1(sql),MEDIA:makeMedia(),ASSETS:{fetch:()=>new Response(template)},
+    TURNSTILE_SECRET:'synthetic',FAMILY_PASSWORD:password};
+  const req=(path,options={})=>worker.fetch(new Request(origin+path,options),env);
+  const family=(path,data)=>req('/api/family/'+path,data?
+    {method:'POST',headers:{Authorization:authorization,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(data)}:
+    {headers:{Authorization:authorization}});
+  await family('memorial-curation');
+
+  const addSubmission=sql.prepare("INSERT INTO submissions VALUES (?,?,'','',?,'en','submitted',0,1,1)");
+  const addFile=sql.prepare("INSERT INTO files VALUES (?,?,?||'.jpg',?,1,?,NULL,'complete')");
+  const addMembership=sql.prepare("INSERT INTO family_album_files VALUES ('marco-memories',?)");
+  const addRendition=sql.prepare("INSERT INTO memorial_display_assets VALUES (?,?,1,1,'ready')");
+  const files=['older-photo','older-video','private-import','no-consent','revoked','restored-backup','pending'];
+  for(const id of files){
+    addSubmission.run(id,id==='restored-backup'?'restored-closed':'synthetic',Number(id!=='no-consent'));
+    addFile.run(id,id,id,id==='older-video'?'video/mp4':'image/jpeg','private/'+id);
+    addMembership.run(id);
+    await env.MEDIA.put('private/'+id,Uint8Array.of(7));
+    if(id==='pending')continue;
+    addRendition.run(id,'display/'+id);
+    await env.MEDIA.put('display/'+id,Uint8Array.of(9));
+  }
+  sql.exec("INSERT INTO family_import_sources VALUES ('private-import'); INSERT INTO memorial_photo_permission VALUES ('revoked',0,'',1)");
+  const display=id=>'/memorial-media/marco-memories/'+id;
+  const homepage=async()=>(await req('/')).text();
+  let html=await homepage();
+  for(const id of ['older-photo','older-video']){
+    assert.ok(html.includes(display(id)));
+    assert.deepEqual(new Uint8Array(await (await req(display(id))).arrayBuffer()),Uint8Array.of(9));
+    assert.equal((await req('/api/family/media/'+id)).status,401);
+  }
+  for(const id of ['private-import','no-consent','revoked','restored-backup','pending']){
+    assert.ok(!html.includes(display(id)));
+    assert.equal((await req(display(id),{method:'HEAD'})).status,404);
+  }
+  for(const id of ['older-photo','older-video']){
+    assert.equal((await family('memorial-curation',{action:'hide',album:'marco-memories',id})).status,200);
+    assert.equal((await req(display(id))).status,404);
+  }
+  assert.doesNotMatch(await homepage(),/id="memories"/);
+  assert.equal((await family('memorial-curation',{action:'restore',album:'marco-memories',id:'older-photo'})).status,200);
+  assert.ok((await homepage()).includes(display('older-photo')));
+  assert.ok(!(await homepage()).includes(display('older-video')));
+});
