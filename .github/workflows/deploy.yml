@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/deploy.yml'
       - 'scripts/deploy.mjs'
+      - 'scripts/production-editor-browser.mjs'
 permissions:
   contents: read
 concurrency:

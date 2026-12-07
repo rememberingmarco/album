@@ -42,11 +42,20 @@ try {
     window.syntheticEditor=editor;
   });
   await page.locator('.FIE_rotate-tool-button').waitFor({state:'visible'});
-  const native=await page.evaluate(()=>{
-    const {imageCanvas:canvas}=window.syntheticEditor.getCurrentImgData({extension:'png'},1).imageData;
-    const pixels=canvas.getContext('2d').getImageData(1600,1200,2,1).data;
-    return {width:canvas.width,height:canvas.height,contrast:Math.abs(pixels[0]-pixels[4])};
-  });
+  // The tools can appear before Filerobot has initialized its image layer.
+  // Wait for its actual native-size rendering before judging the export.
+  const rendered=await page.waitForFunction(()=>{
+    try{
+      const canvas=window.syntheticEditor.getCurrentImgData({extension:'png'},1).imageData?.imageCanvas;
+      if(!canvas?.width)return false;
+      const pixels=canvas.getContext('2d').getImageData(1600,1200,2,1).data;
+      return {width:canvas.width,height:canvas.height,contrast:Math.abs(pixels[0]-pixels[4])};
+    }catch(error){
+      if(error instanceof TypeError&&String(error.message).includes('attrs'))return false;
+      throw error;
+    }
+  },null,{timeout:10000,polling:250});
+  const native=await rendered.jsonValue();
   assert.deepEqual([native.width,native.height],[3200,2400]);
   assert.ok(native.contrast>80,'The production editor must export actual one-pixel detail at full resolution');
   assert.equal((await page.request.get(origin+'/family-photo-editor.html')).status(),401);
