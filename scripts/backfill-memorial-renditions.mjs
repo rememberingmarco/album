@@ -126,12 +126,12 @@ async function saveRendition(file,eligibility,args){
   const claim=await sql(`INSERT INTO memorial_display_assets(file_id,object_key,size,created,state)
     SELECT f.id,?,?,?,'writing' ${eligibility} AND f.id=? AND ${RESERVED_BYTES}+?<=?
     ON CONFLICT(file_id) DO NOTHING`,[key,bytes.length,Date.now(),...args,file.id,bytes.length,CAP]);
-  if(claim.meta.changes!==1)return 'deferred';
+  if(!claim.meta.changes)return 'deferred';
   await request(objectPath(key),{method:'PUT',headers:{'Content-Type':mime},body:bytes});
   const stored=await readObject(key,bytes.length);
   assert.ok(stored.equals(bytes),'Display copy storage verification failed');
   const done=await sql("UPDATE memorial_display_assets SET state='ready' WHERE file_id=? AND object_key=? AND state='writing'",[file.id,key]);
-  assert.equal(done.meta.changes,1);
+  assert.ok(done.meta.changes>0,'Display copy state was not updated');
   return 'created';
 }
 
