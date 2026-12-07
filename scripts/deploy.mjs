@@ -158,6 +158,8 @@ assert.equal(publishedEditor.status,200,'The live pinned editor bundle must be s
 assert.match(publishedEditor.headers.get('content-type')||'',/^application\/javascript/);
 assert.equal(createHash('sha256').update(Buffer.from(await publishedEditor.arrayBuffer())).digest('hex'),editorDigest);
 console.log('Live editor code matches the pinned bytes.');
+const signedOutThumbnail=await fetch(custom+'/api/family/media/synthetic-id?preview=1&only=1&thumbnail=1',{redirect:'manual'});
+assert.equal(signedOutThumbnail.status,401);
 const privatePreview=await fetch(custom+'/api/family/media/synthetic-id?preview=1',{redirect:'manual'});
 assert.equal(privatePreview.status,401);
 const publicPreview=await fetch(custom+'/memorial-photo/synthetic-id',{redirect:'manual'});

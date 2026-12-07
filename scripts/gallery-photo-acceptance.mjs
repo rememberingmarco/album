@@ -35,10 +35,23 @@ try{
     httpCredentials:{username:'family',password,origin}
   });
   // Exercise browsers without the newer timeout API and with native image auth denied.
-  await context.addInitScript(()=>{AbortSignal.timeout=undefined;});
+  await context.addInitScript(()=>{
+    AbortSignal.timeout=undefined;
+    const decode=HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode=function(){
+      return this.hidden?new Promise(()=>{}):decode.call(this);
+    };
+    window.IntersectionObserver=class {
+      observe(){}
+      unobserve(){}
+      disconnect(){}
+    };
+  });
   const page=await context.newPage();
   await page.goto(origin+'/family/upload-folders');
   await page.locator('#files').setInputFiles(images);
+  await page.locator('#homepageSelection > summary').click();
+  await page.locator('#clearPublicPhotos').click();
   await page.locator('#date').fill('Summer 2015');
   await page.locator('#location').fill('Beach');
   await page.locator('#submit').click();

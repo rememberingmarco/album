@@ -1647,9 +1647,14 @@ async function media(req,env,url){
   const onlyPreview=url.searchParams.get('only')==='1';
   if(!download&&url.searchParams.get('preview')==='1'&&
     ((f.mime.startsWith('image/')&&(onlyPreview||needsCompatiblePreview(f)))||(onlyPreview&&f.mime.startsWith('video/')))){
-    const preview=await first(env,"SELECT object_key,size FROM photo_previews WHERE file_id=? AND state='ready'",f.id);
-    if(preview){
-      const head=req.method==='HEAD';
+    // A memorial rendition is a fallback for this exact version's family tile.
+    // Original downloads and full-size requests still follow their own path.
+    const useDisplay=onlyPreview&&url.searchParams.get('thumbnail')==='1'&&f.mime.startsWith('image/');
+    const previews=await all(env,`SELECT object_key,size,0 AS priority FROM photo_previews WHERE file_id=? AND state='ready'
+      UNION ALL SELECT object_key,size,1 FROM memorial_display_assets WHERE file_id=? AND state='ready' AND ?=1
+      ORDER BY priority`,f.id,f.id,Number(useDisplay));
+    const head=req.method==='HEAD';
+    for(const preview of previews){
       const image=head?await env.MEDIA.head(preview.object_key):await env.MEDIA.get(preview.object_key);
       if(image?.size===preview.size)return response(head?null:image.body,200,{'Content-Type':'image/jpeg','Content-Length':String(preview.size)});
     }

@@ -1,4 +1,4 @@
-import {decode, encodePreview} from './image-preview.js';
+import {decode, decodeImageElement, encodePreview} from './image-preview.js';
 export {encodePreview} from './image-preview.js';
 import {MAX_VIDEO_THUMBNAIL_BYTES, needsCompatiblePreview, photoUrl} from './photo-preview-policy.js';
 
@@ -109,7 +109,7 @@ export async function fullPhoto(id, {originalFirst = false, timeout} = {}) {
       try {
         const probe = new Image();
         probe.src = local;
-        await probe.decode();
+        await decodeImageElement(probe);
         if (url === original) verifiedOriginals.add(blob);
         return blob;
       } finally { URL.revokeObjectURL(local); }
@@ -195,7 +195,6 @@ async function prepareVideo(file) {
 // browsers can stall while hidden or fail to reuse the page's credentials.
 const previewJobs = new WeakMap();
 const waiting = new Map();
-const queue = [];
 const recentImages = new Map();
 const displayedImages = new Map();
 const cachedImages = new Map();
@@ -208,49 +207,55 @@ export function foregroundPhotoRequestsPending() {
   return Boolean(inFlight || fullInFlight);
 }
 
-const nearViewport = typeof IntersectionObserver === 'function'
-  ? new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        const job = waiting.get(entry.target);
-        waiting.delete(entry.target);
-        nearViewport.unobserve(entry.target);
-        if (job) queuePreview(job);
-      }
-    }, {rootMargin: '320px 0px'})
-  : null;
+let previewFrame;
+function schedulePreviews(){
+  if(previewFrame!==undefined)return;
+  previewFrame=requestAnimationFrame(()=>{
+    previewFrame=undefined;
+    pumpPreviews();
+  });
+}
 
-if (typeof MutationObserver === 'function') {
-  const removeDisconnected = new MutationObserver(() => {
+if (typeof document !== 'undefined') {
+  window.addEventListener('scroll',schedulePreviews,{capture:true,passive:true});
+  window.addEventListener('resize',schedulePreviews);
+  window.visualViewport?.addEventListener('resize',schedulePreviews);
+  document.addEventListener('toggle',schedulePreviews,true);
+  const observer = new MutationObserver(() => {
     for (const [image, url] of displayedImages) {
       if (!image.isConnected) {
         URL.revokeObjectURL(url);
         displayedImages.delete(image);
       }
     }
-    for (const target of waiting.keys()) {
-      if (!target.isConnected) {
-        waiting.delete(target);
-        nearViewport?.unobserve(target);
-      }
-    }
+    schedulePreviews();
   });
-  removeDisconnected.observe(document.documentElement, {childList: true, subtree: true});
-}
-
-function queuePreview(job) {
-  queue.push(job);
-  pumpPreviews();
+  observer.observe(document.documentElement,{childList:true,subtree:true});
 }
 
 function pumpPreviews() {
-  while (inFlight < 4 && queue.length) {
-    const next = queue.shift();
-    if (!next.image.isConnected || previewJobs.get(next.image) !== next) continue;
+  if(inFlight>=4)return;
+  const viewport=window.visualViewport;
+  const top=viewport?.offsetTop||0,bottom=top+(viewport?.height||window.innerHeight);
+  const candidates=[];
+  for(const [image,job] of waiting){
+    if(!image.isConnected||previewJobs.get(image)!==job){
+      waiting.delete(image);
+      continue;
+    }
+    const own=image.getBoundingClientRect();
+    const bounds=own.height?own:(image.parentElement?.getBoundingClientRect()||own);
+    if(!bounds.height||bounds.bottom<top-96||bounds.top>bottom+96)continue;
+    const distance=Math.max(0,top-bounds.bottom,bounds.top-bottom);
+    candidates.push({job,distance});
+  }
+  candidates.sort((a,b)=>a.distance-b.distance);
+  for(const {job} of candidates.slice(0,4-inFlight)){
+    waiting.delete(job.image);
     inFlight++;
-    void deliverPreview(next).finally(() => {
+    void deliverPreview(job).finally(()=>{
       inFlight--;
-      pumpPreviews();
+      schedulePreviews();
     });
   }
 }
@@ -295,19 +300,18 @@ async function displayImage(image, blob, current, resolution) {
   const local = URL.createObjectURL(blob);
   const previous = displayedImages.get(image);
   try {
+    const decoded = new Image();
+    decoded.src = local;
+    await decodeImageElement(decoded);
+    if (!current()) return false;
     image.loading = 'eager';
     image.src = local;
-    await image.decode();
-    if (!current()) return false;
     if (previous) URL.revokeObjectURL(previous);
     displayedImages.set(image, local);
     image.dataset.photoResolution = resolution;
     image.dataset.originalReady = resolution === 'full' && verifiedOriginals.has(blob) ? '1' : '';
     image.dispatchEvent(new Event('preview-loaded'));
     return true;
-  } catch (error) {
-    if (previous && current()) image.src = previous;
-    throw error;
   } finally {
     if (displayedImages.get(image) !== local) URL.revokeObjectURL(local);
   }
@@ -367,18 +371,15 @@ export function previewImage(image, id, {onlyPrepared = false, ready = false, th
       (ready ? '&ready=1' : '')
   };
   previewJobs.set(image, job);
-  const target = image.hidden ? image.parentElement : image;
   if (job.full && image.loading !== 'lazy') {
     queueMicrotask(() => {
       if (!image.isConnected || previewJobs.get(image) !== job) return;
       fullInFlight++;
       void deliverPreview(job).finally(() => { fullInFlight--; });
     });
-  } else if (image.loading === 'lazy' && target && nearViewport) {
-    waiting.set(target, job);
-    nearViewport.observe(target);
   } else {
-    queueMicrotask(() => queuePreview(job));
+    waiting.set(image,job);
+    schedulePreviews();
   }
 }
 
