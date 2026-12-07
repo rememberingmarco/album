@@ -107,6 +107,8 @@ assert.equal(sharePage?.status,200);
 assert.match(shareHtml,/<details class="contribution" id="contribute"><summary/);
 assert.match(shareHtml,/<details class="contribution" id="add-story"><summary/);
 assert.match(shareHtml,/mailto:Marcoarango1986@gmail\.com/);
+const hero=shareHtml.match(/<header class="hero" id="hero">[\s\S]*?<\/header>/)?.[0];
+assert.ok(hero?.includes('href="https://www.gofundme.com/f/remembering-my-uncle-marco-arango" data-t="supportFamily">Please support the family if you can!'));
 assert.doesNotMatch(shareHtml,/id="consent"|Nothing you submit is displayed publicly/);
 if(shareHtml.includes('id="memories"')){
   const preview=shareHtml.match(/<section class="memorial-section" id="memories">([\s\S]*?)<template data-gallery-items>/)?.[1];
