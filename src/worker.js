@@ -1022,12 +1022,18 @@ async function memorialCollectionItems(env,draft,album=null,includeViews=false){
     SELECT f.id,f.name,f.mime,f.size,af.album_id AS album,h.pin,o.position,COALESCE(h.hidden,0) AS hidden,s.created,
       v.root_id,e.created AS edited,fp.digest,p.granted=0 AS revoked,d.object_key,d.size AS display_size,photo_name.display_name,
       COALESCE(m.description,context.description,'') AS description,
+      COALESCE(m.approximate_date,context.approximate_date,'') AS approximate_date,
+      COALESCE(people.family_override,people.contributed,'') AS people,
+      COALESCE(m.location,context.location,'') AS location,
+      COALESCE(m.occasion,context.occasion,'') AS occasion,
       d.file_id IS NOT NULL AS ready,${includeViews?'detail.object_key AS detail_key,detail.size AS detail_size,thumb.object_key AS thumb_key,thumb.size AS thumb_size,':''}
       ${DEFAULT_PUBLIC_MEMORY} AS contribution,
       p.granted=1 AND x.file_id IS NOT NULL AS permitted,`+COLLECTION_ALLOWED+" AS eligible"+
     COLLECTION_FROM+` LEFT JOIN versions v ON v.file_id=f.id
     LEFT JOIN photo_edits e ON e.file_id=f.id LEFT JOIN memory_fingerprints fp ON fp.file_id=f.id
-    LEFT JOIN file_context context ON context.file_id=f.id LEFT JOIN family_photo_names photo_name ON photo_name.file_id=f.id
+    LEFT JOIN file_context context ON context.file_id=f.id
+    LEFT JOIN family_photo_names photo_name ON photo_name.file_id=f.id
+    LEFT JOIN memory_people people ON people.file_id=f.id
     ${includeViews?"LEFT JOIN memorial_viewer_assets detail ON detail.file_id=f.id AND detail.state='ready' LEFT JOIN memorial_thumbnail_assets thumb ON thumb.file_id=f.id AND thumb.state='ready'":''}
     WHERE af.album_id IN (?,?) AND `+COLLECTION_CANDIDATE+
     " AND (? IS NULL OR af.album_id=?) ORDER BY h.pin IS NULL,h.pin,s.created DESC,f.id",
@@ -1048,7 +1054,7 @@ async function memorialCollections(env,draft){
   const items=(await memorialCollectionItems(env,draft)).filter(visibleMemory);
   const stories=await all(env,"SELECT s.story,s.name"+STORY_FROM+" AND c.hidden=0 ORDER BY s.created DESC,s.id");
   return {memories:items.filter(item=>item.album===MEMORIES),stories,
-    artwork:items.filter(item=>item.album===ARTWORK).map(item=>({...item,description:'',display_name:''}))};
+    artwork:items.filter(item=>item.album===ARTWORK).map(item=>({...item,contribution:false,description:'',display_name:''}))};
 }
 
 async function revalidatablePhoto(objectKey){

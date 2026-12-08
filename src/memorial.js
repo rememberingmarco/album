@@ -70,9 +70,13 @@ function galleryTile(item,deferred=false){
     photo(new Set([item.id]),item.id,'memorial-gallery-frame','',item.frame).replace(url,thumb):
     '<img loading="lazy" decoding="async" src="'+thumb+'" alt="">';
   if(deferred)image=image.replace(' loading="lazy"','').replace(' src="',' data-gallery-src="');
+  const details=item.contribution?Object.entries({
+    'memory-date':item.approximate_date,'memory-people':item.people,
+    'memory-location':item.location,'memory-occasion':item.occasion
+  }).filter(([,value])=>value?.trim()).map(([key,value])=>' data-'+key+'="'+esc(value)+'"').join(''):'';
   return '<a class="public-tile" href="'+url+'" data-view="'+(video?'video':'image')+
     '"'+(video?'':' data-photo-thumb="'+thumb+'" data-photo-detail="'+media+'?view=detail"')+
-    ' data-description="'+esc(item.description||'')+'" data-photo-name="'+esc(item.display_name||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
+    details+' data-description="'+esc(item.description||'')+'" data-photo-name="'+esc(item.display_name||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
     (video?'<img data-gallery-src="'+url+'?poster=1" decoding="async" alt=""><span aria-hidden="true">▶</span>':image)+'</a>';
 }
 
