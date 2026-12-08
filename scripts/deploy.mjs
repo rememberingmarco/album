@@ -132,6 +132,7 @@ const galleryCode=await fetch(custom+'/app.js',{cache:'no-store'});
 assert.equal(galleryCode.status,200);
 const publicCode=await galleryCode.text();
 assert.match(publicCode,/loadGalleryMedia/);
+assert.match(publicCode,/viewer-details/);
 assert.match(publicCode,/prepareGalleryAfterSave/);
 assert.match(publicCode,/upload-file-preview/);
 const selectedPreviews=await fetch(custom+'/upload-previews.js',{cache:'no-store'});

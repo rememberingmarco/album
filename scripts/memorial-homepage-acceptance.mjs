@@ -98,7 +98,15 @@ try{
   await page.locator('#es').click();
   assert.equal(await page.getByRole('textbox',{name:'Nombre de la foto (opcional)',exact:true}).inputValue(),photoName);
   await page.locator('#en').click();
-  await page.locator('#files .file-context textarea').first().fill('Marco at the picnic <3');
+  const photoContext=page.locator('#files .file-context').first();
+  const publishedDetails=[
+    ['When was this taken?','Date','Summer 1992'],
+    ['Who is in this photo?','People','Marco & cousins'],
+    ['Where was this taken?','Location','Half Moon Bay'],
+    ['What was the occasion?','Occasion','Family picnic']
+  ];
+  for(const [field,,value] of publishedDetails)await photoContext.getByLabel(field,{exact:true}).fill(value);
+  await photoContext.locator('textarea').fill('Marco at the picnic <3');
   const videoContext=page.locator('#files .file-context').nth(1);
   await videoContext.locator('summary').click();
   await videoContext.locator('textarea').fill('A little video from the picnic.');
@@ -168,6 +176,9 @@ try{
   await page.getByRole('button',{name:'Fit photo',exact:true}).click();
   assert.equal(await page.locator('dialog[open] .viewer-caption').innerText(),'Marco at the picnic <3');
   assert.equal(await page.locator('dialog[open] .viewer-photo-title').innerText(),photoName);
+  const contextViewer=page.locator('.memorial-gallery-dialog');
+  const visibleDetails=()=>contextViewer.locator('.viewer-details :is(dt, dd)').allTextContents();
+  assert.deepEqual(await visibleDetails(),publishedDetails.flatMap(([,label,value])=>[label,value]));
   await page.getByRole('button',{name:'Close'}).click();
   assert.equal(await page.locator('dialog[open]').count(),0);
   console.log('PASS: photo and video display copies, decoded gallery image, lightbox and video range');
@@ -180,11 +191,15 @@ try{
   const familyName=familyGallery.getByRole('textbox',{name:'Photo name',exact:true});
   assert.equal(await familyName.inputValue(),photoName);
   await familyName.fill('Marco at the family picnic');
+  await familyGallery.getByRole('textbox',{name:'Where was this taken?',exact:true}).fill('San Mateo County');
+  await familyGallery.getByRole('textbox',{name:'What was the occasion?',exact:true}).fill('');
+  const savedDetails=familyGallery.waitForResponse(response=>new URL(response.url()).pathname==='/api/family/details'&&response.request().method()==='POST');
   await familyGallery.getByRole('button',{name:'Save details',exact:true}).click();
-  await familyGallery.locator('.memory-viewer[open]').getByText('Marco at the family picnic',{exact:true}).waitFor();
+  assert.ok((await savedDetails).ok());
   await page.goto(origin+'/?lang=en&fixture=photo-name');
   await page.locator('#memories').getByRole('link',{name:'Open photo · Marco at the family picnic',exact:true}).click();
   assert.equal(await page.locator('dialog[open] .viewer-photo-title').innerText(),'Marco at the family picnic');
+  assert.deepEqual(await visibleDetails(),['Date','Summer 1992','People','Marco & cousins','Location','San Mateo County']);
   await page.getByRole('button',{name:'Close',exact:true}).click();
   console.log('PASS: contributor photo name survives language changes, family can rename it, and the public photo shows the saved title');
   const editor=await familyContext.newPage();
@@ -392,6 +407,16 @@ try{
   await page.locator('#es').click();
   await page.locator('#memories').getByRole('button',{name:'Ver todo',exact:true}).click();
   await gallery.getByRole('button',{name:'Fotos',exact:true}).waitFor();
+  await gallery.getByRole('link',{name:'Abrir foto · Marco at the family picnic',exact:true}).click();
+  assert.deepEqual(await visibleDetails(),['Fecha','Summer 1992','Personas','Marco & cousins','Lugar','San Mateo County']);
+  const adjacent=contextViewer.getByRole('button',{name:'Anterior',exact:true});
+  assert.equal(await adjacent.isDisabled(),false);
+  await adjacent.click();
+  assert.equal(await contextViewer.locator('.viewer-details').isHidden(),true);
+  assert.deepEqual(await visibleDetails(),[]);
+  await contextViewer.getByRole('button',{name:'Siguiente',exact:true}).click();
+  assert.deepEqual(await visibleDetails(),['Fecha','Summer 1992','Personas','Marco & cousins','Lugar','San Mateo County']);
+  await contextViewer.getByRole('button',{name:'Volver a la galería',exact:true}).click();
   await gallery.getByRole('button',{name:'Cerrar',exact:true}).click();
   console.log('PASS: responsive gallery limits, See all window, Photos and Videos filters, captions and return focus');
   const visibleOrder=async()=>(await galleryTiles()).map(tile=>tile.href.split('/').pop());

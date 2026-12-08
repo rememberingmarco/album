@@ -30,6 +30,7 @@ Object.assign(copy.en,{
   storySending:'Sharing your story…',contactFamily:'Contact the family',supportFamily:'Please support the family if you can!',memories:'Memories',stories:'Stories',
   artwork:'Marco’s art',playlist:'Playlist',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
   mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
+  memoryDate:'Date',memoryPeople:'People',memoryLocation:'Location',memoryOccasion:'Occasion',
   close:'Close',previous:'Previous',next:'Next',watchMontage:'Watch on YouTube',thanksSub:'Thank you for sharing a little piece of Marco.',
   memorialUnavailable:'Shared memories and uploads are temporarily unavailable.',
   database_daily_limit:'Sharing is temporarily unavailable. Please try again later.',
@@ -43,6 +44,7 @@ Object.assign(copy.es,{
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',supportFamily:'¡Si puedes, apoya a la familia!',memories:'Recuerdos',stories:'Historias',
   artwork:'El arte de Marco',playlist:'Lista de reproducción',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
   mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
+  memoryDate:'Fecha',memoryPeople:'Personas',memoryLocation:'Lugar',memoryOccasion:'Ocasión',
   close:'Cerrar',previous:'Anterior',next:'Siguiente',watchMontage:'Ver en YouTube',thanksSub:'Gracias por compartir un pedacito de Marco.',
   memorialUnavailable:'Los recuerdos compartidos y las cargas no están disponibles por ahora.',
   database_daily_limit:'Por ahora no se pueden compartir recuerdos. Inténtalo más tarde.',
@@ -600,9 +602,11 @@ const viewerPhotoName=document.createElement('h2');
 viewerPhotoName.className='viewer-photo-title';
 const viewerCaption=document.createElement('p');
 viewerCaption.className='viewer-caption';
+const viewerDetails=document.createElement('dl');
+viewerDetails.className='viewer-details';
 const [previous,close,next]=['previous','close','next'].map(key=>galleryButton(key));
 viewerControls.append(previous,close,next);
-viewer.append(viewerControls,viewerMedia,zoomPhoto,viewerPhotoName,viewerCaption);
+viewer.append(viewerControls,viewerMedia,zoomPhoto,viewerPhotoName,viewerCaption,viewerDetails);
 document.body.append(viewer);
 let tiles=[],selected=0,openedFrom,detailController,detailUrl;
 function resetViewerImage(){
@@ -662,8 +666,20 @@ function showMedia(index){
   if(tile.dataset.photoDetail)void openPhotoDetail(tile);
   viewerPhotoName.textContent=tile.dataset.photoName||'';
   viewerPhotoName.hidden=!viewerPhotoName.textContent;
-  viewerCaption.textContent=tile.dataset.description;
+  viewerCaption.textContent=tile.dataset.description||'';
   viewerCaption.hidden=!viewerCaption.textContent.trim();
+  viewerDetails.replaceChildren();
+  for(const key of ['memoryDate','memoryPeople','memoryLocation','memoryOccasion']){
+    const value=tile.dataset[key]?.trim();
+    if(!value)continue;
+    const label=document.createElement('dt'),detail=document.createElement('dd');
+    label.dataset.t=key;
+    label.textContent=translate(key);
+    detail.textContent=value;
+    viewerDetails.append(label,detail);
+  }
+  viewerDetails.hidden=!viewerDetails.childElementCount;
+  viewer.scrollTop=0;
   previous.disabled=index===0;
   next.disabled=index===tiles.length-1;
 }

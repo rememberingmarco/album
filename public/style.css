@@ -76,6 +76,9 @@ body:has(.public-gallery-dialog[open],.memorial-gallery-dialog[open]){overflow:h
 .upload-photo-name{margin:6px 0;color:#66584b}
 .viewer-photo-title{margin:12px 3px 0;font:400 21px Georgia,serif;overflow-wrap:anywhere}
 .viewer-photo-title:not([hidden])+.viewer-caption{margin-top:4px}
+.viewer-details:not([hidden]){display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:12px 3px 0;color:#66584b;overflow-wrap:anywhere}
+.viewer-details dt{font-weight:600}
+.viewer-details dd{margin:0}
 
 .file-list .file-entry{margin:10px 0;padding:10px;border:1px solid #e8dfd1;border-radius:13px;background:#fffaf4}
 .upload-file-summary{display:flex;gap:12px;align-items:flex-start}

@@ -47,7 +47,7 @@ test('older eligible media show automatically and private states still control p
   }
   sql.exec("INSERT INTO family_import_sources VALUES ('private-import'); INSERT INTO memorial_photo_permission VALUES ('revoked',0,'',1)");
   sql.exec(`INSERT INTO file_context(file_id,description,location) VALUES
-    ('older-photo','Public <caption>','Internal location'),
+    ('older-photo','Public <caption>','A place by the sea'),
     ('private-import','Family-only caption','Internal location'),
     ('revoked','Revoked caption','Internal location')`);
   sql.exec(`INSERT INTO family_photo_names VALUES
@@ -61,6 +61,7 @@ test('older eligible media show automatically and private states still control p
   const html=await homepage();
   assert.match(html,/data-description="Public &lt;caption&gt;"/);
   assert.match(html,/data-photo-name="School &lt;portrait&gt;"/);
+  assert.match(html,/data-memory-location="A place by the sea"/);
   assert.doesNotMatch(html,/Family-only caption|Revoked caption|Internal location|Private photo name|Revoked photo name/);
   assert.match(html,/data-open-gallery="memories"/);
   const current=await (await family('memorial-curation')).json();
