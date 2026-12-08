@@ -193,8 +193,9 @@ try{
   await familyName.fill('Marco at the family picnic');
   await familyGallery.getByRole('textbox',{name:'Where was this taken?',exact:true}).fill('San Mateo County');
   await familyGallery.getByRole('textbox',{name:'What was the occasion?',exact:true}).fill('');
+  const savedDetails=familyGallery.waitForResponse(response=>new URL(response.url()).pathname==='/api/family/details'&&response.request().method()==='POST');
   await familyGallery.getByRole('button',{name:'Save details',exact:true}).click();
-  await familyGallery.locator('.memory-viewer[open]').getByText('Marco at the family picnic',{exact:true}).waitFor();
+  assert.ok((await savedDetails).ok());
   await page.goto(origin+'/?lang=en&fixture=photo-name');
   await page.locator('#memories').getByRole('link',{name:'Open photo · Marco at the family picnic',exact:true}).click();
   assert.equal(await page.locator('dialog[open] .viewer-photo-title').innerText(),'Marco at the family picnic');
