@@ -13,7 +13,12 @@ export function normalizeMemorial(raw){
   if(!['gathering','memorial','archive'].includes(raw.mode))throw Error('invalid mode');
   const youtube=str(raw.youtube,2048);if(youtubeId(youtube)===null)throw Error('invalid YouTube URL');
   if(!Array.isArray(raw.music))throw Error('invalid music');
-  const music=raw.music.map(item=>{const label=str(item.label,200),url=str(item.url,2048),u=new URL(url);if(!label||u.protocol!=='https:'||u.username||u.password)throw Error('invalid link');return {label,url};});
+  const music=raw.music.map(item=>{
+    const label=str(item.label,200),url=str(item.url,2048),credit=str(item.credit??'',200);
+    const link=new URL(url);
+    if(!label||link.protocol!=='https:'||link.username||link.password)throw Error('invalid link');
+    return {label,url,...(credit?{credit}:{})};
+  });
   const gallery=raw.gallery??[];if(!Array.isArray(gallery)||new Set(gallery).size!==gallery.length)throw Error('invalid gallery');
   const position=v=>{v=v??'center';if(!['center','top','bottom','left','right'].includes(v))throw Error('invalid crop');return v;};
   const portrait=str(raw.portrait,100),cover=str(raw.cover,100);
@@ -52,7 +57,7 @@ export function playlistEmbed(value){
       const id=url.pathname.match(/^\/(?:embed\/)?playlist\/([A-Za-z0-9]{22})\/?$/)?.[1];
       return id?'https://open.spotify.com/embed/playlist/'+id:'';
     }
-    if(['youtube.com','www.youtube.com','m.youtube.com','www.youtube-nocookie.com'].includes(url.hostname)&&
+    if(['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','www.youtube-nocookie.com'].includes(url.hostname)&&
        ['/playlist','/watch','/embed/videoseries'].includes(url.pathname)){
       const id=url.searchParams.get('list');
       return /^[A-Za-z0-9_-]{10,80}$/.test(id||'')?'https://www.youtube-nocookie.com/embed/videoseries?list='+id:'';
@@ -104,11 +109,20 @@ export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwor
       gallery('memories','memories','Memories',memories),
     stories:stories.length?'<section class="memorial-section" id="stories"><h2 data-t="stories">Stories</h2>'+stories.map(storyCard).join('')+'</section>':'',
     artwork:gallery('artwork','artwork','Marco’s art',artwork),
-    playlist:d.music.length?'<section class="memorial-section" id="playlist"><h2 data-t="playlist">Playlist</h2>'+d.music.map(item=>{
-      const embed=playlistEmbed(item.url);
-      return (embed?'<iframe class="memorial-player" title="'+esc(item.label)+'" src="'+esc(embed)+'" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>':'')+
-        '<p><a href="'+esc(item.url)+'" rel="noopener noreferrer">'+esc(item.label)+'</a></p>';
-    }).join('')+'</section>':''
+    playlist:d.music.length?'<section class="memorial-section" id="playlist"><h2 data-t="playlist">Playlists</h2>'+
+      d.music.map(item=>{
+        const embed=playlistEmbed(item.url);
+        const youtubeMusic=new URL(item.url).hostname==='music.youtube.com';
+        const link='<a href="'+esc(item.url)+'" rel="noopener noreferrer"'+
+          (youtubeMusic?' data-t="openYouTubeMusic">Open in YouTube Music': '>'+esc(item.label))+'</a>';
+        const credit=item.credit?'<p class="playlist-credit">'+esc(item.credit)+'</p>':'';
+        if(!embed)return '<div><p>'+link+'</p>'+credit+'</div>';
+        const referrer=embed.startsWith('https://www.youtube-nocookie.com/')?' referrerpolicy="strict-origin"':'';
+        return '<article class="memorial-playlist">'+(youtubeMusic?'<h3>'+esc(item.label)+'</h3>':'')+credit+
+          '<iframe class="memorial-player" title="'+esc(item.label)+'" src="'+esc(embed)+'"'+referrer+
+          ' allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>'+
+          '<p>'+link+'</p></article>';
+      }).join('')+'</section>':''
   };
   const blocks={title:esc(d.title),portrait:photo(allowed,d.portrait,'memorial-portrait crop-'+d.portraitPosition,'Marco Arango',d.frames?.portrait),
     subtitle:d.mode!=='gathering'?'<p class="tagline">'+esc(d.subtitle)+'</p>':''};

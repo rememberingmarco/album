@@ -7,6 +7,7 @@ import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {editorAsset,editorDigest} from '../public/editor-library-resource.js';
+import {publishMarcosPlaylist} from './publish-marcos-playlist.mjs';
 
 const account=process.env.CLOUDFLARE_ACCOUNT_ID;
 const token=process.env.CLOUDFLARE_API_TOKEN;
@@ -214,6 +215,15 @@ for(const endpoint of ['semantic-search','photo-date']){
 console.log('Live checks passed: landing page, configured upload API, anonymous archive and AI denial, and invalid ticket rejection.');
 console.log('Portal URL: '+origin);
 console.log('Family collection: '+origin+'/family');
+if(await publishMarcosPlaylist(api,db.uuid)){
+  const playlistPage=await fetch(custom+'/?lang=en',{signal:AbortSignal.timeout(20000)});
+  assert.equal(playlistPage.status,200);
+  const playlistHtml=await playlistPage.text();
+  assert.match(playlistHtml,/Corrdos jamine/);
+  assert.match(playlistHtml,/Made by Marco · Shared by James Long/);
+  assert.match(playlistHtml,/youtube-nocookie\.com\/embed\/videoseries\?list=PLcQi3aqJ2TIdRGigCJ4oHZa8fngxbQ0C-" referrerpolicy="strict-origin"/);
+  console.log('Live YouTube Music playlist, attribution and embedded player confirmed.');
+}
 if(process.env.GITHUB_STEP_SUMMARY)writeFileSync(process.env.GITHUB_STEP_SUMMARY,'## Remembering Marco deployment\n\n- Portal: '+origin+'\n- Family archive: '+origin+'/family\n- Private R2 and D1 configured\n- Live security smoke checks passed\n- Production Gather mode, approved banner and private route checks passed\n',{flag:'a'});
 
 // Release: compact family gallery and safe album organization.

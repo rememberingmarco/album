@@ -406,6 +406,7 @@ const spanish = {
   "Save montage": "Guardar montaje",
   "Save playlist": "Guardar lista",
   "Playlist name": "Nombre de la lista",
+  "Playlist credit (optional)": "Crédito de la lista (opcional)",
   "Spotify or YouTube playlist link": "Enlace de la lista de Spotify o YouTube",
   "Private website draft": "Borrador privado del sitio",
   "Hidden from the homepage": "Oculto en la página principal",

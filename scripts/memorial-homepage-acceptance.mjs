@@ -338,10 +338,14 @@ try{
   await checkLayout(['hero','montage','memories','contribute','stories','add-story','artwork','playlist','FOOTER']);
   assert.match(await page.locator('#playlist iframe').getAttribute('src'),/^https:\/\/open\.spotify\.com\/embed\/playlist\//);
   settings=await parse(await curate());
-  await parse(await curate({action:'music',expected_live:settings.live,music:[{label:'YouTube playlist',url:'https://www.youtube.com/playlist?list=PL1234567890'}]}));
+  await parse(await curate({action:'music',expected_live:settings.live,music:[{label:'YouTube Music playlist',url:'https://music.youtube.com/playlist?list=PL1234567890',credit:'Made by Marco · Shared by James Long'}]}));
   await page.goto(origin+'/?lang=en&fixture=update-6');
   assert.match(await page.locator('#playlist iframe').getAttribute('src'),/youtube-nocookie\.com\/embed\/videoseries\?list=PL1234567890/);
+  assert.equal(await page.locator('#playlist iframe').getAttribute('referrerpolicy'),'strict-origin');
+  assert.equal(await page.locator('#playlist h3').textContent(),'YouTube Music playlist');
+  assert.equal(await page.locator('#playlist .playlist-credit').textContent(),'Made by Marco · Shared by James Long');
   assert.equal(await page.locator('#playlist a').count(),1);
+  assert.equal(await page.locator('#playlist a').textContent(),'Open in YouTube Music');
   await page.locator('#contribute > summary').click();
   await page.locator('#photos').setInputFiles(Array.from({length:8},(_,i)=>({
     name:'more-memory-'+i+'.png',mimeType:'image/png',buffer:png()
