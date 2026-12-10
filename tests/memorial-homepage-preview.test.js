@@ -38,16 +38,15 @@ test('homepage limits story previews and preserves text and attribution for expa
   assert.match(archive,/aria-controls="memorial-story-5"/);
 });
 
-test('the hero embeds the official GoFundMe widget and the tribute remains independent of community songs',()=>{
+test('the hero uses the campaign cover in a compact fundraiser link and keeps the tribute independent',()=>{
   const template=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
   assert.doesNotMatch(renderMemorial(template,emptyMemorial(),new Set(),{communityPlaylist:'PLsynthetic123456789'}),/id="montage"/);
   const draft={...emptyMemorial(),youtube:'https://youtu.be/abcdefghijk'};
   const html=renderMemorial(template,draft,new Set(),{communityPlaylist:'PLsynthetic123456789'});
   const hero=html.match(/<header class="hero" id="hero">([^]*?)<\/header>/)[1];
-  assert.ok(hero.includes('class="support-widget-frame" title="Remembering Marco Arango on GoFundMe" src="https://www.gofundme.com/f/remembering-my-uncle-marco-arango/widget/large"'));
-  assert.ok(hero.includes('href="https://www.gofundme.com/f/remembering-my-uncle-marco-arango" data-t="supportFundraiser"'));
-  assert.match(hero,/sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"/);
-  assert.doesNotMatch(hero,/static\/js\/embed\.js/);
+  assert.ok(hero.includes('class="support-compact" href="https://www.gofundme.com/f/remembering-my-uncle-marco-arango"'));
+  assert.ok(hero.includes('class="support-compact-photo" src="https://images.gofundme.com/MsYlc8FggUpfHfLJDCTPWDWl8g0=/640x480/https://d2g8igdw686xgo.cloudfront.net/110872265_1796624769725403_r.png"'));
+  assert.doesNotMatch(hero,/gofundme\.com[^"]*\/widget\//);
   assert.match(html,/<section class="memorial-section" id="montage"><iframe [^>]*referrerpolicy="strict-origin" [^>]*embed\/abcdefghijk\?playsinline=1/);
   assert.ok(html.indexOf('id="montage"')<html.indexOf('class="memorial-playlist community-playlist"'));
   assert.match(html,/data-community-tracks/);

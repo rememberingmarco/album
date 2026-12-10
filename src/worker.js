@@ -1967,7 +1967,8 @@ export default {
         if(p==='/'){
           const template=await env.ASSETS.fetch(new Request(new URL('/index.html',url.origin),{method:req.method}));
           const headers={'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy']
-            .replace("frame-src 'none'","frame-src https://www.youtube-nocookie.com https://open.spotify.com https://www.gofundme.com/f/remembering-my-uncle-marco-arango/widget/large")
+            .replace("frame-src 'none'","frame-src https://www.youtube-nocookie.com https://open.spotify.com")
+            .replace("img-src 'self' blob: data:","img-src 'self' blob: data: https://images.gofundme.com/MsYlc8FggUpfHfLJDCTPWDWl8g0=/")
             .replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'")};
           if(req.method==='HEAD'||!template.ok)return response(null,template.status,headers);
           const html=await template.text();
