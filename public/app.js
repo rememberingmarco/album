@@ -28,7 +28,7 @@ Object.assign(copy.en,{
   addMemory:'Add a memory',addStory:'Add a story',storyLabel:'Your story',shareStory:'Share story',
   storyPlaceholder:'Something about Marco you’ll always remember…',storySaved:'Thank you for sharing your story.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',supportFamily:'Please support the family if you can!',memories:'Memories',stories:'Stories',
-  artwork:'Marco’s art',playlist:'Playlist',viewAll:'See all',recentPhotos:'Recently added',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
+  artwork:'Marco’s art',playlist:'Playlist',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
   mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
   memoryDate:'Date',memoryPeople:'People',memoryLocation:'Location',memoryOccasion:'Occasion',
   close:'Close',previous:'Previous',next:'Next',watchMontage:'Watch on YouTube',thanksSub:'Thank you for sharing a little piece of Marco.',
@@ -42,7 +42,7 @@ Object.assign(copy.es,{
   addMemory:'Agrega un recuerdo',addStory:'Agrega una historia',storyLabel:'Tu historia',shareStory:'Compartir historia',
   storyPlaceholder:'Algo de Marco que siempre recordarás…',storySaved:'Gracias por compartir tu historia.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',supportFamily:'¡Si puedes, apoya a la familia!',memories:'Recuerdos',stories:'Historias',
-  artwork:'El arte de Marco',playlist:'Lista de reproducción',viewAll:'Ver todo',recentPhotos:'Agregadas recientemente',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
+  artwork:'El arte de Marco',playlist:'Lista de reproducción',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
   mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
   memoryDate:'Fecha',memoryPeople:'Personas',memoryLocation:'Lugar',memoryOccasion:'Ocasión',
   close:'Cerrar',previous:'Anterior',next:'Siguiente',watchMontage:'Ver en YouTube',thanksSub:'Gracias por compartir un pedacito de Marco.',
@@ -696,15 +696,10 @@ document.addEventListener('click',event=>{
   const opener=event.target.closest('[data-open-gallery]');
   if(opener){
     galleryOpener=opener;
-    const recentPhotos=opener.hasAttribute('data-recent-photos');
-    galleryTitle.dataset.t=recentPhotos?'recentPhotos':opener.dataset.openGallery;
-    galleryFilters.hidden=recentPhotos||opener.dataset.openGallery!=='memories';
+    galleryTitle.dataset.t=opener.dataset.openGallery;
+    galleryFilters.hidden=opener.dataset.openGallery!=='memories';
     const items=opener.closest('.memorial-section').querySelector('[data-gallery-items]');
-    if(recentPhotos){
-      const photos=[...items.content.querySelectorAll('[data-recent-order]')];
-      photos.sort((a,b)=>Number(a.dataset.recentOrder)-Number(b.dataset.recentOrder));
-      galleryItems.replaceChildren(...photos.map(tile=>tile.cloneNode(true)));
-    }else galleryItems.replaceChildren(items.content.cloneNode(true));
+    galleryItems.replaceChildren(items.content.cloneNode(true));
     for(const image of galleryItems.querySelectorAll('[data-frame-x]')){
       applyPhotoFrame(image,{x:image.dataset.frameX,y:image.dataset.frameY,zoom:image.dataset.frameZoom});
     }

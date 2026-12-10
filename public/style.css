@@ -56,7 +56,7 @@
 .public-tile img,.public-tile video{display:block;width:100%;height:100%;object-fit:cover}
 .public-tile video{pointer-events:none}
 .public-tile span{position:absolute;bottom:6px;right:6px;border-radius:50%;background:#fffcf7;color:#473c32;width:28px;height:28px;display:grid;place-items:center}
-.gallery-more{margin-top:4px;margin-inline-end:6px}
+.gallery-more{margin-top:4px}
 .gallery-preview>.public-tile:nth-child(n+7){display:none}
 @media(min-width:740px){
   .public-gallery{grid-template-columns:repeat(4,minmax(0,1fr))}
