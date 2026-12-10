@@ -1,3 +1,4 @@
+import {homepagePhotoRows} from '../public/homepage-photos.js';
 import {marcosPlaylistId,marcosPlaylistTracks} from './marco-playlist-tracks.js';
 
 export const emptyMemorial=()=>({mode:'gathering',title:'Marco Arango',subtitle:'Forever in our hearts.',biography:'',music:[],youtube:'',portrait:'',cover:'',gallery:[],portraitPosition:'center',coverPosition:'center',shareImage:'',shareTitle:'',shareDescription:'',frames:{portrait:null,cover:null,gallery:[]}});
@@ -89,19 +90,7 @@ function galleryTile(item,deferred=false){
 }
 
 function photoPreview(photos){
-  const shuffled=[...photos];
-  for(let i=shuffled.length-1;i>0;i--){
-    const j=Math.floor(Math.random()*(i+1));
-    [shuffled[i],shuffled[j]]=[shuffled[j],shuffled[i]];
-  }
-  const select=rows=>{
-    const featured=photos.slice(0,rows);
-    const featuredIds=new Set(featured.map(photo=>photo.id));
-    const remainder=shuffled.filter(photo=>!featuredIds.has(photo.id));
-    const rotating=[...remainder.filter(photo=>photo.pin==null),...remainder.filter(photo=>photo.pin!=null)];
-    return [...featured,...rotating.slice(0,rows)];
-  };
-  const mobile=select(6),desktop=select(8);
+  const {mobile,desktop}=homepagePhotoRows(photos);
   const grid=(items,variant='')=>'<div class="public-gallery gallery-preview'+variant+'">'+
     items.map(item=>galleryTile(item)).join('')+'</div>';
   return mobile.length===desktop.length&&mobile.every((photo,index)=>photo.id===desktop[index].id)
