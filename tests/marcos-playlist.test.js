@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {emptyMemorial,renderMemorial} from '../src/memorial.js';
-import {publishMarcosPlaylist} from '../scripts/publish-marcos-playlist.mjs';
+import {publishMarcosPlaylist,publishMartinsPlaylist} from '../scripts/publish-marcos-playlist.mjs';
 
 test('publish one credited playlist while preserving live and draft content',async t=>{
   const db=new DatabaseSync(':memory:');
@@ -37,4 +37,20 @@ test('publish one credited playlist while preserving live and draft content',asy
   assert.match(html,/Open in YouTube Music/);
   assert.equal(await publishMarcosPlaylist(api,'fixture'),false);
   assert.equal(db.prepare('SELECT count(*) AS n FROM memorial_versions').get().n,2);
+  assert.equal(await publishMartinsPlaylist(api,'fixture'),true);
+  const after=latest(),martins=after.music.at(-1);
+  assert.deepEqual(after,{...result,music:[...result.music,martins]});
+  assert.deepEqual(JSON.parse(db.prepare('SELECT content FROM memorial_draft').get().content),
+    {...draft,music:[spotify,published,martins]});
+  assert.deepEqual(martins,{
+    label:'Tupacanaso',
+    url:'https://open.spotify.com/playlist/00FPrrye8EgRYng0kHERSU',
+    credit:'Made for Marco by his brother, Martin Arango'
+  });
+  const withBoth=renderMemorial('<!-- playlist -->',after,new Set());
+  assert.match(withBoth,/<h3>Tupacanaso<\/h3>/);
+  assert.match(withBoth,/Made for Marco by his brother, Martin Arango/);
+  assert.match(withBoth,/open\.spotify\.com\/embed\/playlist\/00FPrrye8EgRYng0kHERSU/);
+  assert.match(withBoth,/Corrdos jamine/);
+  assert.equal(await publishMartinsPlaylist(api,'fixture'),false);
 });
