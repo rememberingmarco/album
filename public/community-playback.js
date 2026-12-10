@@ -22,7 +22,8 @@ export function setupCommunityPlayback(card,{translate,request}){
   const status=card.querySelector('[data-community-track-status]');
   const player=card.querySelector('[data-community-player]');
   const pending=new Map();
-  let tracks=null,queue=[],storageKey='',loading=false;
+  let tracks=null,queue=[],storageKey='',loading=false,playerFocused=false;
+  player.addEventListener('focus',()=>{playerFocused=true;},{once:true});
 
   function showStatus(key){
     status.hidden=!key;
@@ -47,12 +48,18 @@ export function setupCommunityPlayback(card,{translate,request}){
     }
     list.hidden=!tracks.length;
     showStatus(tracks.length?'':'communityNoTracks');
-    if(!queue.length&&tracks.length){
+    if(!tracks.length){
+      player.hidden=true;
+      return;
+    }
+    if(!queue.length){
       let previous;
       try{previous=sessionStorage.getItem(storageKey);}catch{}
       queue=shuffledTracks(tracks.map(track=>track.id),previous);
       try{sessionStorage.setItem(storageKey,queue[0]);}catch{}
-      player.src=communityPlayerUrl(queue);
+      if(player.hidden||(queue.length>1&&!playerFocused&&document.activeElement!==player)){
+        player.src=communityPlayerUrl(queue);
+      }
       player.hidden=false;
     }
   }
@@ -69,9 +76,7 @@ export function setupCommunityPlayback(card,{translate,request}){
       pending.clear();
       updateList();
     }catch{
-      showStatus('youtube_unavailable');
-      player.src=player.dataset.communityPlayer;
-      player.hidden=false;
+      showStatus('communityTrackListUnavailable');
     }finally{loading=false;}
   }
 
