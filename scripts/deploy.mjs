@@ -99,7 +99,7 @@ for(let attempt=0;attempt<12;attempt++){
     shareHtml=await sharePage.text();
     const galleryReady=!shareHtml.includes('id="memories"')||
       (shareHtml.includes('data-open-gallery="memories"')&&shareHtml.includes('data-photo-name=')&&!shareHtml.match(/<section class="memorial-section" id="memories">([\s\S]*?)<template data-gallery-items>/)?.[1]?.includes('data-view="video"'));
-    if(contributionLink.status===302&&sharePage.ok&&shareHtml.includes('id="add-story"')&&shareHtml.includes('class="support-banner"')&&galleryReady)break;
+    if(contributionLink.status===302&&sharePage.ok&&shareHtml.includes('id="add-story"')&&shareHtml.includes('class="support-widget"')&&galleryReady)break;
   }catch{/* The custom domain can lag behind the newly deployed Worker. */}
   await new Promise(resolve=>setTimeout(resolve,2500));
 }
@@ -110,8 +110,9 @@ assert.match(shareHtml,/<details class="contribution" id="contribute"><summary/)
 assert.match(shareHtml,/<details class="contribution" id="add-story"><summary/);
 assert.match(shareHtml,/mailto:Marcoarango1986@gmail\.com/);
 const hero=shareHtml.match(/<header class="hero" id="hero">[\s\S]*?<\/header>/)?.[0];
-assert.ok(hero?.includes('class="support-banner" href="https://www.gofundme.com/f/remembering-my-uncle-marco-arango"'));
-assert.ok(hero?.includes('data-t="supportFundraiser">GoFundMe fundraiser'));
+assert.ok(hero?.includes('src="https://www.gofundme.com/f/remembering-my-uncle-marco-arango/widget/large"'));
+assert.ok(hero?.includes('href="https://www.gofundme.com/f/remembering-my-uncle-marco-arango" data-t="supportFundraiser"'));
+assert.ok(sharePage.headers.get('Content-Security-Policy')?.includes('https://www.gofundme.com/f/remembering-my-uncle-marco-arango/widget/large'));
 assert.doesNotMatch(shareHtml,/id="consent"|Nothing you submit is displayed publicly/);
 if(shareHtml.includes('id="memories"')){
   const preview=shareHtml.match(/<section class="memorial-section" id="memories">([\s\S]*?)<template data-gallery-items>/)?.[1];
