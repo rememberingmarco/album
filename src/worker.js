@@ -273,7 +273,7 @@ async function start(req,env,privateImport=false){
   requireThat(story||data.files.length,'empty');
   const contribution=privateImport?null:data.public_contribution;
   if(contribution!=null)requireThat(
-    (contribution==='story'&&story&&data.files.length===0)||(contribution==='memory'&&!story&&data.files.length>0),
+    (contribution==='story'&&data.files.length<=1&&(story||data.files.length===1))||(contribution==='memory'&&!story&&data.files.length>0),
     'invalid_request');
   const manifest=data.files.map(f=>{
     requireThat(f&&Number.isSafeInteger(f.size)&&f.size>0&&f.size<=MAX_FILE,'too_large',413);
@@ -283,6 +283,7 @@ async function start(req,env,privateImport=false){
       ...(displayName?{displayName}:{}),
       ...(privateImport&&f.show_on_homepage===true&&mime.startsWith('image/')?{showOnHomepage:true}:{})};
   });
+  if(contribution==='story')requireThat(manifest.every(f=>f.mime.startsWith('audio/')),'unsupported');
   const bytes=manifest.reduce((a,f)=>a+f.size,0);requireThat(bytes<=MAX_SESSION,'too_large',413);
   const batchKey=privateImport&&data.batch_key!==undefined?data.batch_key:null;
   if(batchKey!==null)requireThat(typeof batchKey==='string'&&/^[a-f0-9-]{36}:[0-9]+$/.test(batchKey),'invalid_request');
@@ -1085,7 +1086,10 @@ const COLLECTION_ALLOWED=`(
   (af.album_id=? AND ${DEFAULT_PUBLIC_MEMORY})
   OR (p.granted=1 AND x.file_id IS NOT NULL AND (af.album_id=? OR h.listed=1 OR f.id IN (SELECT value FROM json_each(?))))
 )`;
-const STORY_FROM=" FROM memorial_contributions c JOIN submissions s ON s.id=c.submission_id WHERE c.kind='story' AND s.status='submitted' AND s.story<>''";
+const STORY_FROM=` FROM memorial_contributions c JOIN submissions s ON s.id=c.submission_id
+  LEFT JOIN files audio ON audio.submission_id=s.id AND audio.state='complete' AND audio.mime LIKE 'audio/%'
+    AND NOT EXISTS(SELECT 1 FROM family_memory_details m WHERE m.file_id=audio.id AND m.trashed=1)
+  WHERE c.kind='story' AND s.status='submitted' AND s.consent=1 AND (s.story<>'' OR audio.id IS NOT NULL)`;
 
 function sortHomepageItems(items,legacyOrder){
   return items.sort((a,b)=>(a.pin??Infinity)-(b.pin??Infinity)||
@@ -1159,9 +1163,16 @@ async function memorialCollectionItems(env,draft,album=null,includeViews=false){
 const visibleMemory=item=>item.eligible&&item.ready&&!item.hidden;
 async function memorialCollections(env,draft){
   const items=(await memorialCollectionItems(env,draft)).filter(visibleMemory);
-  const stories=await all(env,"SELECT s.story,s.name"+STORY_FROM+" AND c.hidden=0 ORDER BY s.created DESC,s.id");
+  const stories=await all(env,"SELECT s.story,s.name,audio.id AS audio"+STORY_FROM+" AND c.hidden=0 ORDER BY s.created DESC,s.id");
   return {memories:items.filter(item=>item.album===MEMORIES),stories,
     artwork:items.filter(item=>item.album===ARTWORK).map(item=>({...item,contribution:false,description:'',display_name:''}))};
+}
+
+async function publicStoryAudio(req,env,id){
+  const getAudio=()=>first(env,"SELECT audio.object_key,audio.size,audio.mime"+STORY_FROM+" AND c.hidden=0 AND audio.id=?",id);
+  const audio=await getAudio();
+  requireThat(audio,'not_found',404);
+  return serveStoredMedia(req,env,audio,audio.mime,async()=>(await getAudio())?.object_key===audio.object_key);
 }
 
 async function revalidatablePhoto(objectKey){
@@ -1286,7 +1297,7 @@ async function memorialCuration(req,env,url){
   if(req.method==='GET'){
     const items=(await memorialCollectionItems(env,draft)).map(({id,name,mime,size,album,pin,hidden,display_name,ready,contribution,permitted,eligible,frame})=>
       ({id,name,mime,size,album,pin,hidden,display_name,ready,contribution,permitted,eligible,frame}));
-    const stories=await all(env,"SELECT s.id,s.name,s.story,c.hidden"+STORY_FROM+" ORDER BY s.created DESC,s.id");
+    const stories=await all(env,"SELECT s.id,s.name,s.story,c.hidden,audio.id AS audio"+STORY_FROM+" ORDER BY s.created DESC,s.id");
     return json({items,stories,youtube:draft.youtube,music:draft.music,live:live?.id||null});
   }
   requireThat(req.method==='POST'&&req.headers.get('Origin')===url.origin,'unauthorized',403);
@@ -1955,6 +1966,8 @@ export default {
       if(['GET','HEAD'].includes(req.method)){
         if(p==='/contribute'||p==='/contribute/'||p==='/index.html')
           return response(null,302,{Location:'/'+url.search+(p.startsWith('/contribute')?'#contribute':'')});
+        const storyAudio=p.match(/^\/memorial-story-audio\/([a-f0-9-]{36})$/);
+        if(storyAudio){await ready(env);return await publicStoryAudio(req,env,storyAudio[1]);}
         const display=p.match(/^\/memorial-media\/([^/]+)\/([^/]+)$/);
         if(display){await ready(env);return await publicMemorialMedia(req,env,display[1],display[2]);}
         if(p==='/family-import.html')return response(null,302,{Location:'/family/add'+url.search});

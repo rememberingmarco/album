@@ -53,6 +53,9 @@
 .memorial-story cite{display:block;margin-top:7px;color:#796956;font-size:14px;overflow-wrap:anywhere}
 .memorial-story .story-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .story-toggle{margin-top:8px}
+.story-recording{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+.story-public-note{margin:8px 0 0;color:#66584b;font-size:14px}
+.story-audio{display:block;width:100%;max-width:420px;margin-top:8px}
 .story-archive>summary{margin-bottom:4px}
 .story-archive>summary [data-t=showFewerStories],.story-archive[open]>summary [data-t=viewAll]{display:none}
 .story-archive[open]>summary [data-t=showFewerStories]{display:inline}

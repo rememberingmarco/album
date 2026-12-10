@@ -8,7 +8,7 @@ import {startIsolatedPortal} from './isolated-portal.mjs';
 const mobile=process.argv.includes('--webkit');
 const {origin,temp,password,auth,stop}=await startIsolatedPortal(8789);
 const image=join(temp,'memory.png'),secondPhoto=join(temp,'second-photo.png'),video=join(temp,'memory.mp4');
-const memoryAlbum='marco-memories';
+const memoryAlbum='marco-memories',storyVoice=join(temp,'story-voice.m4a');
 const png=()=>readFileSync(image);
 const request=(path,options={})=>fetch(origin+path,{...options,headers:{Origin:origin,...options.headers}});
 const family=(path,body)=>request('/api/family/'+path,{
@@ -62,13 +62,13 @@ try{
   await page.locator('#add-story > summary').click();
   await page.locator('#story').fill('A synthetic memory <with markup>');
   await page.locator('#storyName').fill('A test visitor');
-  await page.locator('#storyForm button').click();
+  await page.locator('#shareStory').click();
   await page.locator('#stories').getByText('A synthetic memory <with markup>',{exact:true}).waitFor();
   assert.deepEqual(await sectionOrder(),['hero','contribute','stories','add-story','FOOTER']);
   for(let i=2;i<=5;i++){
     await page.locator('#story').fill(('This is a longer memory that continues across several lines for story '+i+'. ').repeat(10));
     await page.locator('#storyName').fill('Fixture Author '+i);
-    await page.locator('#storyForm button').click();
+    await page.locator('#shareStory').click();
     await page.locator('#stories').getByText('Fixture Author '+i,{exact:true}).waitFor();
   }
   const storyCards=page.locator('#stories .memorial-story:visible');
@@ -87,6 +87,42 @@ try{
   assert.equal(await storyCards.count(),4);
   await page.locator('#add-story > summary').click();
   console.log('PASS: story refresh, four two-line cards, author, inline toggle and See all');
+
+  execFileSync('ffmpeg',['-y','-f','lavfi','-i','sine=frequency=440:duration=1','-c:a','aac','-movflags','+faststart',storyVoice],{stdio:'ignore'});
+  await page.evaluate(base64=>{
+    const file=Uint8Array.from(atob(base64),character=>character.charCodeAt(0));
+    Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>({getTracks:()=>[{stop(){}}]})});
+    window.MediaRecorder=class {
+      static isTypeSupported(type){return type==='audio/mp4';}
+      mimeType='audio/mp4';
+      start(){this.state='recording';}
+      stop(){
+        this.state='inactive';
+        this.ondataavailable({data:new Blob([file],{type:this.mimeType})});
+        this.onstop();
+      }
+    };
+  },readFileSync(storyVoice).toString('base64'));
+  await page.locator('#add-story > summary').click();
+  await page.getByRole('button',{name:'Record your story',exact:true}).click();
+  await page.getByRole('button',{name:'Stop recording',exact:true}).click();
+  const previewAudio=page.locator('#storyAudioPreview');
+  await previewAudio.waitFor({state:'visible'});
+  await page.waitForFunction(()=>document.getElementById('storyAudioPreview')?.duration>0);
+  await page.getByRole('button',{name:'Remove recording',exact:true}).click();
+  assert.ok(await previewAudio.isHidden());
+  await page.getByRole('button',{name:'Record your story',exact:true}).click();
+  await page.getByRole('button',{name:'Stop recording',exact:true}).click();
+  await page.locator('#storyName').fill('Fixture Voice Author');
+  await page.locator('#shareStory').click();
+  const voiceCard=page.locator('#stories .memorial-story').filter({hasText:'Fixture Voice Author'});
+  const publishedVoice=voiceCard.locator('audio');
+  await publishedVoice.waitFor({state:'visible'});
+  await publishedVoice.evaluate(audio=>audio.load());
+  await page.waitForFunction(()=>document.querySelector('#stories .memorial-story audio')?.duration>0);
+  assert.equal(await voiceCard.locator('[data-story-body]').count(),0);
+  await page.locator('#add-story > summary').click();
+  console.log('PASS: voice preview, removal, audio-only story submission and decoded inline playback');
 
   await page.locator('#contribute > summary').click();
   await page.locator('#photos').setInputFiles([image,secondPhoto,video]);

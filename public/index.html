@@ -37,11 +37,17 @@
 <details class="contribution" id="add-story"><summary data-t="addStory">Add a story</summary>
 <form id="storyForm">
 <label class="field" for="story" data-t="storyLabel">Your story</label>
-<textarea id="story" maxlength="12000" rows="5" required data-placeholder="storyPlaceholder" placeholder="Something about Marco you’ll always remember…"></textarea>
+<textarea id="story" maxlength="12000" rows="5" data-placeholder="storyPlaceholder" placeholder="Something about Marco you’ll always remember…"></textarea>
+<div class="story-recording">
+  <button class="small-button" id="storyRecord" type="button" data-t="recordStory" aria-describedby="storyPublicNote">Record your story</button>
+  <button class="small-button" id="storyRemoveAudio" type="button" data-t="removeStoryRecording" hidden>Remove recording</button>
+  <audio class="story-audio" id="storyAudioPreview" controls preload="metadata" aria-label="Preview your recording" data-title="previewStoryRecording" hidden></audio>
+</div>
+<p class="story-public-note" id="storyPublicNote" data-t="storyPublicNote">Share a written story, a recording, or both. What you share here appears on the public memorial.</p>
 <label class="field" for="storyName" data-t="name">Your name (optional)</label>
 <input class="name-input" id="storyName" type="text" autocomplete="name" maxlength="150" data-placeholder="namePlaceholder" placeholder="With love, from…">
 <p class="contribution-status" id="storyStatus" role="status"></p>
-<button class="primary" type="submit" data-t="shareStory">Share story</button>
+<button class="primary" id="shareStory" type="submit" data-t="shareStory">Share story</button>
 </form>
 </details>
 <!-- artwork --><!-- playlist -->

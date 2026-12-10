@@ -491,7 +491,9 @@ async function refreshHomepageCuration(loadSettings=false){
   $('homepageStories').replaceChildren(...state.stories.map(item=>{
     const row=node('div'),info=node('div');
     row.className='storage-row homepage-curation-row';
-    info.append(node('strong',item.name||t('Anonymous')),node('p',item.story));
+    info.append(node('strong',item.name||t('Anonymous')));
+    if(item.story)info.append(node('p',item.story));
+    if(item.audio)info.append(node('p',t('Voice recording')));
     const button=homepageButton(item.hidden?'Restore to homepage':'Hide from homepage',async()=>{
       await homepageRequest({action:'story',id:item.id,hidden:!item.hidden});
       await refreshHomepageCuration();homepageStatus('Homepage updated.');
