@@ -155,7 +155,7 @@ export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwor
     subtitle:d.mode!=='gathering'?'<p class="tagline">'+esc(d.subtitle)+'</p>':''};
   const meta={'og:title':d.shareTitle||(d.mode!=='gathering'?d.title:''),'twitter:title':d.shareTitle||(d.mode!=='gathering'?d.title:''),
     'og:description':d.shareDescription,'twitter:description':d.shareDescription,'og:image':image,'og:image:secure_url':image,'twitter:image':image};
-  const prepared=template.replace(/<meta property="((?:og|twitter):[^"]+)" content="([^"]*)">|<meta name="(twitter:[^"]+)" content="([^"]*)">/g,
+  const prepared=template.replace('</footer>', '<p><a href="/playlist-privacy.html">Playlist privacy / Privacidad de la lista</a></p></footer>').replace(/<meta property="((?:og|twitter):[^"]+)" content="([^"]*)">|<meta name="(twitter:[^"]+)" content="([^"]*)">/g,
     (tag,property,propertyValue,name)=>meta[property||name]?tag.replace(/content="[^"]*"/,()=>'content="'+esc(meta[property||name])+'"'):tag);
   return prepared.replace(/<title>[^<]*<\/title>|<!-- (title|portrait|subtitle) -->.*?<!-- \/\1 -->|<!-- (cover|biography|montage|memories|stories|artwork|playlist) -->/gs,
     (original,block,fragment)=>block?(blocks[block]||original.replace(/<!-- \/?\w+ -->/g,'')):fragment?fragments[fragment]:d.mode!=='gathering'?'<title>'+esc(d.title)+'</title>':original);

@@ -39,6 +39,7 @@ export function setupCommunitySongs({translate,request}){
   privacy.append(label('summary','communityPrivacy'),label('p','communityPrivacySummary'));
   const policies=document.createElement('ul');
   for(const [key,href] of [
+    ['communityPrivacy','/playlist-privacy.html'],
     ['communityYouTubeTerms','https://www.youtube.com/t/terms'],
     ['communityGooglePrivacy','https://www.google.com/policies/privacy'],
     ['communityGoogleAccess','https://security.google.com/settings/security/permissions'],
