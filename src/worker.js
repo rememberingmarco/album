@@ -1,4 +1,4 @@
-import {communityPlaylistId,searchCommunitySongs,appendCommunitySong} from './community-youtube.js';
+import {communityPlaylistId,communityPlaylistTracks,searchCommunitySongs,appendCommunitySong} from './community-youtube.js';
 import {editorAsset} from '../public/editor-library-resource.js';
 import {CAP, RESERVED_BYTES} from './storage-budget.js';
 import {DEFAULT_PART_SIZE,uploadSizing} from './upload-sizing.js';
@@ -1945,6 +1945,12 @@ export default {
       }
       const family=p==='/family/add'||p==='/family/upload-folders'||p==='/api/family/upload-config'||p==='/family'||p==='/family/'||p==='/family.html'||p==='/family.js'||p==='/family-language.js'||p==='/family-location-suggestions.js'||p==='/family-style.css'||p==='/family-dates.js'||p==='/family-search.js'||p==='/family-photo-previews.js'||p==='/family-ocr.js'||p==='/family-transcription.js'||p==='/audio-chunks.js'||p.startsWith('/vendor/transcription/')||p.startsWith('/vendor/ocr/')||p==='/vendor/heic-to.js'||p==='/family-similarity.js'||p==='/family-photo-editor.js'||p==='/family-photo-tools.js'||p==='/family-photo-editor.html'||p==='/family-import.html'||p==='/family-import.js'||p==='/vendor/filerobot-image-editor.min.js'||p==='/family-memorial.html'||p==='/family-memorial.js'||p.startsWith('/api/family');
       if(family&&!await authorizeFamily(req,env))return denied();
+      if(p==='/api/community-songs/tracks'&&req.method==='GET'){
+        const playlist=communityPlaylistId(env);
+        requireThat(playlist,'not_found',404);
+        try{return json({playlist,tracks:await communityPlaylistTracks(env,playlist)});}
+        catch{return json({error:'youtube_unavailable'},503);}
+      }
       if(p.startsWith('/memorial-photo/')&&['GET','HEAD'].includes(req.method)){await ready(env);return await publicMemorialPhoto(req,env,p.split('/').pop());}
       if(['GET','HEAD'].includes(req.method)){
         if(p==='/contribute'||p==='/contribute/'||p==='/index.html')
