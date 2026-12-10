@@ -129,11 +129,30 @@ function storyCard({story,name,audio},index){
 
 function storiesSection(stories){
   if(!stories.length)return '';
-  const cards=stories.map(storyCard);
-  return '<section class="memorial-section" id="stories"><h2 data-t="stories">Stories</h2>'+cards.slice(0,4).join('')+
-    (cards.length>4?'<details class="story-archive"><summary class="small-button">'+
+  const previewSlots=4;
+  const remainingByType={written:2,audio:2};
+  const preview=new Set();
+  const overflow=[];
+  stories.forEach(({audio},index)=>{
+    const type=audio?'audio':'written';
+    if(remainingByType[type]>0){
+      preview.add(index);
+      remainingByType[type]--;
+    }else{
+      overflow.push(index);
+    }
+  });
+  for(const index of overflow.slice(0,previewSlots-preview.size))preview.add(index);
+
+  const shown=[],archived=[];
+  stories.forEach((story,index)=>{
+    const cards=preview.has(index)?shown:archived;
+    cards.push(storyCard(story,index));
+  });
+  return '<section class="memorial-section" id="stories"><h2 data-t="stories">Stories</h2>'+shown.join('')+
+    (archived.length?'<details class="story-archive"><summary class="small-button">'+
       '<span data-t="viewAll">See all</span><span data-t="showFewerStories">Show fewer stories</span></summary>'+
-      cards.slice(4).join('')+'</details>':'')+'</section>';
+      archived.join('')+'</details>':'')+'</section>';
 }
 
 function communityPlaylistCard(id){
