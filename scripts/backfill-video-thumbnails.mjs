@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {videoPoster} from './video-poster-frame.mjs';
 import {CAP, RESERVED_BYTES} from '../src/storage-budget.js';
-import {MAX_VIDEO_THUMBNAIL_BYTES} from '../public/photo-preview-policy.js';
 
 const account = process.env.CLOUDFLARE_ACCOUNT_ID;
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -43,36 +39,22 @@ const eligible = `FROM files f JOIN submissions s ON s.id=f.submission_id
   WHERE f.state='complete' AND s.status IN ('submitted','partial')
   AND COALESCE(m.trashed,0)=0 AND f.mime LIKE 'video/%'
   AND COALESCE(s.name,'') NOT LIKE 'AUTOMATED QA %'`;
-// A small one-time backfill using the same private preview records as the browser.
-const {results: videos} = await sql(`SELECT f.id,COALESCE(d.object_key,f.object_key) AS object_key,COALESCE(d.size,f.size) AS size ${eligible}
-  AND COALESCE(d.size,f.size) BETWEEN 1 AND ?
-  AND NOT EXISTS (SELECT 1 FROM photo_previews p WHERE p.file_id=f.id)
-  ORDER BY d.file_id IS NULL,s.created DESC LIMIT 12`, [64 * 1024 * 1024]);
-
-const temp = await mkdtemp(join(tmpdir(), 'marco-video-thumbnails-'));
-let saved = 0;
-try {
-  for (const video of videos) {
-    const original = join(temp, 'original');
-    const output = join(temp, 'thumbnail.jpg');
-    const response = await api(objectPath(video.object_key));
-    const source = Buffer.from(await response.arrayBuffer());
-    assert.equal(source.length, video.size, 'Video size did not match the archive');
-    await writeFile(original, source, {mode: 0o600});
+let after='', saved=0, deferred=0;
+for(;;){
+  const {results:videos}=await sql(`SELECT f.id,d.object_key AS display_key,f.object_key AS original_key
+    ${eligible} AND f.id>? AND f.size>0 AND NOT EXISTS (SELECT 1 FROM photo_previews p WHERE p.file_id=f.id)
+    ORDER BY f.id LIMIT 12`,[after]);
+  if(!videos.length)break;
+  for(const video of videos){
+    after=video.id;
     let bytes;
-    for (const second of ['1', '0']) {
-      await rm(output, {force: true});
-      try {
-        execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-ss', second, '-i', original,
-          '-map', '0:v:0', '-frames:v', '1', '-an', '-map_metadata', '-1',
-          '-vf', "scale='min(480,iw)':'min(480,ih)':force_original_aspect_ratio=decrease",
-          '-q:v', '5', output], {stdio: 'ignore', timeout: 20000});
-        bytes = await readFile(output);
-        if (bytes.length > 12 && bytes.length <= MAX_VIDEO_THUMBNAIL_BYTES) break;
-        bytes = undefined;
-      } catch {}
+    for(const key of new Set([video.display_key,video.original_key].filter(Boolean))){
+      bytes=await videoPoster((method,range,signal)=>fetch(base+objectPath(key),{
+        method,headers:{...headers,...(range?{Range:range}:{})},signal,redirect:'error'
+      }));
+      if(bytes)break;
     }
-    if (!bytes) continue;
+    if(!bytes){deferred++;continue;}
     const key = 'prepared-photos/' + randomUUID();
     const claim = await sql(`INSERT INTO photo_previews (file_id,object_key,size,created,state)
       SELECT f.id,?,?,?,'writing' ${eligible} AND f.id=? AND ${RESERVED_BYTES}+?<=?
@@ -88,10 +70,8 @@ try {
     await anonymous.body?.cancel();
     saved++;
   }
-} finally {
-  await rm(temp, {recursive: true, force: true});
 }
 const {results: [totals]} = await sql(`SELECT COUNT(*) AS videos,SUM(CASE WHEN EXISTS
   (SELECT 1 FROM photo_previews p WHERE p.file_id=f.id AND p.state='ready') THEN 1 ELSE 0 END) AS ready ${eligible}`);
-console.log(JSON.stringify({saved,activeVideos: totals.videos,ready: totals.ready ?? 0}));
-assert.ok(saved || totals.ready > 0, 'No existing video thumbnail was made ready');
+console.log(JSON.stringify({saved,deferred,activeVideos: totals.videos,ready: totals.ready ?? 0}));
+assert.equal(deferred,0,'Some accepted videos could not be sampled');

@@ -357,6 +357,13 @@ function prepareGalleryAfterSave(jobs){
       const kind=displayKind(file);
       const url='/api/public-rendition?file='+encodeURIComponent(id);
       let rendition;
+      const savePoster=async source=>{
+        const poster=await videoThumbnail(source);
+        await request(url+'&poster=1',{
+          method:'PUT',headers:{...headers,'Content-Type':poster.type},body:poster
+        },1);
+      };
+      const originalPoster=kind==='video'?savePoster(file).then(()=>true,()=>false):null;
       if(!familyUpload||kind==='image'){
         try{
           rendition=familyUpload?await makeFamilyPhotoRendition(file):await makeRendition(file);
@@ -369,12 +376,10 @@ function prepareGalleryAfterSave(jobs){
         try{await savePhotoDetail(file,url,headers,AbortSignal.timeout?.(30000));}
         catch{needsPreview=true;}
       }
-      if(kind==='video'){
+      if(originalPoster&&!(await originalPoster)){
         try{
-          const poster=await videoThumbnail(rendition||file);
-          await request(url+'&poster=1',{
-            method:'PUT',headers:{...headers,'Content-Type':poster.type},body:poster
-          });
+          if(rendition)await savePoster(rendition);
+          else needsPreview=true;
         }catch{needsPreview=true;}
       }
     }

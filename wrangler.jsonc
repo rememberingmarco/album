@@ -39,6 +39,9 @@
     "MEMORY_SEMANTIC_ENABLED": "true",
     "MEMORY_TRANSCRIPTION_ENABLED": "true"
   },
+  "images": {
+    "binding": "IMAGES"
+  },
   "ai": {
     "binding": "AI"
   }

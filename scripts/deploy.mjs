@@ -70,6 +70,7 @@ for(let attempt=0;attempt<12;attempt++){
 }
 assert.equal(status?.enabled,true,'Live configuration did not become ready.');
 assert.equal(status.verification,'first-party','First-party admission missing.');
+assert.equal(status.serverPhotoProcessing,true,'Server photo processing is unavailable');
 assert.equal(status.storageBudgetBytes,250_000_000_000);assert.equal(status.maxFile,250_000_000_000);assert.equal(status.mediaContext,true,'Live backend does not support memory context.');
 const client=await fetch(origin+'/app.js');
 assert.equal(client.status,200);
