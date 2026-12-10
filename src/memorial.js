@@ -117,12 +117,14 @@ function playlistTrackList(){
     }).join('')+'</ol>';
 }
 
-function storyCard({story,name},index){
+function storyCard({story,name,audio},index){
   const id='memorial-story-'+index;
-  return '<article class="memorial-story"><p id="'+id+'" class="story story-preview" data-story-body>'+esc(story)+'</p>'+
-    '<cite'+(name?'>'+esc(name):' data-t="anonymousStory">Anonymous')+'</cite>'+
-    '<button class="small-button story-toggle" type="button" data-story-toggle data-t="readStory" '+
-    'aria-expanded="false" aria-controls="'+id+'" hidden>Read more</button></article>';
+  const text=story?'<p id="'+id+'" class="story story-preview" data-story-body>'+esc(story)+'</p>':'';
+  const player=audio?'<audio class="story-audio" controls preload="none" data-title="playStoryRecording" aria-label="Play voice recording" src="/memorial-story-audio/'+encodeURIComponent(audio)+'"></audio>':'';
+  const toggle=story?'<button class="small-button story-toggle" type="button" data-story-toggle data-t="readStory" '+
+    'aria-expanded="false" aria-controls="'+id+'" hidden>Read more</button>':'';
+  return '<article class="memorial-story">'+text+
+    '<cite'+(name?'>'+esc(name):' data-t="anonymousStory">Anonymous')+'</cite>'+player+toggle+'</article>';
 }
 
 function storiesSection(stories){
