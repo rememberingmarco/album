@@ -101,3 +101,14 @@ body:has(.public-gallery-dialog[open],.memorial-gallery-dialog[open]){overflow:h
 .gallery-viewer-stage{overflow:auto;max-height:72dvh}
 .gallery-viewer-stage.is-zoomed img{width:auto;height:auto;max-width:none;max-height:none}
 .memorial-gallery-dialog .gallery-viewer-stage+button{margin-top:8px}
+
+.community-playlist [data-community-songs]{margin:4px 0 12px}
+.community-songs-dialog form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.community-songs-dialog form label{grid-column:1/-1}
+.community-songs-dialog form input{min-width:0;width:100%;box-sizing:border-box}
+.community-song-results{list-style:none;padding:0;margin:12px 0}
+.community-song-results li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid #e6d9c7}
+.community-song-results small{display:block;color:#66584b}
+.community-song-results a{overflow-wrap:anywhere}
+.community-songs-dialog form .community-song-consent{display:flex;align-items:start;gap:8px;grid-row:1}
+.community-songs-dialog .community-song-consent input{width:auto;flex:none;margin-top:5px}

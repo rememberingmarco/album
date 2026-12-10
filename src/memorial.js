@@ -110,7 +110,18 @@ export function storyCard({story,name}){
   return '<article class="memorial-story"><p class="story">'+esc(story)+'</p>'+(name?'<cite>'+esc(name)+'</cite>':'')+'</article>';
 }
 
-export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwork=[],databaseUnavailable=false}={}){
+function communityPlaylistCard(id){
+  const playlist=encodeURIComponent(id);
+  return '<article class="memorial-playlist community-playlist">'+
+    '<h3 data-t="communityPlaylistName">Songs We Remember Marco By</h3>'+
+    '<button class="small-button" type="button" data-community-songs data-t="communityAdd">Add a song</button>'+
+    '<iframe class="memorial-player" title="Songs We Remember Marco By" referrerpolicy="strict-origin" '+
+    'src="https://www.youtube-nocookie.com/embed/videoseries?list='+playlist+'" '+
+    'allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>'+
+    '<p><a href="https://www.youtube.com/playlist?list='+playlist+'" data-t="communityOpenYouTube">Open playlist on YouTube</a></p></article>';
+}
+
+export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwork=[],databaseUnavailable=false,communityPlaylist=''}={}){
   const video=youtubeId(d.youtube);
   const image=d.shareImage&&allowed.has(d.shareImage)?'https://marcoforever.com/memorial-photo/'+encodeURIComponent(d.shareImage):'';
   const fragments={
@@ -121,8 +132,9 @@ export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwor
       gallery('memories','memories','Memories',memories),
     stories:stories.length?'<section class="memorial-section" id="stories"><h2 data-t="stories">Stories</h2>'+stories.map(storyCard).join('')+'</section>':'',
     artwork:gallery('artwork','artwork','Marco’s art',artwork),
-    playlist:d.music.length?'<section class="memorial-section" id="playlist"><h2 data-t="playlist">Playlists</h2>'+
-      d.music.map(item=>{
+    playlist:d.music.length||communityPlaylist?'<section class="memorial-section" id="playlist"><h2 data-t="playlist">Playlists</h2>'+
+      (communityPlaylist?communityPlaylistCard(communityPlaylist):'')+
+      d.music.filter(item=>!communityPlaylist||playlistEmbed(item.url)!=='https://www.youtube-nocookie.com/embed/videoseries?list='+communityPlaylist).map(item=>{
         const embed=playlistEmbed(item.url);
         const youtubeMusic=new URL(item.url).hostname==='music.youtube.com';
         const spotify=embed.startsWith('https://open.spotify.com/');
