@@ -59,6 +59,7 @@ Object.assign(copy.en,{
   addMemory:'Add a memory',addStory:'Add a story',storyLabel:'Your story',shareStory:'Share story',
   storyPlaceholder:'Something about Marco you’ll always remember…',storySaved:'Thank you for sharing your story.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',supportFamily:'Please support the family if you can!',memories:'Memories',stories:'Stories',
+  readStory:'Read more',closeStory:'Show less',showFewerStories:'Show fewer stories',anonymousStory:'Anonymous',
   artwork:'Marco’s art',playlist:'Playlists',playlistTracks:'Playlist tracks',openYouTubeMusic:'Open in YouTube Music',openSpotify:'Open in Spotify',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
   mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
   memoryDate:'Date',memoryPeople:'People',memoryLocation:'Location',memoryOccasion:'Occasion',
@@ -73,6 +74,7 @@ Object.assign(copy.es,{
   addMemory:'Agrega un recuerdo',addStory:'Agrega una historia',storyLabel:'Tu historia',shareStory:'Compartir historia',
   storyPlaceholder:'Algo de Marco que siempre recordarás…',storySaved:'Gracias por compartir tu historia.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',supportFamily:'¡Si puedes, apoya a la familia!',memories:'Recuerdos',stories:'Historias',
+  readStory:'Leer más',closeStory:'Mostrar menos',showFewerStories:'Mostrar menos historias',anonymousStory:'Anónimo',
   artwork:'El arte de Marco',playlist:'Listas de reproducción',playlistTracks:'Canciones de la lista',openYouTubeMusic:'Abrir en YouTube Music',openSpotify:'Abrir en Spotify',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
   mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
   memoryDate:'Fecha',memoryPeople:'Personas',memoryLocation:'Lugar',memoryOccasion:'Ocasión',
@@ -488,6 +490,17 @@ function translateMemorial(root){
   }
 }
 
+const storyObserver=new ResizeObserver(entries=>{
+  for(const {target:body} of entries){
+    const toggle=body.parentElement.querySelector('[data-story-toggle]');
+    toggle.hidden=body.classList.contains('story-preview')&&body.scrollHeight<=body.clientHeight+1;
+  }
+});
+function observeStoryPreviews(){
+  storyObserver.disconnect();
+  for(const body of document.querySelectorAll('[data-story-body]'))storyObserver.observe(body);
+}
+
 async function refreshHomepage(){
   try{
     const response=await fetch('/',{cache:'no-store'});
@@ -500,6 +513,7 @@ async function refreshHomepage(){
       if(existing)existing.replaceWith(replacement);
       else $(anchor).before(replacement);
     }
+    observeStoryPreviews();
   }catch{/* The contribution was accepted. The next visit will load the updated homepage. */}
 }
 
@@ -729,6 +743,15 @@ viewer.addEventListener('keydown',event=>{
   if(event.key==='ArrowRight'&&!next.disabled)next.click();
 });
 document.addEventListener('click',event=>{
+  const storyToggle=event.target.closest('[data-story-toggle]');
+  if(storyToggle){
+    const body=$(storyToggle.getAttribute('aria-controls'));
+    const expanded=!body.classList.toggle('story-preview');
+    storyToggle.setAttribute('aria-expanded',String(expanded));
+    storyToggle.dataset.t=expanded?'closeStory':'readStory';
+    storyToggle.textContent=translate(storyToggle.dataset.t);
+    return;
+  }
   const track=event.target.closest('[data-playlist-track]');
   if(track&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
     const player=track.closest('.memorial-playlist')?.querySelector('iframe');
@@ -772,4 +795,5 @@ document.addEventListener('click',event=>{
 });
 
 setupCommunitySongs({translate,request});
+observeStoryPreviews();
 setLanguage(lang);setup();
