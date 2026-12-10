@@ -1,3 +1,4 @@
+import {communityPlaylistId,searchCommunitySongs,appendCommunitySong} from './community-youtube.js';
 import {editorAsset} from '../public/editor-library-resource.js';
 import {CAP, RESERVED_BYTES} from './storage-budget.js';
 import {DEFAULT_PART_SIZE,uploadSizing} from './upload-sizing.js';
@@ -147,6 +148,9 @@ async function ready(env){
     db(env,"UPDATE family_albums SET name='Homepage Memories' WHERE id=? AND name='Memories'",MEMORIES),
     db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE NOT EXISTS(SELECT 1 FROM archive_migrations WHERE name='homepage-album-v1') AND f.state='complete' AND s.status IN ('submitted','partial') AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%')",MEMORIES),
     env.DB.prepare("INSERT OR IGNORE INTO archive_migrations VALUES ('homepage-album-v1')"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS community_song_admission (id TEXT PRIMARY KEY,network TEXT NOT NULL,created INTEGER NOT NULL,bytes INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS community_song_network_time ON community_song_admission(network,created)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS community_song_writes (playlist TEXT NOT NULL,video TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(playlist,video))"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS admission_network_time ON admission(network,created)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS files_submission ON files(submission_id)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS submissions_recent ON submissions(created DESC,id DESC)"),
@@ -178,14 +182,48 @@ async function ticket(req,env){
   const value=n+'.'+time;
   return json({ticket:value+'.'+await sign(env,'ticket:'+value+':'+net+':'+new URL(req.url).origin)});
 }
-async function admit(req,env,data,bytes){
+async function admit(req,env,data,bytes,table='admission'){
   requireThat(typeof data.challenge==='string'&&/^[a-f0-9]{64}\.\d{13}\.[a-f0-9]{64}$/.test(data.challenge),'challenge',403);
   requireThat(!data.website,'challenge',403);
   const [id,time,sig]=data.challenge.split('.'),age=now()-Number(time),network=await networkKey(req,env);
   requireThat(age>=0&&age<3600000,'challenge',403);
   requireThat(same(sig,await sign(env,'ticket:'+id+'.'+time+':'+network+':'+new URL(req.url).origin)),'challenge',403);
-  const result=await run(env,"INSERT OR IGNORE INTO admission(id,network,created,bytes) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM admission WHERE network=? AND created>?)<30 AND (SELECT COUNT(*) FROM admission WHERE created>?)<300",id,network,now(),bytes,network,now()-3600000,now()-3600000);
+  const result=await run(env,`INSERT OR IGNORE INTO ${table}(id,network,created,bytes) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM ${table} WHERE network=? AND created>?)<30 AND (SELECT COUNT(*) FROM ${table} WHERE created>?)<300`,id,network,now(),bytes,network,now()-3600000,now()-3600000);
   requireThat(result.meta.changes===1,'rate_limited',429);
+}
+async function communitySongs(req,env,action){
+  const playlist=communityPlaylistId(env);
+  requireThat(playlist,'not_found',404);
+  const data=await readJson(req,4096);
+  requireThat(data&&typeof data==='object'&&data.privacyAccepted===true,'invalid_request');
+  const query=typeof data.query==='string'?data.query.trim().replace(/\s+/g,' '):'';
+  const video=data.video;
+  if(action==='search')requireThat(query.length>=2&&query.length<=120,'invalid_request');
+  else requireThat(typeof video==='string'&&/^[A-Za-z0-9_-]{11}$/.test(video),'invalid_request');
+  await admit(req,env,data,0,'community_song_admission');
+  try{
+    if(action==='search'){
+      const items=await searchCommunitySongs(env,query);
+      const expires=now()+15*60*1000;
+      return json({items:await Promise.all(items.map(async item=>({...item,
+        expires,proof:await sign(env,'community-song:'+playlist+':'+item.id+':'+expires)
+      })))});
+    }
+    requireThat(Number.isSafeInteger(data.expires)&&data.expires>now()&&data.expires<now()+16*60*1000&&
+      typeof data.proof==='string'&&same(data.proof,await sign(env,'community-song:'+playlist+':'+video+':'+data.expires)),
+    'expired_song_search',409);
+    const expires=now()+120000;
+    const claim=await run(env,`INSERT INTO community_song_writes(playlist,video,expires) VALUES(?,?,?)
+      ON CONFLICT(playlist,video) DO UPDATE SET expires=excluded.expires WHERE community_song_writes.expires<=?`,playlist,video,expires,now());
+    requireThat(claim.meta.changes,'song_in_progress',409);
+    try{return json(await appendCommunitySong(env,playlist,video));}
+    finally{
+      await run(env,'DELETE FROM community_song_writes WHERE playlist=? AND video=? AND expires=?',playlist,video,expires);
+    }
+  }catch(error){
+    if(error instanceof Problem)throw error;
+    throw new Problem(error.code==='youtube_quota'?'youtube_quota':'youtube_unavailable',503);
+  }
 }
 function typeFor(f){const type=String(f.type||'').toLowerCase().split(';')[0].trim();return allowed.has(type)?type:extTypes[String(f.name).split('.').pop().toLowerCase()];}
 function cleanName(s){return String(s||'').replace(/[\u0000-\u001f\u007f/\\]/g,'_').slice(0,180)||'memory';}
@@ -1864,6 +1902,10 @@ async function serveStoredMedia(req,env,f,mime,authorize,extraHeaders={}){
 }
 async function cleanup(env){
   await ready(env);
+  await env.DB.batch([
+    db(env,'DELETE FROM community_song_admission WHERE created<?',now()-86400000),
+    db(env,'DELETE FROM community_song_writes WHERE expires<?',now())
+  ]);
   await cleanEditTransfers(env);
   await run(env,'DELETE FROM admission WHERE created<?',now()-86400000);
   const old=await all(env,"SELECT id FROM submissions WHERE status='pending' AND updated<? LIMIT 20",now()-MAX_AGE);
@@ -1937,7 +1979,7 @@ export default {
           }catch(error){
             if(databaseDailyLimit(error))content={databaseUnavailable:true};
           }
-          return response(renderMemorial(html,draft,allowed,content),200,headers);
+          return response(renderMemorial(html,draft,allowed,{...content,communityPlaylist:communityPlaylistId(env)}),200,headers);
         }
       }
       if((p==='/api/config'||p==='/api/family/upload-config')&&req.method==='GET')return json({enabled:configured(env),verification:'first-party',maxFile:MAX_FILE,maxTotal:MAX_SESSION,maxFiles:MAX_FILES,storageBudgetBytes:CAP,manifestBatchSize:MAX_FILES,mediaContext:true,peopleContext:true,serverPhotoProcessing:Boolean(env.IMAGES)});
@@ -1958,6 +2000,7 @@ export default {
         }
         await ready(env);
         if(p==='/api/ticket'&&req.method==='POST')return await ticket(req,env);
+        if(req.method==='POST'&&(p==='/api/community-songs/search'||p==='/api/community-songs/add'))return await communitySongs(req,env,p.endsWith('/search')?'search':'add');
         if(p==='/api/start'&&req.method==='POST')return await start(req,env);
         if(p==='/api/part'&&req.method==='PUT')return await uploadPart(req,env,url);
         if(p==='/api/complete-file'&&req.method==='POST')return await completeFile(req,env,url);

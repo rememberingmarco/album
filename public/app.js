@@ -1,3 +1,4 @@
+import {setupCommunitySongs} from './community-songs.js';
 import {selectedFilePreviews} from './upload-previews.js';
 import {videoThumbnail} from './video-thumbnail.js';
 import {applyPhotoFrame} from './memorial-framing.js';
@@ -20,6 +21,34 @@ es:{contextTitle:"Agrega un poco de contexto (opcional)",contextHint:"Todos los 
 for(const language of ['en','es'])Object.assign(copy[language],contextCopy[language]);
 Object.assign(copy.en,{rate_limited:"Too many submissions from this connection. Please try again later. Your memories are still here.",verifying:"Checking security…",verificationFailed:"Security verification did not load. Tap Retry security check below. Your memories are still here.",retrySecurity:"Retry security check",secureRequired:"Open the secure HTTPS website before submitting."});
 Object.assign(copy.es,{rate_limited:"Demasiados envíos desde esta conexión. Inténtalo más tarde. Tus recuerdos siguen aquí.",verifying:"Verificando la seguridad…",verificationFailed:"No se pudo cargar la verificación. Toca Reintentar verificación. Tus recuerdos siguen aquí.",retrySecurity:"Reintentar verificación",secureRequired:"Abre el sitio seguro HTTPS antes de enviar."});
+Object.assign(copy.en,{
+  communityPlaylistName:'Songs We Remember Marco By',communityAdd:'Add a song',communityOpenYouTube:'Open playlist on YouTube',
+  communityQuery:'Song title or artist',communitySearch:'Search YouTube',communitySearching:'Searching YouTube…',
+  communityEmpty:'No songs found. Try a different title or artist.',communityResults:'YouTube search results',
+  communityPrivacy:'YouTube and your privacy',
+  communityPrivacySummary:'We use YouTube API Services. Search terms and selected videos go to YouTube. Search results may be kept for 15 minutes. The site uses a short-lived network identifier to limit abuse and remembers your agreement for this browser session. The embedded YouTube player may use cookies and show ads.',
+  communityPrivacyAction:'I agree to this privacy notice and YouTube’s Terms of Service.',
+  communityPrivacyContact:'Contact us with a privacy question or deletion request',
+  communityGooglePrivacy:'Google Privacy Policy',communityYouTubeTerms:'YouTube Terms of Service',communityGoogleAccess:'Manage Google access',
+  communityAddToYouTube:'Add to YouTube playlist',communityAdding:'Adding…',communityAdded:'Added to the playlist.',communityDuplicate:'This song is already on the playlist.',
+  youtube_quota:'YouTube’s search or playlist limit was reached. Try again later.',
+  youtube_unavailable:'YouTube is temporarily unavailable. Try again in a moment.',
+  expired_song_search:'Search again to add this song.',song_in_progress:'This song is being added. Try again in a moment.'
+});
+Object.assign(copy.es,{
+  communityPlaylistName:'Canciones para recordar a Marco',communityAdd:'Agregar una canción',communityOpenYouTube:'Abrir la lista en YouTube',
+  communityQuery:'Título de la canción o artista',communitySearch:'Buscar en YouTube',communitySearching:'Buscando en YouTube…',
+  communityEmpty:'No encontramos canciones. Prueba con otro título o artista.',communityResults:'Resultados de YouTube',
+  communityPrivacy:'YouTube y tu privacidad',
+  communityPrivacySummary:'Usamos los Servicios de la API de YouTube. Los términos de búsqueda y los videos seleccionados se envían a YouTube. Los resultados pueden guardarse durante 15 minutos. El sitio usa un identificador de red temporal para limitar abusos y recuerda tu consentimiento durante esta sesión del navegador. El reproductor de YouTube puede usar cookies y mostrar anuncios.',
+  communityPrivacyAction:'Acepto este aviso de privacidad y los Términos del Servicio de YouTube.',
+  communityPrivacyContact:'Contáctanos para preguntas de privacidad o solicitudes de eliminación',
+  communityGooglePrivacy:'Política de Privacidad de Google',communityYouTubeTerms:'Términos del Servicio de YouTube',communityGoogleAccess:'Administrar acceso de Google',
+  communityAddToYouTube:'Agregar a la lista de YouTube',communityAdding:'Agregando…',communityAdded:'Agregada a la lista.',communityDuplicate:'Esta canción ya está en la lista.',
+  youtube_quota:'Se alcanzó el límite de YouTube. Intenta más tarde.',
+  youtube_unavailable:'YouTube no está disponible por el momento. Intenta de nuevo en unos minutos.',
+  expired_song_search:'Vuelve a buscar para agregar esta canción.',song_in_progress:'Esta canción se está agregando. Intenta de nuevo en un momento.'
+});
 Object.assign(copy.en,{undoRemove:'Undo removal',fileRemoved:'File removed.',recordingEmpty:'No audio was captured. Try recording again.'});
 Object.assign(copy.es,{undoRemove:'Deshacer eliminación',fileRemoved:'Archivo quitado.',recordingEmpty:'No se grabó audio. Intenta grabar otra vez.'});
 Object.assign(copy.en,{
@@ -740,4 +769,5 @@ document.addEventListener('click',event=>{
   close.focus();
 });
 
+setupCommunitySongs({translate,request});
 setLanguage(lang);setup();
