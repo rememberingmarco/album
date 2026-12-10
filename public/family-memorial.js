@@ -1,4 +1,5 @@
 import {t, localizeFamilyPage} from './family-language.js';
+import {homepagePhotoRows} from './homepage-photos.js';
 import {videoThumbnail} from './video-thumbnail.js';
 import {makeRendition,retryVideoRendition,savePhotoDetail} from './memorial-rendition.js';
 import {applyPhotoFrame} from '/memorial-framing.js';
@@ -360,7 +361,8 @@ function renderHomepageGrid(){
   $('previewMemories').setAttribute('aria-pressed',String(showingHomepagePreview));
   grid.classList.toggle('gallery-preview',showingHomepagePreview);
   if(showingHomepagePreview){
-    grid.replaceChildren(...publicMemories.filter(item=>item.mime.startsWith('image/')).slice(0,8).map(publicMemoryTile));
+    const {mobile,desktop}=homepagePhotoRows(publicMemories.filter(item=>item.mime.startsWith('image/')));
+    grid.replaceChildren(...(desktopHomepage.matches?desktop:mobile).map(publicMemoryTile));
     updateHomepageSelection();
     return;
   }
@@ -464,6 +466,8 @@ function startHomepageDrag(event,item,card){
   frame=requestAnimationFrame(scrollAndTarget);
 }
 
+const desktopHomepage=matchMedia('(min-width:740px)');
+desktopHomepage.addEventListener('change',()=>{if(showingHomepagePreview)renderHomepageGrid();});
 $('arrangeMemories').onclick=()=>{showingHomepagePreview=false;choosingDestination=false;renderHomepageGrid();};
 $('previewMemories').onclick=()=>{showingHomepagePreview=true;choosingDestination=false;renderHomepageGrid();};
 $('findOffHomepage').onclick=()=>{
