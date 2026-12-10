@@ -48,9 +48,26 @@ test('publish one credited playlist while preserving live and draft content',asy
     credit:'Made for Marco by his brother, Martin Arango'
   });
   const withBoth=renderMemorial('<!-- playlist -->',after,new Set());
-  assert.match(withBoth,/<h3>Tupacanaso<\/h3>/);
+  assert.match(withBoth,/<summary><span class="playlist-name">Tupacanaso<\/span>/);
   assert.match(withBoth,/Made for Marco by his brother, Martin Arango/);
   assert.match(withBoth,/open\.spotify\.com\/embed\/playlist\/00FPrrye8EgRYng0kHERSU/);
   assert.match(withBoth,/Corrdos jamine/);
   assert.equal(await publishMartinsPlaylist(api,'fixture'),false);
+});
+
+test('show the lead playlist and collapse subsequent playlists',()=>{
+  const draft={...emptyMemorial(),music:[
+    {label:'Marco’s playlist',url:'https://music.youtube.com/playlist?list=PLcQi3aqJ2TIdRGigCJ4oHZa8fngxbQ0C-',credit:'Shared by James'},
+    {label:'Martin’s playlist',url:'https://open.spotify.com/playlist/00FPrrye8EgRYng0kHERSU',credit:'Made by Martin'}
+  ]};
+  const html=renderMemorial('<!-- playlist -->',draft,new Set(),{communityPlaylist:'PLsynthetic123456789'});
+  assert.ok(html.indexOf('community-playlist')<html.indexOf('playlist-disclosure'));
+  assert.match(html,/<article class="memorial-playlist community-playlist">/);
+  assert.equal((html.match(/<details class="memorial-playlist playlist-disclosure">/g)||[]).length,2);
+  assert.match(html,/<summary><span class="playlist-name">Marco’s playlist<\/span><span class="playlist-credit">Shared by James<\/span><\/summary>/);
+  assert.match(html,/data-playlist-track=/);
+  assert.match(html,/open\.spotify\.com\/embed\/playlist\/00FPrrye8EgRYng0kHERSU/);
+  const withoutCommunity=renderMemorial('<!-- playlist -->',draft,new Set());
+  assert.match(withoutCommunity,/<details class="memorial-playlist playlist-disclosure" open><summary><span class="playlist-name">Marco’s playlist/);
+  assert.match(withoutCommunity,/<details class="memorial-playlist playlist-disclosure"><summary><span class="playlist-name">Martin’s playlist/);
 });
