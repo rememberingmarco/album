@@ -8,7 +8,7 @@ on:
       - 'scripts/deploy.mjs'
       - 'public/family-memorial.html'
       - 'public/family-memorial.js'
-      - 'scripts/backfill-memorial-renditions.mjs'
+      - 'src/memorial.js'
       - 'scripts/production-editor-browser.mjs'
 permissions:
   contents: read
@@ -30,13 +30,23 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Validate source
         run: npm run check && node --test && node --check scripts/deploy.mjs
-      - name: Install the display media encoder
-        run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg libheif-examples
       - name: Provision, deploy and check
         env:
           CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node scripts/deploy.mjs && node scripts/backfill-memorial-renditions.mjs
+        run: node scripts/deploy.mjs
+      - name: Install the display media encoder
+        run: |
+          npm install --no-save --no-audit --no-fund ffmpeg-static@5.3.0 ffprobe-static@3.1.0 heic-convert@2.1.0
+          mkdir -p "$RUNNER_TEMP/marco-media"
+          ln -s "$(node -p 'require("ffmpeg-static")')" "$RUNNER_TEMP/marco-media/ffmpeg"
+          ln -s "$(node -p 'require("ffprobe-static").path')" "$RUNNER_TEMP/marco-media/ffprobe"
+          echo "$RUNNER_TEMP/marco-media" >> "$GITHUB_PATH"
+      - name: Recover missing display copies after deployment
+        env:
+          CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/backfill-memorial-renditions.mjs
 
   production-editor-webkit:
     name: Open production editor code in Safari WebKit

@@ -61,7 +61,7 @@ export function playlistEmbed(value){
   return '';
 }
 
-function galleryTile(item,deferred=false){
+function galleryTile(item,deferred=false,recentOrder){
   const id=encodeURIComponent(item.id),video=item.mime.startsWith('video/');
   const media='/memorial-media/'+item.album+'/'+id;
   const url=item.legacy?'/memorial-photo/'+id:media;
@@ -76,17 +76,21 @@ function galleryTile(item,deferred=false){
   }).filter(([,value])=>value?.trim()).map(([key,value])=>' data-'+key+'="'+esc(value)+'"').join(''):'';
   return '<a class="public-tile" href="'+url+'" data-view="'+(video?'video':'image')+
     '"'+(video?'':' data-photo-thumb="'+thumb+'" data-photo-detail="'+media+'?view=detail"')+
-    details+' data-description="'+esc(item.description||'')+'" data-photo-name="'+esc(item.display_name||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
+    (recentOrder===undefined?'':' data-recent-order="'+recentOrder+'"')+details+' data-description="'+esc(item.description||'')+'" data-photo-name="'+esc(item.display_name||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
     (video?'<img data-gallery-src="'+url+'?poster=1" decoding="async" alt=""><span aria-hidden="true">▶</span>':image)+'</a>';
 }
 
 function gallery(id,key,label,items){
   if(!items.length)return '';
   const photos=items.filter(item=>item.mime.startsWith('image/'));
+  const recentOrder=new Map(id==='memories'
+    ? [...photos].sort((a,b)=>b.created-a.created).map((item,index)=>[item.id,index])
+    : []);
   return '<section class="memorial-section" id="'+id+'"><h2 data-t="'+key+'">'+label+'</h2>'+
     (photos.length?'<div class="public-gallery gallery-preview">'+photos.slice(0,8).map(item=>galleryTile(item)).join('')+'</div>':'')+
     '<button class="small-button gallery-more" type="button" data-open-gallery="'+key+'" data-t="viewAll">See all</button>'+
-    '<template data-gallery-items>'+items.map(item=>galleryTile(item,true)).join('')+'</template></section>';
+    (recentOrder.size?'<button class="small-button gallery-more" type="button" data-open-gallery="memories" data-recent-photos data-t="recentPhotos">Recently added</button>':'')+
+    '<template data-gallery-items>'+items.map(item=>galleryTile(item,true,recentOrder.get(item.id))).join('')+'</template></section>';
 }
 
 export function storyCard({story,name}){
