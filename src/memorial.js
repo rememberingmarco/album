@@ -125,13 +125,15 @@ export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwor
       d.music.map(item=>{
         const embed=playlistEmbed(item.url);
         const youtubeMusic=new URL(item.url).hostname==='music.youtube.com';
+        const spotify=embed.startsWith('https://open.spotify.com/');
+        const linkLabel=youtubeMusic?['openYouTubeMusic','Open in YouTube Music']:spotify?['openSpotify','Open in Spotify']:null;
         const link='<a href="'+esc(item.url)+'" rel="noopener noreferrer"'+
-          (youtubeMusic?' data-t="openYouTubeMusic">Open in YouTube Music': '>'+esc(item.label))+'</a>';
+          (linkLabel?' data-t="'+linkLabel[0]+'">'+linkLabel[1]:'>'+esc(item.label))+'</a>';
         const credit=item.credit?'<p class="playlist-credit">'+esc(item.credit)+'</p>':'';
         if(!embed)return '<div><p>'+link+'</p>'+credit+'</div>';
         const referrer=embed.startsWith('https://www.youtube-nocookie.com/')?' referrerpolicy="strict-origin"':'';
         const hasTrackList=new URL(embed).searchParams.get('list')===marcosPlaylistId&&Boolean(referrer);
-        return '<article class="memorial-playlist">'+(youtubeMusic?'<h3>'+esc(item.label)+'</h3>':'')+credit+
+        return '<article class="memorial-playlist">'+(linkLabel?'<h3>'+esc(item.label)+'</h3>':'')+credit+
           '<iframe class="memorial-player" title="'+esc(item.label)+'" src="'+esc(embed)+'"'+referrer+
           ' allow="'+(hasTrackList?'autoplay; ':'')+'encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>'+
           (hasTrackList?playlistTrackList():'')+'<p>'+link+'</p></article>';
