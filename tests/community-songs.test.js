@@ -13,7 +13,8 @@ test('community playlist leads Playlists and is omitted until credentials are av
   assert.ok(html.indexOf('Songs We Remember Marco By')<html.indexOf('Original playlist'));
   assert.match(html,/data-community-songs/);
   assert.match(html,/data-community-tracks/);
-  assert.match(html,/list=PLsynthetic123456789/);
+  assert.match(html,/src="https:\/\/www\.youtube-nocookie\.com\/embed\/videoseries\?list=PLsynthetic123456789&amp;playsinline=1" data-community-player/);
+  assert.doesNotMatch(html,/data-community-player[^>]*\bhidden\b/);
   assert.doesNotMatch(renderMemorial('<!-- playlist -->',draft,new Set()),/data-community-songs/);
 });
 

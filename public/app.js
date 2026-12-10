@@ -24,6 +24,7 @@ Object.assign(copy.es,{rate_limited:"Demasiados envíos desde esta conexión. In
 Object.assign(copy.en,{
   communityPlaylistName:'Songs We Remember Marco By',communityAdd:'Add a song',communityOpenYouTube:'Open playlist on YouTube',
   communityTracksLoading:'Loading songs…',communityNoTracks:'Be the first to add a song.',
+  communityTrackListUnavailable:'The track list couldn’t load. You can still use the player or open the playlist on YouTube.',
   communityQuery:'Song title or artist',communitySearch:'Search YouTube',communitySearching:'Searching YouTube…',
   communityEmpty:'No songs found. Try a different title or artist.',communityResults:'YouTube search results',
   communityPrivacy:'YouTube and your privacy',
@@ -39,6 +40,7 @@ Object.assign(copy.en,{
 Object.assign(copy.es,{
   communityPlaylistName:'Canciones para recordar a Marco',communityAdd:'Agregar una canción',communityOpenYouTube:'Abrir la lista en YouTube',
   communityTracksLoading:'Cargando canciones…',communityNoTracks:'Sé la primera persona en agregar una canción.',
+  communityTrackListUnavailable:'No se pudo cargar la lista de canciones. Puedes usar el reproductor o abrir la lista en YouTube.',
   communityQuery:'Título de la canción o artista',communitySearch:'Buscar en YouTube',communitySearching:'Buscando en YouTube…',
   communityEmpty:'No encontramos canciones. Prueba con otro título o artista.',communityResults:'Resultados de YouTube',
   communityPrivacy:'YouTube y tu privacidad',
