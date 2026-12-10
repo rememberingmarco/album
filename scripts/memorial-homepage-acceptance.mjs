@@ -338,14 +338,27 @@ try{
   await checkLayout(['hero','montage','memories','contribute','stories','add-story','artwork','playlist','FOOTER']);
   assert.match(await page.locator('#playlist iframe').getAttribute('src'),/^https:\/\/open\.spotify\.com\/embed\/playlist\//);
   settings=await parse(await curate());
-  await parse(await curate({action:'music',expected_live:settings.live,music:[{label:'YouTube Music playlist',url:'https://music.youtube.com/playlist?list=PL1234567890',credit:'Made by Marco · Shared by James Long'}]}));
+  await parse(await curate({action:'music',expected_live:settings.live,music:[{label:'YouTube Music playlist',url:'https://music.youtube.com/playlist?list=PLcQi3aqJ2TIdRGigCJ4oHZa8fngxbQ0C-',credit:'Made by Marco · Shared by James Long'}]}));
   await page.goto(origin+'/?lang=en&fixture=update-6');
-  assert.match(await page.locator('#playlist iframe').getAttribute('src'),/youtube-nocookie\.com\/embed\/videoseries\?list=PL1234567890/);
+  assert.match(await page.locator('#playlist iframe').getAttribute('src'),/youtube-nocookie\.com\/embed\/videoseries\?list=PLcQi3aqJ2TIdRGigCJ4oHZa8fngxbQ0C-/);
   assert.equal(await page.locator('#playlist iframe').getAttribute('referrerpolicy'),'strict-origin');
   assert.equal(await page.locator('#playlist h3').textContent(),'YouTube Music playlist');
   assert.equal(await page.locator('#playlist .playlist-credit').textContent(),'Made by Marco · Shared by James Long');
-  assert.equal(await page.locator('#playlist a').count(),1);
-  assert.equal(await page.locator('#playlist a').textContent(),'Open in YouTube Music');
+  const playlistPlayer=page.locator('#playlist iframe');
+  const tracks=page.getByRole('list',{name:'Playlist tracks'});
+  const links=tracks.getByRole('link');
+  assert.equal(await links.count(),45);
+  assert.ok(await tracks.evaluate(list=>list.scrollHeight>list.clientHeight));
+  assert.ok(!(await playlistPlayer.getAttribute('src')).includes('autoplay=1'));
+  await links.nth(1).click();
+  assert.equal(new URL(page.url()).origin,origin);
+  const selectedTrack=new URL(await playlistPlayer.getAttribute('src'));
+  assert.equal(selectedTrack.pathname,'/embed/3u2jaju71IQ');
+  assert.equal(selectedTrack.searchParams.get('list'),'PLcQi3aqJ2TIdRGigCJ4oHZa8fngxbQ0C-');
+  assert.equal(selectedTrack.searchParams.get('autoplay'),'1');
+  await links.last().scrollIntoViewIfNeeded();
+  assert.ok(await tracks.evaluate(list=>list.scrollTop>0));
+  assert.equal(await page.getByRole('link',{name:'Open in YouTube Music',exact:true}).count(),1);
   await page.locator('#contribute > summary').click();
   await page.locator('#photos').setInputFiles(Array.from({length:8},(_,i)=>({
     name:'more-memory-'+i+'.png',mimeType:'image/png',buffer:png()

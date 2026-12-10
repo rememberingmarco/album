@@ -1,3 +1,5 @@
+import {marcosPlaylistId,marcosPlaylistTracks} from './marco-playlist-tracks.js';
+
 export const emptyMemorial=()=>({mode:'gathering',title:'Marco Arango',subtitle:'Forever in our hearts.',biography:'',music:[],youtube:'',portrait:'',cover:'',gallery:[],portraitPosition:'center',coverPosition:'center',shareImage:'',shareTitle:'',shareDescription:'',frames:{portrait:null,cover:null,gallery:[]}});
 export function youtubeId(value){
   if(!value)return '';
@@ -94,6 +96,16 @@ function gallery(id,key,label,items){
     '<template data-gallery-items>'+items.map(item=>galleryTile(item,true)).join('')+'</template></section>';
 }
 
+function playlistTrackList(){
+  return '<ol class="playlist-tracks" tabindex="0" data-title="playlistTracks" aria-label="Playlist tracks">'+
+    marcosPlaylistTracks.map(([id,title,duration])=>{
+      const watch='https://www.youtube.com/watch?v='+id+'&list='+marcosPlaylistId;
+      const source='https://www.youtube-nocookie.com/embed/'+id+'?list='+marcosPlaylistId+'&playsinline=1&autoplay=1';
+      return '<li><a href="'+esc(watch)+'" data-playlist-track="'+esc(source)+'"><span>'+esc(title)+'</span>'+
+        (duration?'<span class="playlist-track-duration">'+esc(duration)+'</span>':'')+'</a></li>';
+    }).join('')+'</ol>';
+}
+
 export function storyCard({story,name}){
   return '<article class="memorial-story"><p class="story">'+esc(story)+'</p>'+(name?'<cite>'+esc(name)+'</cite>':'')+'</article>';
 }
@@ -118,10 +130,11 @@ export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwor
         const credit=item.credit?'<p class="playlist-credit">'+esc(item.credit)+'</p>':'';
         if(!embed)return '<div><p>'+link+'</p>'+credit+'</div>';
         const referrer=embed.startsWith('https://www.youtube-nocookie.com/')?' referrerpolicy="strict-origin"':'';
+        const hasTrackList=new URL(embed).searchParams.get('list')===marcosPlaylistId&&Boolean(referrer);
         return '<article class="memorial-playlist">'+(youtubeMusic?'<h3>'+esc(item.label)+'</h3>':'')+credit+
           '<iframe class="memorial-player" title="'+esc(item.label)+'" src="'+esc(embed)+'"'+referrer+
-          ' allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>'+
-          '<p>'+link+'</p></article>';
+          ' allow="'+(hasTrackList?'autoplay; ':'')+'encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>'+
+          (hasTrackList?playlistTrackList():'')+'<p>'+link+'</p></article>';
       }).join('')+'</section>':''
   };
   const blocks={title:esc(d.title),portrait:photo(allowed,d.portrait,'memorial-portrait crop-'+d.portraitPosition,'Marco Arango',d.frames?.portrait),

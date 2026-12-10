@@ -28,7 +28,7 @@ Object.assign(copy.en,{
   addMemory:'Add a memory',addStory:'Add a story',storyLabel:'Your story',shareStory:'Share story',
   storyPlaceholder:'Something about Marco you’ll always remember…',storySaved:'Thank you for sharing your story.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',supportFamily:'Please support the family if you can!',memories:'Memories',stories:'Stories',
-  artwork:'Marco’s art',playlist:'Playlists',openYouTubeMusic:'Open in YouTube Music',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
+  artwork:'Marco’s art',playlist:'Playlists',playlistTracks:'Playlist tracks',openYouTubeMusic:'Open in YouTube Music',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
   mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
   memoryDate:'Date',memoryPeople:'People',memoryLocation:'Location',memoryOccasion:'Occasion',
   close:'Close',previous:'Previous',next:'Next',watchMontage:'Watch on YouTube',thanksSub:'Thank you for sharing a little piece of Marco.',
@@ -42,7 +42,7 @@ Object.assign(copy.es,{
   addMemory:'Agrega un recuerdo',addStory:'Agrega una historia',storyLabel:'Tu historia',shareStory:'Compartir historia',
   storyPlaceholder:'Algo de Marco que siempre recordarás…',storySaved:'Gracias por compartir tu historia.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',supportFamily:'¡Si puedes, apoya a la familia!',memories:'Recuerdos',stories:'Historias',
-  artwork:'El arte de Marco',playlist:'Listas de reproducción',openYouTubeMusic:'Abrir en YouTube Music',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
+  artwork:'El arte de Marco',playlist:'Listas de reproducción',playlistTracks:'Canciones de la lista',openYouTubeMusic:'Abrir en YouTube Music',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
   mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
   memoryDate:'Fecha',memoryPeople:'Personas',memoryLocation:'Lugar',memoryOccasion:'Ocasión',
   close:'Cerrar',previous:'Anterior',next:'Siguiente',watchMontage:'Ver en YouTube',thanksSub:'Gracias por compartir un pedacito de Marco.',
@@ -698,6 +698,16 @@ viewer.addEventListener('keydown',event=>{
   if(event.key==='ArrowRight'&&!next.disabled)next.click();
 });
 document.addEventListener('click',event=>{
+  const track=event.target.closest('[data-playlist-track]');
+  if(track&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){
+    const player=track.closest('.memorial-playlist')?.querySelector('iframe');
+    if(player){
+      event.preventDefault();
+      player.src=track.dataset.playlistTrack;
+      player.scrollIntoView({block:'nearest'});
+    }
+    return;
+  }
   const opener=event.target.closest('[data-open-gallery]');
   if(opener){
     galleryOpener=opener;
