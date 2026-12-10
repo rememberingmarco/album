@@ -153,7 +153,7 @@ export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwor
   const fragments={
     cover:photo(allowed,d.cover,'memorial-cover crop-'+d.coverPosition,'',d.frames?.cover),
     biography:d.biography?'<p class="memorial-bio">'+esc(d.biography)+'</p>':'',
-    montage:video?'<section class="memorial-section" id="montage"><iframe class="memorial-video" title="Memorial montage" src="https://www.youtube-nocookie.com/embed/'+video+'" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe><a data-t="watchMontage" href="https://www.youtube.com/watch?v='+video+'">Watch on YouTube</a></section>':'',
+    montage:video?'<section class="memorial-section" id="montage"><iframe class="memorial-video" title="Marco’s tribute video" data-title="memorialVideoTitle" referrerpolicy="strict-origin" src="https://www.youtube-nocookie.com/embed/'+video+'?playsinline=1" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe><a data-t="watchMontage" href="https://www.youtube.com/watch?v='+video+'">Watch on YouTube</a></section>':'',
     memories:databaseUnavailable?'<p role="status" data-t="memorialUnavailable">Shared memories and uploads are temporarily unavailable.</p>':
       gallery('memories','memories','Memories',memories),
     stories:storiesSection(stories),
