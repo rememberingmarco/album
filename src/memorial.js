@@ -74,7 +74,8 @@ function galleryTile(item,deferred=false){
   const url=item.legacy?'/memorial-photo/'+id:media;
   const thumb=media+'?view=thumb';
   let image=item.legacy&&item.frame?
-    photo(new Set([item.id]),item.id,'memorial-gallery-frame','',item.frame).replace(url,thumb):
+    photo(new Set([item.id]),item.id,'memorial-gallery-frame','',item.frame).replace(url,thumb)
+      .replace('<img src=','<img loading="lazy" decoding="async" src='):
     '<img loading="lazy" decoding="async" src="'+thumb+'" alt="">';
   if(deferred)image=image.replace(' loading="lazy"','').replace(' src="',' data-gallery-src="');
   const details=item.contribution?Object.entries({
@@ -87,11 +88,32 @@ function galleryTile(item,deferred=false){
     (video?'<img data-gallery-src="'+url+'?poster=1" decoding="async" alt=""><span aria-hidden="true">▶</span>':image)+'</a>';
 }
 
+function photoPreview(photos){
+  const shuffled=[...photos];
+  for(let i=shuffled.length-1;i>0;i--){
+    const j=Math.floor(Math.random()*(i+1));
+    [shuffled[i],shuffled[j]]=[shuffled[j],shuffled[i]];
+  }
+  const select=rows=>{
+    const featured=photos.slice(0,rows);
+    const featuredIds=new Set(featured.map(photo=>photo.id));
+    const remainder=shuffled.filter(photo=>!featuredIds.has(photo.id));
+    const rotating=[...remainder.filter(photo=>photo.pin==null),...remainder.filter(photo=>photo.pin!=null)];
+    return [...featured,...rotating.slice(0,rows)];
+  };
+  const mobile=select(6),desktop=select(8);
+  const grid=(items,variant='')=>'<div class="public-gallery gallery-preview'+variant+'">'+
+    items.map(item=>galleryTile(item)).join('')+'</div>';
+  return mobile.length===desktop.length&&mobile.every((photo,index)=>photo.id===desktop[index].id)
+    ?grid(mobile):grid(mobile,' memory-preview-mobile')+grid(desktop,' memory-preview-desktop');
+}
+
 function gallery(id,key,label,items){
   if(!items.length)return '';
   const photos=items.filter(item=>item.mime.startsWith('image/'));
   return '<section class="memorial-section" id="'+id+'"><h2 data-t="'+key+'">'+label+'</h2>'+
-    (photos.length?'<div class="public-gallery gallery-preview">'+photos.slice(0,8).map(item=>galleryTile(item)).join('')+'</div>':'')+
+    (photos.length?(key==='memories'?photoPreview(photos):
+      '<div class="public-gallery gallery-preview artwork-preview">'+photos.slice(0,8).map(item=>galleryTile(item)).join('')+'</div>'):'')+
     '<button class="small-button gallery-more" type="button" data-open-gallery="'+key+'" data-t="viewAll">See all</button>'+
     '<template data-gallery-items>'+items.map(item=>galleryTile(item,true)).join('')+'</template></section>';
 }
@@ -106,8 +128,21 @@ function playlistTrackList(){
     }).join('')+'</ol>';
 }
 
-export function storyCard({story,name}){
-  return '<article class="memorial-story"><p class="story">'+esc(story)+'</p>'+(name?'<cite>'+esc(name)+'</cite>':'')+'</article>';
+function storyCard({story,name},index){
+  const id='memorial-story-'+index;
+  return '<article class="memorial-story"><p id="'+id+'" class="story story-preview" data-story-body>'+esc(story)+'</p>'+
+    '<cite'+(name?'>'+esc(name):' data-t="anonymousStory">Anonymous')+'</cite>'+
+    '<button class="small-button story-toggle" type="button" data-story-toggle data-t="readStory" '+
+    'aria-expanded="false" aria-controls="'+id+'" hidden>Read more</button></article>';
+}
+
+function storiesSection(stories){
+  if(!stories.length)return '';
+  const cards=stories.map(storyCard);
+  return '<section class="memorial-section" id="stories"><h2 data-t="stories">Stories</h2>'+cards.slice(0,4).join('')+
+    (cards.length>4?'<details class="story-archive"><summary class="small-button">'+
+      '<span data-t="viewAll">See all</span><span data-t="showFewerStories">Show fewer stories</span></summary>'+
+      cards.slice(4).join('')+'</details>':'')+'</section>';
 }
 
 function communityPlaylistCard(id){
@@ -132,7 +167,7 @@ export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwor
     montage:video?'<section class="memorial-section" id="montage"><iframe class="memorial-video" title="Memorial montage" src="https://www.youtube-nocookie.com/embed/'+video+'" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe><a data-t="watchMontage" href="https://www.youtube.com/watch?v='+video+'">Watch on YouTube</a></section>':'',
     memories:databaseUnavailable?'<p role="status" data-t="memorialUnavailable">Shared memories and uploads are temporarily unavailable.</p>':
       gallery('memories','memories','Memories',memories),
-    stories:stories.length?'<section class="memorial-section" id="stories"><h2 data-t="stories">Stories</h2>'+stories.map(storyCard).join('')+'</section>':'',
+    stories:storiesSection(stories),
     artwork:gallery('artwork','artwork','Marco’s art',artwork),
     playlist:d.music.length||communityPlaylist?'<section class="memorial-section" id="playlist"><h2 data-t="playlist">Playlists</h2>'+
       (communityPlaylist?communityPlaylistCard(communityPlaylist):'')+
