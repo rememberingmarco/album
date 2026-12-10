@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import {emptyMemorial,renderMemorial} from '../src/memorial.js';
 
 test('featured photo rows stay in pin order and lower rows shuffle without duplicates',t=>{
@@ -35,4 +36,17 @@ test('homepage limits story previews and preserves text and attribution for expa
   assert.match(preview,/Story &lt;0&gt;/);
   assert.match(preview,/<cite>Author &amp; 0<\/cite>/);
   assert.match(archive,/aria-controls="memorial-story-5"/);
+});
+
+test('the hero keeps the GoFundMe banner and a configured tribute plays independently of community songs',()=>{
+  const template=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+  assert.doesNotMatch(renderMemorial(template,emptyMemorial(),new Set(),{communityPlaylist:'PLsynthetic123456789'}),/id="montage"/);
+  const draft={...emptyMemorial(),youtube:'https://youtu.be/abcdefghijk'};
+  const html=renderMemorial(template,draft,new Set(),{communityPlaylist:'PLsynthetic123456789'});
+  const hero=html.match(/<header class="hero" id="hero">([^]*?)<\/header>/)[1];
+  assert.match(hero,/class="support-banner" href="https:\/\/www\.gofundme\.com\/f\/remembering-my-uncle-marco-arango"/);
+  assert.match(hero,/data-t="supportFundraiser">GoFundMe fundraiser/);
+  assert.match(html,/<section class="memorial-section" id="montage"><iframe [^>]*referrerpolicy="strict-origin" [^>]*embed\/abcdefghijk\?playsinline=1/);
+  assert.ok(html.indexOf('id="montage"')<html.indexOf('class="memorial-playlist community-playlist"'));
+  assert.match(html,/data-community-tracks/);
 });
