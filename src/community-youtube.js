@@ -1,6 +1,8 @@
 const api='https://www.googleapis.com/youtube/v3/';
 const tokens=new WeakMap();
 const searches=new Map();
+const playlists=new Map();
+const playlistTtl=60_000;
 const searchTtl=15*60*1000;
 
 export function communityPlaylistId(env){
@@ -65,6 +67,46 @@ export async function searchCommunitySongs(env,query,http=fetch){
   return items;
 }
 
+function playlistKey(env,playlistId){return env.YOUTUBE_CLIENT_ID+':'+playlistId;}
+
+async function fetchPlaylistTracks(env,playlistId,http){
+  const playlist=await request(env,http,'playlists',{part:'status',id:playlistId,fields:'items(status/privacyStatus)'});
+  if(playlist.items?.[0]?.status?.privacyStatus!=='public')return [];
+  const tracks=new Map();
+  let pageToken;
+  do{
+    const page=await request(env,http,'playlistItems',{
+      part:'snippet,status',playlistId,maxResults:'50',
+      fields:'nextPageToken,items(snippet(resourceId/videoId,title,videoOwnerChannelTitle),status/privacyStatus)',
+      ...(pageToken?{pageToken}:{})
+    });
+    for(const {snippet,status} of page.items||[]){
+      const id=snippet?.resourceId?.videoId,title=snippet?.title,channel=snippet?.videoOwnerChannelTitle;
+      if(status?.privacyStatus!=='private'&&/^[A-Za-z0-9_-]{11}$/.test(id||'')&&title&&channel&&!tracks.has(id)){
+        tracks.set(id,{id,title,channel});
+      }
+    }
+    pageToken=page.nextPageToken;
+  }while(pageToken);
+  return [...tracks.values()];
+}
+
+export async function communityPlaylistTracks(env,playlistId,http=fetch){
+  const key=playlistKey(env,playlistId),cached=playlists.get(key);
+  if(cached?.pending||cached?.until>Date.now())return cached.pending||cached.tracks;
+  const entry={pending:fetchPlaylistTracks(env,playlistId,http)};
+  playlists.set(key,entry);
+  try{
+    entry.tracks=await entry.pending;
+    entry.until=Date.now()+playlistTtl;
+    delete entry.pending;
+    return entry.tracks;
+  }catch(error){
+    if(playlists.get(key)===entry)playlists.delete(key);
+    throw error;
+  }
+}
+
 export async function appendCommunitySong(env,playlistId,videoId,http=fetch){
   const existing=await request(env,http,'playlistItems',{
     part:'id',playlistId,videoId,maxResults:'1',fields:'items/id'
@@ -73,5 +115,6 @@ export async function appendCommunitySong(env,playlistId,videoId,http=fetch){
   await request(env,http,'playlistItems',{part:'snippet',fields:'id'},{
     snippet:{playlistId,resourceId:{kind:'youtube#video',videoId}}
   });
+  playlists.delete(playlistKey(env,playlistId));
   return {duplicate:false};
 }
