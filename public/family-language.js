@@ -365,6 +365,7 @@ const spanish = {
   "Videos": "Videos",
   "View ": "Ver ",
   "View original": "Ver original",
+  "Voice recording": "Grabación de voz",
   "Voice recordings": "Grabaciones de voz",
   "Watch memorial montage": "Ver el video homenaje",
   "We couldn’t save that. Please try again.": "No pudimos guardar el cambio. Inténtalo otra vez.",
