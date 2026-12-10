@@ -526,6 +526,18 @@ try{
   assert.ok(!(await galleryTiles()).some(tile=>tile.href===display(privatePhoto.id)));
   assert.ok(!(await page.content()).includes('Family test uploader'));
   assert.deepEqual((await visibleOrder()).filter(id=>id!==publicPhoto.id),beforeNewFamilyUpload);
+  const recent=page.locator('#memories').getByRole('button',{name:'Recently added',exact:true});
+  await recent.click();
+  const newest=gallery.locator('[data-view=image]').first();
+  assert.equal(await newest.getAttribute('href'),display(publicPhoto.id));
+  assert.equal(await gallery.locator('[data-view=video]').count(),0);
+  assert.equal(await gallery.locator('[href="'+display(privatePhoto.id)+'"]').count(),0);
+  await page.waitForFunction(()=>document.querySelector('.public-gallery-dialog[open] .public-tile img')?.naturalWidth>0);
+  await gallery.getByRole('button',{name:'Close',exact:true}).click();
+  await page.waitForFunction(()=>document.activeElement?.matches('[data-recent-photos]'));
+  assert.deepEqual((await visibleOrder()).filter(id=>id!==publicPhoto.id),beforeNewFamilyUpload);
+  console.log('PASS: Recently added shows newly published photos first and preserves the curated gallery order');
+
   const reordered=[...beforeNewFamilyUpload.slice(0,2),...beforeNewFamilyUpload.slice(2).reverse()];
   await parse(await curate({action:'arrange',expected:beforeNewFamilyUpload,items:reordered}));
   await page.goto(origin+'/?lang=en&fixture=upload-during-arrangement');

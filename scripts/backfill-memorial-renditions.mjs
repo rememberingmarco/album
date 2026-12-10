@@ -106,8 +106,11 @@ async function encodeOriginal(file,edges,maxBytes){
   try{return await encodePublicPhoto(source,edges,maxBytes);}
   catch(error){
     if(!['image/heic','image/heif'].includes(file.mime))throw error;
-    if(recoverGallery){
-      const {default:convert}=await import('heic-convert');
+    const {default:convert}=await import('heic-convert').catch(error=>{
+      if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;
+      return {};
+    });
+    if(convert){
       const jpeg=await convert({buffer:source,format:'JPEG',quality:0.95});
       return encodePublicPhoto(Buffer.from(jpeg),edges,maxBytes);
     }
