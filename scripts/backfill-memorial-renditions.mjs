@@ -15,6 +15,7 @@ assert.ok(token,'Cloudflare authorization is required');
 const api='https://api.cloudflare.com/client/v4/accounts/'+account;
 const mode=process.argv[2];
 const recoverGallery=mode==='--recover-public-gallery';
+const sharp=recoverGallery?(await import('sharp')).default:null;
 const videoLimit=32*1024*1024;
 const sourceLimit=128*1024*1024;
 const videoFormats={'video/mp4':'mov','video/quicktime':'mov','video/3gpp':'mov',
@@ -73,7 +74,11 @@ async function readObject(key,size){
   return bytes;
 }
 
-function jpegEdge(bytes){
+async function jpegEdge(bytes){
+  if(sharp){
+    const {width,height}=await sharp(bytes).metadata();
+    return Math.max(width,height);
+  }
   const result=execFileSync('ffprobe',['-v','error','-select_streams','v:0',
     '-show_entries','stream=width,height','-of','csv=s=x:p=0','-i','pipe:0'],
     {input:bytes,encoding:'utf8',stdio:['pipe','pipe','ignore'],timeout:10000}).trim();
@@ -81,9 +86,11 @@ function jpegEdge(bytes){
   assert.ok(dimensions.length===2&&dimensions.every(value=>Number.isFinite(value)&&value>0));
   return Math.max(...dimensions);
 }
-function encodePublicPhoto(source,edges,maxBytes){
+async function encodePublicPhoto(source,edges,maxBytes){
   for(const edge of edges){
-    const jpeg=execFileSync('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','pipe','-i','pipe:0',
+    const jpeg=sharp?await sharp(source).autoOrient().flatten({background:'#fff'}).resize({
+      width:edge,height:edge,fit:'inside',withoutEnlargement:true
+    }).jpeg({quality:88}).toBuffer():execFileSync('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','pipe','-i','pipe:0',
       '-map','0:v:0','-frames:v','1','-map_metadata','-1','-vf',
       `scale='min(${edge},iw)':'min(${edge},ih)':force_original_aspect_ratio=decrease`,
       '-c:v','mjpeg','-q:v','3','-threads','1','-f','image2pipe','pipe:1'],
@@ -95,22 +102,18 @@ function encodePublicPhoto(source,edges,maxBytes){
 }
 async function encodeOriginal(file,edges,maxBytes){
   const source=await readObject(file.object_key,file.size);
-  try{return encodePublicPhoto(source,edges,maxBytes);}
+  try{return await encodePublicPhoto(source,edges,maxBytes);}
   catch(error){
     if(!['image/heic','image/heif'].includes(file.mime))throw error;
+    if(recoverGallery){
+      const {default:convert}=await import('heic-convert');
+      const jpeg=await convert({buffer:source,format:'JPEG',quality:0.95});
+      return encodePublicPhoto(Buffer.from(jpeg),edges,maxBytes);
+    }
     const dir=mkdtempSync(join(tmpdir(),'marco-heif-'));
     try{
       const input=join(dir,'original.heic'),output=join(dir,'converted.jpg');
       writeFileSync(input,source);
-      if(recoverGallery){
-        // Keep idle runs fast. Install the HEIF decoder only if the native encoder could not read a pending HEIF.
-        try{execFileSync('heif-convert',['-h'],{stdio:'ignore'});}catch(error){
-          if(error.code==='ENOENT'){
-            execFileSync('sudo',['apt-get','update','-qq'],{timeout:60000,stdio:'ignore'});
-            execFileSync('sudo',['apt-get','install','-y','-qq','libheif-examples'],{timeout:60000,stdio:'ignore'});
-          }
-        }
-      }
       execFileSync('heif-convert',['-q','95',input,output],{timeout:20000,stdio:'ignore'});
       return encodePublicPhoto(readFileSync(output),edges,maxBytes);
     }finally{rmSync(dir,{recursive:true,force:true});}
@@ -119,7 +122,7 @@ async function encodeOriginal(file,edges,maxBytes){
 async function preparePhoto(file){
   if(file.preview_key){
     try{
-      return encodePublicPhoto(await readObject(file.preview_key,file.preview_size),[480,320,240],MAX_VIDEO_THUMBNAIL_BYTES);
+      return await encodePublicPhoto(await readObject(file.preview_key,file.preview_size),[480,320,240],MAX_VIDEO_THUMBNAIL_BYTES);
     }catch{/* Fall back to the original if a referenced preview is unavailable. */}
   }
   return encodeOriginal(file,[480,320,240],MAX_VIDEO_THUMBNAIL_BYTES);
@@ -198,7 +201,7 @@ async function backfillPhotoQuality(){
     let base,edge;
     try{
       base=await readObject(photo.grid_key,photo.grid_size);
-      edge=jpegEdge(base);
+      edge=await jpegEdge(base);
     }catch{pending++;continue;}
     if(edge>480||base.length>MAX_VIDEO_THUMBNAIL_BYTES){
       const result=await saveRendition(photo,publicPhotos,[],{

@@ -22,7 +22,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+      - name: Set up pinned media encoders
+        run: npm install --no-save --no-audit --no-fund sharp@0.34.5 heic-convert@2.1.0
+      - name: Verify recovery with an isolated photo and archive
+        if: github.event_name == 'push'
+        run: node scripts/recover-public-gallery-acceptance.mjs
       - name: Recover only missing public photo copies
         env:
           CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8
