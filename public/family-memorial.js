@@ -8,8 +8,19 @@ const $=id=>document.getElementById(id),node=(tag,text)=>{const e=document.creat
 let liveVersion=null,revision=0,dirty=false,photos=[],gallery=[],frames={gallery:[]};
 const keys=['mode','title','subtitle','biography','portrait','cover','youtube','portraitPosition','coverPosition','shareImage','shareTitle','shareDescription'];
 const api=async(path,options={})=>{const res=await fetch('/api/family/'+path,{cache:'no-store',...options});if(!res.ok)throw Error(res.status===409?t("Another family member saved a newer draft. Reload before editing it."):t("Unable to complete request. Check your links and try again."));return res.json();};
-function musicRow(item={label:'',url:''}){const row=node('div');row.className='memorial-music';const name=node('input'),url=node('input'),remove=node('button',t("Remove"));name.placeholder=t("Song or playlist name");name.setAttribute('aria-label',t("Song or playlist name"));name.value=item.label;url.type='url';url.placeholder='https://...';url.setAttribute('aria-label',t("Music link"));url.value=item.url;remove.type='button';remove.className='small-button';remove.onclick=()=>{row.remove();dirty=true;};row.append(name,url,remove);$('music').append(row);}
-function read(){return {gallery:[...gallery],frames,...Object.fromEntries(keys.map(k=>[k,$(k).value])),music:[...$('music').children].map(row=>({label:row.children[0].value,url:row.children[1].value})).filter(x=>x.label||x.url)};}
+function musicRow(item={}){
+  const row=node('div');row.className='memorial-music';
+  const name=node('input'),url=node('input'),credit=node('input'),remove=node('button',t('Remove'));
+  name.placeholder=t('Song or playlist name');name.setAttribute('aria-label',name.placeholder);
+  name.value=item.label||'';name.maxLength=200;
+  url.type='url';url.placeholder='https://...';url.setAttribute('aria-label',t('Music link'));
+  url.value=item.url||'';url.maxLength=2048;
+  credit.placeholder=t('Playlist credit (optional)');credit.setAttribute('aria-label',credit.placeholder);
+  credit.value=item.credit||'';credit.maxLength=200;
+  remove.type='button';remove.className='small-button';remove.onclick=()=>{row.remove();dirty=true;};
+  row.append(name,url,credit,remove);$('music').append(row);
+}
+function read(){return {gallery:[...gallery],frames,...Object.fromEntries(keys.map(k=>[k,$(k).value])),music:[...$('music').children].map(row=>({label:row.children[0].value,url:row.children[1].value,credit:row.children[2].value})).filter(x=>x.label||x.url)};}
 function safeLink(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null;}catch{return null;}}
 async function prepareDisplay(f){
   if(f.display_ready)return;
@@ -461,6 +472,7 @@ $('findOffHomepage').onclick=()=>{
   $('offHomepage').querySelector('summary').focus({preventScroll:true});
 };
 
+let otherLivePlaylists=[];
 async function refreshHomepageCuration(loadSettings=false){
   const state=await api('memorial-curation');
   const homepage=state.items.filter(item=>item.album==='marco-memories');
@@ -488,6 +500,8 @@ async function refreshHomepageCuration(loadSettings=false){
     $('liveYoutube').value=state.youtube;
     $('liveMusicName').value=state.music[0]?.label||'';
     $('liveMusicUrl').value=state.music[0]?.url||'';
+    $('liveMusicCredit').value=state.music[0]?.credit||'';
+    otherLivePlaylists=state.music.slice(1);
   }
 }
 for(const [id,action] of [['liveMontage','montage'],['liveMusic','music']]){
@@ -497,9 +511,10 @@ for(const [id,action] of [['liveMontage','montage'],['liveMusic','music']]){
     button.disabled=true;
     try{
       const payload=action==='montage'?{youtube:$('liveYoutube').value}:
-        {music:$('liveMusicUrl').value?[{label:$('liveMusicName').value||t('Playlist'),url:$('liveMusicUrl').value}]:[]};
+        {music:[...($('liveMusicUrl').value?[{label:$('liveMusicName').value||t('Playlist'),url:$('liveMusicUrl').value,credit:$('liveMusicCredit').value}]:[]),...otherLivePlaylists]};
       const result=await homepageRequest({action,expected_live:liveVersion,...payload});
       liveVersion=result.live;
+      if(action==='music')await refreshHomepageCuration(true);
       await refreshVersions();homepageStatus('Homepage updated.');
     }catch{homepageStatus('Unable to save this link. Check the address or reload the page.');}
     finally{button.disabled=false;}

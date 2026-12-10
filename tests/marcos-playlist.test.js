@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import test from 'node:test';
+import {emptyMemorial,renderMemorial} from '../src/memorial.js';
+import {publishMarcosPlaylist} from '../scripts/publish-marcos-playlist.mjs';
+
+test('publish one credited playlist while preserving live and draft content',async t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE archive_migrations (name TEXT PRIMARY KEY);
+    CREATE TABLE memorial_versions (id TEXT PRIMARY KEY,content TEXT NOT NULL,created INTEGER NOT NULL);
+    CREATE TABLE memorial_live (id INTEGER PRIMARY KEY,version_id TEXT NOT NULL);
+    CREATE TABLE memorial_draft (id INTEGER PRIMARY KEY,content TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL)`);
+  const spotify={label:'Family playlist',url:'https://open.spotify.com/playlist/0123456789abcdefghijkl'};
+  const live={...emptyMemorial(),music:[spotify],youtube:'https://youtu.be/abcdefghijk'};
+  const draft={...emptyMemorial(),title:'Unpublished family title',music:[spotify]};
+  db.prepare('INSERT INTO memorial_versions VALUES(?,?,0)').run('original',JSON.stringify(live));
+  db.exec("INSERT INTO memorial_live VALUES (1,'original')");
+  db.prepare('INSERT INTO memorial_draft VALUES(1,?,4,0)').run(JSON.stringify(draft));
+  const api=async(_path,_method,{sql,params})=>{
+    const query=db.prepare(sql);
+    return [{success:true,...(query.columns().length?{results:query.all(...params)}:{meta:query.run(...params)})}];
+  };
+  assert.equal(await publishMarcosPlaylist(api,'fixture'),true);
+  const latest=()=>JSON.parse(db.prepare('SELECT content FROM memorial_versions JOIN memorial_live ON version_id=memorial_versions.id').get().content);
+  const result=latest(),{content,revision}=db.prepare('SELECT * FROM memorial_draft').get();
+  const published=result.music.at(-1);
+  assert.equal(published.label,'Corrdos jamine');
+  assert.equal(published.credit,'Made by Marco · Shared by James Long');
+  assert.deepEqual(result,{...live,music:[spotify,published]});
+  assert.deepEqual(JSON.parse(content),{...draft,music:[spotify,published]});
+  assert.equal(revision,5);
+  const html=renderMemorial('<!-- playlist -->',result,new Set());
+  assert.match(html,/Corrdos jamine/);
+  assert.match(html,/Made by Marco · Shared by James Long/);
+  assert.match(html,/youtube-nocookie\.com.*referrerpolicy="strict-origin"/);
+  assert.match(html,/Open in YouTube Music/);
+  assert.equal(await publishMarcosPlaylist(api,'fixture'),false);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM memorial_versions').get().n,2);
+});
