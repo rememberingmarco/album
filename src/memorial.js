@@ -116,8 +116,10 @@ function communityPlaylistCard(id){
     '<h3 data-t="communityPlaylistName">Songs We Remember Marco By</h3>'+
     '<button class="small-button" type="button" data-community-songs data-t="communityAdd">Add a song</button>'+
     '<iframe class="memorial-player" title="Songs We Remember Marco By" referrerpolicy="strict-origin" '+
-    'src="https://www.youtube-nocookie.com/embed/videoseries?list='+playlist+'" '+
-    'allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>'+
+    'data-community-player="https://www.youtube-nocookie.com/embed/videoseries?list='+playlist+'" '+
+    'allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy" hidden></iframe>'+
+    '<p data-community-track-status hidden></p>'+
+    '<ol class="playlist-tracks" data-community-tracks tabindex="0" data-title="playlistTracks" aria-label="Playlist tracks" hidden></ol>'+
     '<p><a href="https://www.youtube.com/playlist?list='+playlist+'" data-t="communityOpenYouTube">Open playlist on YouTube</a></p></article>';
 }
 

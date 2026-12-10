@@ -23,6 +23,7 @@ Object.assign(copy.en,{rate_limited:"Too many submissions from this connection. 
 Object.assign(copy.es,{rate_limited:"Demasiados envíos desde esta conexión. Inténtalo más tarde. Tus recuerdos siguen aquí.",verifying:"Verificando la seguridad…",verificationFailed:"No se pudo cargar la verificación. Toca Reintentar verificación. Tus recuerdos siguen aquí.",retrySecurity:"Reintentar verificación",secureRequired:"Abre el sitio seguro HTTPS antes de enviar."});
 Object.assign(copy.en,{
   communityPlaylistName:'Songs We Remember Marco By',communityAdd:'Add a song',communityOpenYouTube:'Open playlist on YouTube',
+  communityTracksLoading:'Loading songs…',communityNoTracks:'Be the first to add a song.',
   communityQuery:'Song title or artist',communitySearch:'Search YouTube',communitySearching:'Searching YouTube…',
   communityEmpty:'No songs found. Try a different title or artist.',communityResults:'YouTube search results',
   communityPrivacy:'YouTube and your privacy',
@@ -37,6 +38,7 @@ Object.assign(copy.en,{
 });
 Object.assign(copy.es,{
   communityPlaylistName:'Canciones para recordar a Marco',communityAdd:'Agregar una canción',communityOpenYouTube:'Abrir la lista en YouTube',
+  communityTracksLoading:'Cargando canciones…',communityNoTracks:'Sé la primera persona en agregar una canción.',
   communityQuery:'Título de la canción o artista',communitySearch:'Buscar en YouTube',communitySearching:'Buscando en YouTube…',
   communityEmpty:'No encontramos canciones. Prueba con otro título o artista.',communityResults:'Resultados de YouTube',
   communityPrivacy:'YouTube y tu privacidad',

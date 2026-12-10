@@ -107,6 +107,8 @@ body:has(.public-gallery-dialog[open],.memorial-gallery-dialog[open]){overflow:h
 .memorial-gallery-dialog .gallery-viewer-stage+button{margin-top:8px}
 
 .community-playlist [data-community-songs]{margin:4px 0 12px}
+.community-playlist .playlist-tracks a{display:block;overflow-wrap:anywhere}
+.community-playlist .playlist-track-duration{display:block}
 .community-songs-dialog form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 .community-songs-dialog form label{grid-column:1/-1}
 .community-songs-dialog form input{min-width:0;width:100%;box-sizing:border-box}
