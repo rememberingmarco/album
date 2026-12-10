@@ -1,6 +1,9 @@
+import {setupCommunityPlayback} from './community-playback.js';
+
 export function setupCommunitySongs({translate,request}){
   const opener=document.querySelector('[data-community-songs]');
   if(!opener)return;
+  const addToTrackList=setupCommunityPlayback(opener.closest('.community-playlist'),{translate,request});
   const dialog=document.createElement('dialog');
   dialog.className='memory-viewer community-songs-dialog';
   dialog.setAttribute('aria-labelledby','community-songs-title');
@@ -111,6 +114,7 @@ export function setupCommunitySongs({translate,request}){
       setStatus('');
       try{
         const result=await call('add',{video:song.id,proof:song.proof,expires:song.expires});
+        if(!result.duplicate)addToTrackList(song);
         const message=result.duplicate?'communityDuplicate':'communityAdded';
         add.dataset.t=message;
         add.textContent=translate(message);
