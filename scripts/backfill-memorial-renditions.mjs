@@ -13,13 +13,15 @@ const account=process.env.CLOUDFLARE_ACCOUNT_ID,token=process.env.CLOUDFLARE_API
 assert.match(account||'',/^[a-f0-9]{32}$/);
 assert.ok(token,'Cloudflare authorization is required');
 const api='https://api.cloudflare.com/client/v4/accounts/'+account;
+const mode=process.argv[2];
+const recoverGallery=mode==='--recover-public-gallery';
 const videoLimit=32*1024*1024;
 const sourceLimit=128*1024*1024;
 const videoFormats={'video/mp4':'mov','video/quicktime':'mov','video/3gpp':'mov',
   'video/webm':'matroska','video/mpeg':'mpeg','video/x-msvideo':'avi'};
 
 function deferQuota(details){
-  if(!process.argv[2]&&/exceeded D1's free tier daily row (read|write) limit/i.test(details)){
+  if((!mode||recoverGallery)&&/exceeded D1's free tier daily row (read|write) limit/i.test(details)){
     console.log('Rendition backfill deferred because Cloudflare D1 reached its daily limit.');
     process.exit(0);
   }
@@ -56,11 +58,11 @@ const candidates=`
   LEFT JOIN memorial_photo_permission p ON p.file_id=f.id
   LEFT JOIN memorial_curation h ON h.album_id=af.album_id AND h.file_id=f.id
   LEFT JOIN photo_previews pp ON pp.file_id=f.id AND pp.state='ready'
+  LEFT JOIN memorial_display_assets d ON d.file_id=f.id
   WHERE af.album_id='marco-memories' AND f.state='complete' AND COALESCE(m.trashed,0)=0
     AND COALESCE(h.hidden,0)=0 AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%')
     AND ${DEFAULT_PUBLIC_MEMORY}
 `;
-const missing=candidates+' AND NOT EXISTS(SELECT 1 FROM memorial_display_assets d WHERE d.file_id=f.id)';
 async function readObject(key,size){
   assert.ok(size>0&&size<=sourceLimit,'Source exceeds the rendition job limit');
   const response=await request(objectPath(key));
@@ -100,6 +102,15 @@ async function encodeOriginal(file,edges,maxBytes){
     try{
       const input=join(dir,'original.heic'),output=join(dir,'converted.jpg');
       writeFileSync(input,source);
+      if(recoverGallery){
+        // Keep idle runs fast. Install the HEIF decoder only if the native encoder could not read a pending HEIF.
+        try{execFileSync('heif-convert',['-h'],{stdio:'ignore'});}catch(error){
+          if(error.code==='ENOENT'){
+            execFileSync('sudo',['apt-get','update','-qq'],{timeout:60000,stdio:'ignore'});
+            execFileSync('sudo',['apt-get','install','-y','-qq','libheif-examples'],{timeout:60000,stdio:'ignore'});
+          }
+        }
+      }
       execFileSync('heif-convert',['-q','95',input,output],{timeout:20000,stdio:'ignore'});
       return encodePublicPhoto(readFileSync(output),edges,maxBytes);
     }finally{rmSync(dir,{recursive:true,force:true});}
@@ -204,7 +215,7 @@ async function backfillPhotoQuality(){
   console.log(JSON.stringify({detailed,smallerGrids,pendingPhotoDetails:pending}));
 }
 
-const photoSnapshot=process.argv[2];
+const photoSnapshot=recoverGallery?null:mode;
 if(photoSnapshot){
   assert.match(photoSnapshot,/^--publish-existing-photos-before=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   const cutoff=Date.parse(photoSnapshot.split('=')[1]);
@@ -257,30 +268,41 @@ if(photoSnapshot){
   console.log(JSON.stringify({existingPhotos:photos.length,published,pending}));
   assert.equal(pending,0,'Some approved photos still need display copies');
 }else{
+  const scope=candidates+(recoverGallery?" AND f.mime LIKE 'image/%'":"");
+  const needDisplay=scope+" AND d.file_id IS NULL";
+  const summary=async()=>(await sql(`SELECT COUNT(*) AS eligible,
+    COUNT(*) FILTER (WHERE d.file_id IS NULL) AS missing,
+    COUNT(*) FILTER (WHERE d.state<>'ready') AS unfinished,
+    COUNT(*) FILTER (WHERE s.created>=? AND d.file_id IS NULL) AS recentMissing
+    ${scope}`,
+    [Date.now()-3*24*60*60*1000])).results[0];
+  if(recoverGallery)console.log(JSON.stringify({before:await summary()}));
   let after='',created=0,deferred=0;
   for(;;){
     const {results}=await sql(`SELECT f.id,f.object_key,f.size,f.mime,pp.object_key AS preview_key,pp.size AS preview_size
-      ${missing} AND f.id>? ORDER BY f.id LIMIT 20`,[after]);
+      ${needDisplay} AND f.id>? ORDER BY f.id LIMIT 20`,[after]);
     if(!results.length)break;
     for(const file of results){
       after=file.id;
-      const state=await saveRendition(file,missing,[]);
+      const state=await saveRendition(file,needDisplay,[]);
       if(state==='created')created++;
       if(state==='deferred')deferred++;
     }
   }
-  const {results:[summary]}=await sql(`SELECT COUNT(*) AS eligible,
-    COUNT(*) FILTER (WHERE NOT EXISTS(SELECT 1 FROM memorial_display_assets d WHERE d.file_id=f.id AND d.state='ready')) AS pending
-    ${candidates}`);
-  console.log(JSON.stringify({created,deferred,...summary}));
-  const {results:[photoInventory]}=await sql(`WITH RECURSIVE versions(file_id,root_id) AS (
-    SELECT f.id,f.id FROM files f WHERE f.mime LIKE 'image/%' AND NOT EXISTS(SELECT 1 FROM photo_edits e WHERE e.file_id=f.id)
-    UNION ALL SELECT e.file_id,v.root_id FROM photo_edits e JOIN versions v ON v.file_id=e.original_id)
-    SELECT COUNT(*) AS activePhotoFiles,COUNT(DISTINCT v.root_id) AS photoVersionGroups
-    FROM versions v JOIN files f ON f.id=v.file_id JOIN submissions s ON s.id=f.submission_id
-    JOIN family_album_files a ON a.file_id=f.id AND a.album_id='marco-memories'
-    LEFT JOIN family_memory_details m ON m.file_id=f.id
-    WHERE f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0`);
-  console.log(JSON.stringify(photoInventory));
-  await backfillPhotoQuality();
+  console.log(JSON.stringify({created,deferred,after:await summary()}));
+  if(recoverGallery){
+    await backfillPhotoQuality();
+    assert.equal(deferred,0,'Some eligible originals still need a gallery copy');
+  }else{
+    const {results:[photoInventory]}=await sql(`WITH RECURSIVE versions(file_id,root_id) AS (
+      SELECT f.id,f.id FROM files f WHERE f.mime LIKE 'image/%' AND NOT EXISTS(SELECT 1 FROM photo_edits e WHERE e.file_id=f.id)
+      UNION ALL SELECT e.file_id,v.root_id FROM photo_edits e JOIN versions v ON v.file_id=e.original_id)
+      SELECT COUNT(*) AS activePhotoFiles,COUNT(DISTINCT v.root_id) AS photoVersionGroups
+      FROM versions v JOIN files f ON f.id=v.file_id JOIN submissions s ON s.id=f.submission_id
+      JOIN family_album_files a ON a.file_id=f.id AND a.album_id='marco-memories'
+      LEFT JOIN family_memory_details m ON m.file_id=f.id
+      WHERE f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0`);
+    console.log(JSON.stringify(photoInventory));
+    await backfillPhotoQuality();
+  }
 }
