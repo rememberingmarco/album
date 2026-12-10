@@ -338,13 +338,24 @@ try{
   await checkLayout(['hero','montage','memories','contribute','stories','add-story','artwork','playlist','FOOTER']);
   assert.match(await page.locator('#playlist iframe').getAttribute('src'),/^https:\/\/open\.spotify\.com\/embed\/playlist\//);
   settings=await parse(await curate());
-  await parse(await curate({action:'music',expected_live:settings.live,music:[{label:'YouTube Music playlist',url:'https://music.youtube.com/playlist?list=PLcQi3aqJ2TIdRGigCJ4oHZa8fngxbQ0C-',credit:'Made by Marco · Shared by James Long'}]}));
+  await parse(await curate({action:'music',expected_live:settings.live,music:[
+    {label:'Marco’s playlist',url:'https://open.spotify.com/playlist/0123456789abcdefghijkl'},
+    {label:'YouTube Music playlist',url:'https://music.youtube.com/playlist?list=PLcQi3aqJ2TIdRGigCJ4oHZa8fngxbQ0C-',credit:'Made by Marco · Shared by James Long'}
+  ]}));
   await page.goto(origin+'/?lang=en&fixture=update-6');
-  assert.match(await page.locator('#playlist iframe').getAttribute('src'),/youtube-nocookie\.com\/embed\/videoseries\?list=PLcQi3aqJ2TIdRGigCJ4oHZa8fngxbQ0C-/);
-  assert.equal(await page.locator('#playlist iframe').getAttribute('referrerpolicy'),'strict-origin');
-  assert.equal(await page.locator('#playlist h3').textContent(),'YouTube Music playlist');
-  assert.equal(await page.locator('#playlist .playlist-credit').textContent(),'Made by Marco · Shared by James Long');
-  const playlistPlayer=page.locator('#playlist iframe');
+  const playlists=page.locator('#playlist details');
+  const youtubePlaylist=playlists.nth(1);
+  const playlistPlayer=youtubePlaylist.locator('iframe');
+  assert.ok(await playlists.first().evaluate(panel=>panel.open));
+  assert.ok(!(await youtubePlaylist.evaluate(panel=>panel.open)));
+  assert.ok(!(await playlistPlayer.isVisible()));
+  assert.equal(await youtubePlaylist.locator('.playlist-name').textContent(),'YouTube Music playlist');
+  assert.equal(await youtubePlaylist.locator('.playlist-credit').textContent(),'Made by Marco · Shared by James Long');
+  await youtubePlaylist.locator('summary').click();
+  assert.ok(await youtubePlaylist.evaluate(panel=>panel.open));
+  assert.ok(await playlistPlayer.isVisible());
+  assert.match(await playlistPlayer.getAttribute('src'),/youtube-nocookie\.com\/embed\/videoseries\?list=PLcQi3aqJ2TIdRGigCJ4oHZa8fngxbQ0C-/);
+  assert.equal(await playlistPlayer.getAttribute('referrerpolicy'),'strict-origin');
   const tracks=page.getByRole('list',{name:'Playlist tracks'});
   const links=tracks.getByRole('link');
   assert.equal(await links.count(),45);
@@ -359,6 +370,8 @@ try{
   await links.last().scrollIntoViewIfNeeded();
   assert.ok(await tracks.evaluate(list=>list.scrollTop>0));
   assert.equal(await page.getByRole('link',{name:'Open in YouTube Music',exact:true}).count(),1);
+  await youtubePlaylist.locator('summary').click();
+  assert.ok(!(await playlistPlayer.isVisible()));
   await page.locator('#contribute > summary').click();
   await page.locator('#photos').setInputFiles(Array.from({length:8},(_,i)=>({
     name:'more-memory-'+i+'.png',mimeType:'image/png',buffer:png()
