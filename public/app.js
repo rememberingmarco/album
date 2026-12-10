@@ -60,6 +60,10 @@ Object.assign(copy.en,{
   selectedPhoto:'Photo',selectedVideo:'Video',zoomPhoto:'Actual size',fitPhoto:'Fit photo',
   addMemory:'Add a memory',addStory:'Add a story',storyLabel:'Your story',shareStory:'Share story',
   storyPlaceholder:'Something about Marco you’ll always remember…',storySaved:'Thank you for sharing your story.',
+  recordStory:'Record your story',recordStoryAgain:'Record again',removeStoryRecording:'Remove recording',
+  previewStoryRecording:'Preview your recording',playStoryRecording:'Play voice recording',
+  storyPublicNote:'Share a written story, a recording, or both. What you share here appears on the public memorial.',
+  emptyStory:'Write a story or record one to share.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',supportFamily:'Support Marco’s family',supportFundraiser:'GoFundMe fundraiser',supportDonate:'Donate',memorialVideoTitle:'Marco’s tribute video',memories:'Memories',stories:'Stories',
   readStory:'Read more',closeStory:'Show less',showFewerStories:'Show fewer stories',anonymousStory:'Anonymous',
   artwork:'Marco’s art',playlist:'Playlists',playlistTracks:'Playlist tracks',openYouTubeMusic:'Open in YouTube Music',openSpotify:'Open in Spotify',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
@@ -75,6 +79,10 @@ Object.assign(copy.es,{
   selectedPhoto:'Foto',selectedVideo:'Video',zoomPhoto:'Tamaño real',fitPhoto:'Ajustar foto',
   addMemory:'Agrega un recuerdo',addStory:'Agrega una historia',storyLabel:'Tu historia',shareStory:'Compartir historia',
   storyPlaceholder:'Algo de Marco que siempre recordarás…',storySaved:'Gracias por compartir tu historia.',
+  recordStory:'Graba tu historia',recordStoryAgain:'Volver a grabar',removeStoryRecording:'Quitar grabación',
+  previewStoryRecording:'Escucha tu grabación',playStoryRecording:'Reproducir grabación de voz',
+  storyPublicNote:'Comparte una historia escrita, una grabación o ambas. Lo que compartas aquí aparece en el memorial público.',
+  emptyStory:'Escribe o graba una historia para compartirla.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',supportFamily:'Apoya a la familia de Marco',supportFundraiser:'Colecta en GoFundMe',supportDonate:'Donar',memorialVideoTitle:'Video en homenaje a Marco',memories:'Recuerdos',stories:'Historias',
   readStory:'Leer más',closeStory:'Mostrar menos',showFewerStories:'Mostrar menos historias',anonymousStory:'Anónimo',
   artwork:'El arte de Marco',playlist:'Listas de reproducción',playlistTracks:'Canciones de la lista',openYouTubeMusic:'Abrir en YouTube Music',openSpotify:'Abrir en Spotify',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
@@ -111,7 +119,7 @@ if(familyUpload){
   }
   document.querySelector('[data-t=thanksSub]').hidden=true;
 }
-let storySession,storySending=false,storyStatus='',familyBatchKey;
+let storySession,storySending=false,storyStatus='',storyAudio=null,storyAudioUrl='',storyRecorder=null,familyBatchKey;
 let verificationState='loading',verifyTimer,setupGeneration=0;
 const verificationNotice=document.createElement('div');
 verificationNotice.id='verificationNotice';verificationNotice.setAttribute('role','status');
@@ -162,6 +170,8 @@ const translate=k=>copy[lang][k]||copy[lang].try_again;
 function setStatus(k){statusKey=k;$('status').textContent=k?translate(k):'';}
 function updateSubmit(){
   $('submit').disabled=busy||!!recording||requestingMic||!config?.enabled||(!familyUpload&&!session&&!batchOffset&&!challenge);
+  $('record').disabled=busy||!!session||batchOffset>0||!!familyBatchKey||requestingMic||!!storyRecorder;
+  updateStoryVoice();
   verificationUI();
   renderFileNotice();
   $('submit').textContent=translate(!busy&&['try_again','offline'].includes(statusKey)?'retry':familyUpload?'saveMemories':'submit');
@@ -280,34 +290,56 @@ function addFiles(incoming,isVisual=false){
   files=combined;drawFiles();setStatus('');
 }
 for(const id of ['photos','audio'])$(id).addEventListener('change',e=>{addFiles(e.target.files,id==='photos');e.target.value='';});
-$('record').onclick=async()=>{
-  if(recording){if(recording.state==='recording')recording.stop();return;}
-  if(busy||session||batchOffset||familyBatchKey||requestingMic)return;
-  requestingMic=true;
-  $('record').disabled=true;
-  updateSubmit();
-  let stream;
+async function captureVoice({canStart,onStart,onSaved,onError,name}){
+  if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined')throw Error();
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  const release=()=>stream.getTracks().forEach(track=>track.stop());
+  if(!canStart()){release();return;}
   try{
-    if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined')throw Error();
-    stream=await navigator.mediaDevices.getUserMedia({audio:true});
-    if(busy||session||batchOffset){stream.getTracks().forEach(t=>t.stop());return;}
     const options=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus'];
-    const mime=options.find(t=>MediaRecorder.isTypeSupported(t));
+    const mime=options.find(type=>MediaRecorder.isTypeSupported(type));
     const rec=new MediaRecorder(stream,mime?{mimeType:mime}:undefined),chunks=[];
-    recording=rec;
-    rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+    let settled=false;
+    rec.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
     rec.onstop=()=>{
-      stream.getTracks().forEach(t=>t.stop());recording=null;
+      if(settled)return;
+      settled=true;
+      release();
       const type=(rec.mimeType||chunks[0]?.type||'audio/webm').split(';')[0];
       const ext=type.includes('mp4')?'m4a':type.includes('ogg')?'ogg':'webm';
-      const file=new File(chunks,'voice-memory-'+Date.now()+'.'+ext,{type});
-      $('record').textContent=translate('record');setStatus('');if(file.size)addFiles([file]);else setStatus('recordingEmpty');updateSubmit();
+      onSaved(new File(chunks,name+'-'+Date.now()+'.'+ext,{type}));
     };
-    rec.onerror=()=>{stream.getTracks().forEach(t=>t.stop());recording=null;$('record').textContent=translate('record');setStatus('mic_error');updateSubmit();};
+    rec.onerror=()=>{
+      if(settled)return;
+      settled=true;
+      release();
+      onError();
+    };
     rec.start(1000);
-    $('record').textContent=translate('stop');setStatus('recording');updateSubmit();
-  }catch{stream?.getTracks().forEach(t=>t.stop());recording=null;setStatus('mic_error');}
-  finally{requestingMic=false;$('record').disabled=busy||Boolean(session)||batchOffset>0;drawFiles();updateSubmit();}
+    onStart(rec);
+  }catch(error){release();throw error;}
+}
+
+$('record').onclick=async()=>{
+  if(recording){if(recording.state==='recording')recording.stop();return;}
+  if(busy||session||batchOffset||familyBatchKey||requestingMic||storyRecorder)return;
+  requestingMic=true;
+  updateSubmit();
+  const failed=()=>{recording=null;$('record').textContent=translate('record');setStatus('mic_error');updateSubmit();};
+  try{
+    await captureVoice({
+      name:'voice-memory',
+      canStart:()=>!busy&&!session&&!batchOffset,
+      onStart:rec=>{recording=rec;$('record').textContent=translate('stop');setStatus('recording');},
+      onSaved:file=>{
+        recording=null;$('record').textContent=translate('record');setStatus('');
+        if(file.size)addFiles([file]);else setStatus('recordingEmpty');
+        updateSubmit();
+      },
+      onError:failed
+    });
+  }catch{failed();}
+  finally{requestingMic=false;drawFiles();updateSubmit();}
 };
 function freeze(frozen){for(const id of ['photos','audio','record','name'])$(id).disabled=frozen;drawFiles();}
 async function request(path,options={},retries=0){
@@ -349,7 +381,7 @@ async function makeFamilyPhotoRendition(file){
 }
 function showProgress(total){$('progress').hidden=false;$('progress').value=total?Math.round(100*doneBytes/total):0;}
 
-async function uploadOriginals(batch,upload,headers,total){
+async function uploadOriginals(batch,upload,headers,onProgress){
   let nextFile=0,failure;
   async function transfer(){
     while(!failure&&nextFile<batch.length){
@@ -362,8 +394,7 @@ async function uploadOriginals(batch,upload,headers,total){
           const part=file.slice((partNumber-1)*partSize,Math.min(partNumber*partSize,file.size));
           await request('/api/part?file='+id+'&part='+partNumber,{method:'PUT',headers,body:part},2);
           upload.next[index]=partNumber+1;
-          doneBytes+=part.size;
-          showProgress(total);
+          onProgress?.(part.size);
           if(failure)return;
         }
         await request('/api/complete-file?file='+id,{method:'POST',headers},2);
@@ -452,7 +483,7 @@ $('memoryForm').addEventListener('submit',async e=>{
       }
       showProgress(total);
       const headers={Authorization:'Bearer '+session.token};
-      await uploadOriginals(batch,session,headers,total);
+      await uploadOriginals(batch,session,headers,bytes=>{doneBytes+=bytes;showProgress(total);});
       setStatus('finishingUpload');
       await request('/api/finish',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({id:session.id})},2);
       for(const [index,file] of batch.entries()){
@@ -483,7 +514,7 @@ $('again').onclick=()=>{
   if(familyUpload)$('familyUploadDone').hidden=true;
   session=null;batchOffset=0;removedFile=null;displayReceipt=null;renditionJobs=[];files=[];contexts.clear();expanded.clear();mediaFiles.clear();doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('progress').hidden=true;freeze(false);setStatus('');resetChallenge();$('contribute').querySelector('summary').focus();
 };
-window.addEventListener('beforeunload',e=>{if(busy||session||batchOffset||recording||files.length||storySending||storySession||$('story')?.value.trim()||$('storyName')?.value.trim()||$('name').value.trim()){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(busy||session||batchOffset||recording||files.length||storySending||storySession||storyAudio||storyRecorder||requestingMic||$('story')?.value.trim()||$('storyName')?.value.trim()||$('name').value.trim()){e.preventDefault();e.returnValue='';}});
 function translateMemorial(root){
   for(const el of root.querySelectorAll('[data-t]'))el.textContent=translate(el.dataset.t);
   for(const el of root.querySelectorAll('[data-title]')){
@@ -523,25 +554,85 @@ function setStoryStatus(key){
   storyStatus=key;
   $('storyStatus').textContent=key?translate(key):'';
 }
+function updateStoryVoice(){
+  const record=$('storyRecord');
+  if(!record)return;
+  const locked=storySending||Boolean(storySession);
+  const key=storyRecorder?'stop':storyAudio?'recordStoryAgain':'recordStory';
+  record.dataset.t=key;
+  record.textContent=translate(key);
+  record.disabled=locked||requestingMic||Boolean(recording);
+  $('storyRemoveAudio').hidden=!storyAudio;
+  $('storyRemoveAudio').disabled=locked||requestingMic||Boolean(storyRecorder);
+  $('shareStory').disabled=storySending||requestingMic||Boolean(storyRecorder);
+  $('story').disabled=$('storyName').disabled=locked;
+}
+function setStoryAudio(file){
+  const preview=$('storyAudioPreview');
+  if(!preview)return;
+  preview.pause();
+  preview.removeAttribute('src');
+  if(storyAudioUrl)URL.revokeObjectURL(storyAudioUrl);
+  storyAudio=file;
+  storyAudioUrl=file?URL.createObjectURL(file):'';
+  if(storyAudioUrl)preview.src=storyAudioUrl;
+  else preview.load();
+  preview.hidden=!file;
+}
+$('storyRecord')?.addEventListener('click',async()=>{
+  if(storyRecorder){if(storyRecorder.state==='recording')storyRecorder.stop();return;}
+  if(storySending||storySession||requestingMic||recording)return;
+  requestingMic=true;
+  $('storyAudioPreview').pause();
+  updateSubmit();
+  const failed=()=>{storyRecorder=null;setStoryStatus('mic_error');updateSubmit();};
+  try{
+    await captureVoice({
+      name:'voice-story',
+      canStart:()=>$('add-story').open&&!storySending&&!storySession,
+      onStart:rec=>{storyRecorder=rec;setStoryStatus('recording');},
+      onSaved:file=>{
+        storyRecorder=null;
+        if(file.size){setStoryAudio(file);setStoryStatus('');}
+        else setStoryStatus('recordingEmpty');
+        updateSubmit();
+      },
+      onError:failed
+    });
+  }catch{failed();}
+  finally{requestingMic=false;updateSubmit();}
+});
+$('add-story')?.addEventListener('toggle',()=>{
+  if(!$('add-story').open&&storyRecorder?.state==='recording')storyRecorder.stop();
+});
+$('storyRemoveAudio')?.addEventListener('click',()=>{
+  setStoryAudio(null);
+  setStoryStatus('');
+  updateStoryVoice();
+});
 $('storyForm')?.addEventListener('submit',async event=>{
   event.preventDefault();
+  if(storySending||storyRecorder||requestingMic)return;
   const story=$('story').value.trim();
-  if(!story){setStoryStatus('empty');$('story').focus();return;}
-  if(storySending)return;
+  if(!story&&!storyAudio){setStoryStatus('emptyStory');$('story').focus();return;}
+  const voice=storyAudio;
   storySending=true;
-  const submit=event.currentTarget.querySelector('button');
-  submit.disabled=$('story').disabled=$('storyName').disabled=true;
+  updateStoryVoice();
   setStoryStatus('storySending');
   const headers={'Content-Type':'application/json'};
   try{
     if(!storySession){
       const {ticket}=await request('/api/ticket',{method:'POST',headers,body:'{}'});
-      storySession=await request('/api/start',{method:'POST',headers,
-        body:JSON.stringify({name:$('storyName').value,story,public_contribution:'story',lang,challenge:ticket,files:[]})});
+      const upload=await request('/api/start',{method:'POST',headers,
+        body:JSON.stringify({name:$('storyName').value,story,public_contribution:'story',lang,challenge:ticket,
+          files:voice?[{name:voice.name,type:voice.type,size:voice.size}]:[]})});
+      storySession={...upload,next:upload.files.map(()=>1),completed:upload.files.map(()=>false)};
     }
-    await request('/api/finish',{method:'POST',headers:{...headers,Authorization:'Bearer '+storySession.token},
-      body:JSON.stringify({id:storySession.id})},2);
+    const auth={Authorization:'Bearer '+storySession.token};
+    if(voice)await uploadOriginals([voice],storySession,auth);
+    await request('/api/finish',{method:'POST',headers:{...headers,...auth},body:JSON.stringify({id:storySession.id})},2);
     storySession=null;
+    setStoryAudio(null);
     $('storyForm').reset();
     setStoryStatus('storySaved');
     await refreshHomepage();
@@ -550,8 +641,7 @@ $('storyForm')?.addEventListener('submit',async event=>{
     setStoryStatus(error.message);
   }finally{
     storySending=false;
-    submit.disabled=false;
-    $('story').disabled=$('storyName').disabled=!!storySession;
+    updateStoryVoice();
   }
 });
 $('story')?.addEventListener('input',()=>setStoryStatus(''));
