@@ -15,6 +15,7 @@ assert.ok(token,'Cloudflare authorization is required');
 const api='https://api.cloudflare.com/client/v4/accounts/'+account;
 const mode=process.argv[2];
 const recoverGallery=mode==='--recover-public-gallery';
+const auditGallery=mode==='--audit-public-gallery';
 const sharp=recoverGallery?(await import('sharp')).default:null;
 const videoLimit=32*1024*1024;
 const sourceLimit=128*1024*1024;
@@ -22,7 +23,7 @@ const videoFormats={'video/mp4':'mov','video/quicktime':'mov','video/3gpp':'mov'
   'video/webm':'matroska','video/mpeg':'mpeg','video/x-msvideo':'avi'};
 
 function deferQuota(details){
-  if((!mode||recoverGallery)&&/exceeded D1's free tier daily row (read|write) limit/i.test(details)){
+  if((!mode||recoverGallery||auditGallery)&&/exceeded D1's free tier daily row (read|write) limit/i.test(details)){
     console.log('Rendition backfill deferred because Cloudflare D1 reached its daily limit.');
     process.exit(0);
   }
@@ -218,8 +219,66 @@ async function backfillPhotoQuality(){
   console.log(JSON.stringify({detailed,smallerGrids,pendingPhotoDetails:pending}));
 }
 
+async function auditRecentGallery(){
+  // Compare contributor records with the anonymous HTML without logging memory identifiers.
+  const since=Date.now()-3*24*60*60*1000;
+  const {results:photos}=await sql(`SELECT f.id,s.status,f.state,d.state AS copy_state,
+    CASE WHEN c.hidden=1 OR h.hidden=1 OR p.granted=0 OR m.trashed=1 THEN 1 ELSE 0 END AS withheld,
+    af.file_id IS NOT NULL AS member,fp.digest,
+    (SELECT prepared.created FROM memorial_viewer_assets prepared WHERE prepared.file_id=f.id) AS detail_created
+    FROM memorial_contributions c JOIN submissions s ON s.id=c.submission_id JOIN files f ON f.submission_id=s.id
+    LEFT JOIN family_album_files af ON af.file_id=f.id AND af.album_id='marco-memories'
+    LEFT JOIN memorial_curation h ON h.file_id=f.id AND h.album_id='marco-memories'
+    LEFT JOIN memorial_photo_permission p ON p.file_id=f.id
+    LEFT JOIN family_memory_details m ON m.file_id=f.id
+    LEFT JOIN memorial_display_assets d ON d.file_id=f.id
+    LEFT JOIN memory_fingerprints fp ON fp.file_id=f.id
+    WHERE c.kind='memory' AND f.mime LIKE 'image/%' AND s.created>=?`,[since]);
+  const response=await fetch('https://marcoforever.com/',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+  assert.ok(response.ok,'Public homepage did not respond');
+  const html=await response.text();
+  assert.ok(!html.includes('data-t="memorialUnavailable"'),'The public gallery is temporarily unavailable');
+  const [preview,template]=html.split('id="memories"')[1]?.split('<template data-gallery-items>')||[];
+  const tileIds=part=>new Set([...part.matchAll(/href="\/(?:memorial-media\/marco-memories\/|memorial-photo\/)([^"]+)" data-view="image"/g)]
+    .map(match=>decodeURIComponent(match[1])));
+  const listed=tileIds(template?.split('</template>')[0]||''),featured=tileIds(preview||'');
+  const {results:duplicatePhotos}=await sql('SELECT file_id,digest FROM memory_fingerprints WHERE digest IN (SELECT digest FROM memory_fingerprints GROUP BY digest HAVING COUNT(*)>1)');
+  const visibleDigests=new Set(duplicatePhotos.filter(photo=>listed.has(photo.file_id)).map(photo=>photo.digest));
+  const report={duplicateRepresented:0,received:0,incomplete:0,withheld:0,missingMembership:0,missingCopy:0,listed:0,homepagePreview:0,readyWithoutTile:0};
+  for(const photo of photos){
+    if(photo.state==='complete')report.received++;
+    if(photo.status!=='submitted'||photo.state!=='complete')report.incomplete++;
+    else if(photo.withheld)report.withheld++;
+    else if(!photo.member)report.missingMembership++;
+    else if(photo.copy_state!=='ready')report.missingCopy++;
+    else if(!listed.has(photo.id)){
+      if(visibleDigests.has(photo.digest))report.duplicateRepresented++;
+      else report.readyWithoutTile++;
+    }
+    else{
+      report.listed++;
+      if(featured.has(photo.id))report.homepagePreview++;
+    }
+  }
+  console.log(JSON.stringify({recentPublicSubmissions:report}));
+  const sample=photos.filter(photo=>listed.has(photo.id)).sort((a,b)=>(b.detail_created||0)-(a.detail_created||0)).slice(0,3);
+  const {default:verifyImage}=await import('sharp');
+  for(const photo of sample){
+    const url='https://marcoforever.com/memorial-media/marco-memories/'+encodeURIComponent(photo.id);
+    for(const view of ['thumb','detail']){
+      const image=await fetch(url+'?view='+view,{signal:AbortSignal.timeout(15000)});
+      assert.ok(image.ok&&image.headers.get('Content-Type')?.startsWith('image/jpeg'),'Gallery JPEG could not be retrieved');
+      const {info}=await verifyImage(Buffer.from(await image.arrayBuffer())).raw().toBuffer({resolveWithObject:true});
+      assert.ok(info.width>0&&info.height>0,'Gallery JPEG did not decode');
+    }
+  }
+  console.log(JSON.stringify({productionPhotoPairsDecoded:sample.length}));
+}
+
 const photoSnapshot=recoverGallery?null:mode;
-if(photoSnapshot){
+if(auditGallery){
+  await auditRecentGallery();
+}else if(photoSnapshot){
   assert.match(photoSnapshot,/^--publish-existing-photos-before=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   const cutoff=Date.parse(photoSnapshot.split('=')[1]);
   assert.ok(Number.isFinite(cutoff)&&cutoff<Date.now());
