@@ -65,8 +65,28 @@ try{
   await page.locator('#storyForm button').click();
   await page.locator('#stories').getByText('A synthetic memory <with markup>',{exact:true}).waitFor();
   assert.deepEqual(await sectionOrder(),['hero','contribute','stories','add-story','FOOTER']);
+  for(let i=2;i<=5;i++){
+    await page.locator('#story').fill(('This is a longer memory that continues across several lines for story '+i+'. ').repeat(10));
+    await page.locator('#storyName').fill('Fixture Author '+i);
+    await page.locator('#storyForm button').click();
+    await page.locator('#stories').getByText('Fixture Author '+i,{exact:true}).waitFor();
+  }
+  const storyCards=page.locator('#stories .memorial-story:visible');
+  assert.equal(await storyCards.count(),4);
+  const firstStory=storyCards.first();
+  const storyBody=firstStory.locator('[data-story-body]');
+  const clipped=await storyBody.evaluate(el=>({visible:el.clientHeight,line:parseFloat(getComputedStyle(el).lineHeight),full:el.scrollHeight}));
+  assert.ok(Math.abs(clipped.visible-clipped.line*2)<=1&&clipped.full>clipped.visible);
+  await firstStory.getByRole('button',{name:'Read more',exact:true}).click();
+  assert.ok((await storyBody.evaluate(el=>el.clientHeight))>clipped.visible);
+  await firstStory.getByRole('button',{name:'Show less',exact:true}).click();
+  assert.equal(await storyBody.evaluate(el=>el.clientHeight),clipped.visible);
+  await page.locator('#stories summary').click();
+  assert.equal(await storyCards.count(),5);
+  await page.locator('#stories summary').click();
+  assert.equal(await storyCards.count(),4);
   await page.locator('#add-story > summary').click();
-  console.log('PASS: first public story renders above its form without reloading');
+  console.log('PASS: story refresh, four two-line cards, author, inline toggle and See all');
 
   await page.locator('#contribute > summary').click();
   await page.locator('#photos').setInputFiles([image,secondPhoto,video]);
@@ -144,8 +164,8 @@ try{
   await page.unroute('**/api/part?*');
   await page.unroute('**/api/public-rendition?*');
   await page.locator('#mediaPending').waitFor({state:'hidden'});
-  assert.equal(await page.locator('#memories .gallery-preview [data-view=video]').count(),0);
-  assert.equal(await page.locator('#memories .gallery-preview [data-view=image]').count(),1);
+  assert.equal(await page.locator('#memories .gallery-preview:visible [data-view=video]').count(),0);
+  assert.equal(await page.locator('#memories .gallery-preview:visible [data-view=image]').count(),1);
   await page.waitForFunction(()=>document.querySelector('#memories img')?.naturalWidth>0);
   const photoUrl=await page.locator('#memories [data-view=image]').getAttribute('href');
   const videoUrl=(await galleryTiles()).find(tile=>tile.kind==='video').href;
@@ -167,7 +187,7 @@ try{
   assert.equal(range.status,206);
   assert.equal((await range.arrayBuffer()).byteLength,20);
   assert.equal(detailLoads.length,0,'The homepage grid must not request high-resolution photos');
-  assert.ok(await page.locator('#memories .gallery-preview img').evaluate(img=>Math.max(img.naturalWidth,img.naturalHeight)<=480));
+  assert.ok(await page.locator('#memories .gallery-preview:visible img').evaluate(img=>Math.max(img.naturalWidth,img.naturalHeight)<=480));
   await page.locator('#memories [data-view=image]').click();
   await page.waitForFunction(()=>document.querySelector('.memorial-gallery-dialog[open] img')?.naturalWidth===1200);
   assert.deepEqual(detailLoads,[photoUrl]);
@@ -294,12 +314,12 @@ try{
   }
   await page.goto(origin+'/?lang=en&fixture=update-2');
   assert.equal((await galleryTiles()).length,1);
-  assert.equal(await page.locator('#memories .gallery-preview').count(),0);
+  assert.equal(await page.locator('#memories .gallery-preview:visible').count(),0);
   await photoRow.getByRole('button',{name:'Restore to homepage'}).click();
   await editor.locator('#homepageMemories .homepage-curation-card[data-item-id="'+photoId+'"]').waitFor();
   await page.goto(origin+'/?lang=en&fixture=update-3');
   assert.equal((await galleryTiles()).length,2);
-  assert.equal(await page.locator('#memories .gallery-preview [data-view=video]').count(),0);
+  assert.equal(await page.locator('#memories .gallery-preview:visible [data-view=video]').count(),0);
   assert.equal((await galleryTiles())[0].href,videoUrl);
   const fileId=photoUrl.split('/').pop();
   assert.equal((await request('/api/family/media/'+fileId)).status,401);
@@ -330,7 +350,7 @@ try{
   await page.locator('#artwork .gallery-preview img').scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>document.querySelector('#artwork .gallery-preview img')?.naturalWidth>0);
   assert.equal((await galleryTiles()).length,2);
-  assert.equal(await page.locator('#memories .gallery-preview [data-view=video]').count(),0);
+  assert.equal(await page.locator('#memories .gallery-preview:visible [data-view=video]').count(),0);
 
   let settings=await parse(await curate());
   await parse(await curate({action:'music',expected_live:settings.live,music:[{label:'Marco’s playlist',url:'https://open.spotify.com/playlist/0123456789abcdefghijkl'}]}));
@@ -373,14 +393,17 @@ try{
   await youtubePlaylist.locator('summary').click();
   assert.ok(!(await playlistPlayer.isVisible()));
   await page.locator('#contribute > summary').click();
-  await page.locator('#photos').setInputFiles(Array.from({length:8},(_,i)=>({
+  await page.locator('#photos').setInputFiles(Array.from({length:16},(_,i)=>({
     name:'more-memory-'+i+'.png',mimeType:'image/png',buffer:png()
   })));
   await page.locator('#submit').click();
   await page.locator('#thankYou').waitFor({state:'visible',timeout:90000});
-  const preview=page.locator('#memories .gallery-preview');
-  await preview.locator('[data-view]').nth(7).waitFor({state:'attached'});
-  assert.equal(await preview.locator('[data-view=image]:visible').count(),mobile?6:8);
+  const preview=page.locator('#memories .gallery-preview:visible');
+  await preview.locator('[data-view]').nth(mobile?11:15).waitFor({state:'visible'});
+  assert.equal(await preview.locator('[data-view=image]').count(),mobile?12:16);
+  const photoLinks=await preview.locator('a').evaluateAll(items=>items.map(item=>item.getAttribute('href')));
+  assert.equal(new Set(photoLinks).size,photoLinks.length);
+  assert.equal(photoLinks[0],photoUrl);
   assert.equal(await preview.locator('[data-view=video]').count(),0);
   assert.deepEqual((await galleryTiles()).slice(0,2).map(tile=>tile.href),[videoUrl,photoUrl]);
 
@@ -389,7 +412,7 @@ try{
   const beforeGallery=detailLoads.length;
   await seeAll.click();
   const gallery=page.locator('.public-gallery-dialog[open]');
-  assert.equal(await gallery.locator('[data-view]:visible').count(),10);
+  assert.equal(await gallery.locator('[data-view]:visible').count(),18);
   await gallery.getByRole('button',{name:'Photos',exact:true}).click();
   await page.waitForFunction(()=>[...document.querySelectorAll('.public-gallery-dialog [data-view=image] img')]
     .slice(0,3).every(img=>img.naturalWidth>0));
@@ -402,7 +425,7 @@ try{
   await laterPhoto.scrollIntoViewIfNeeded();
   await page.waitForFunction(()=>[...document.querySelectorAll('.public-gallery-dialog [data-view=image] img')].at(-1)?.naturalWidth>0);
   await gallery.evaluate(dialog=>{dialog.style.maxHeight='';dialog.scrollTop=0;});
-  assert.equal(await gallery.locator('[data-view=image]:visible').count(),9);
+  assert.equal(await gallery.locator('[data-view=image]:visible').count(),17);
   assert.equal(await gallery.locator('[data-view=video]:visible').count(),0);
   assert.equal(detailLoads.length,beforeGallery);
   const photos=gallery.locator('[data-view=image]:visible');
@@ -430,7 +453,7 @@ try{
   await gallery.getByRole('button',{name:'Videos',exact:true}).waitFor();
   assert.equal(await gallery.getByRole('button',{name:'Videos',exact:true}).getAttribute('aria-pressed'),'true');
   await gallery.getByRole('button',{name:'All',exact:true}).click();
-  assert.equal(await gallery.locator('[data-view]:visible').count(),10);
+  assert.equal(await gallery.locator('[data-view]:visible').count(),18);
   await gallery.getByRole('button',{name:'Close',exact:true}).click();
   assert.equal(await page.locator('dialog[open]').count(),0);
   await page.waitForFunction(()=>document.activeElement?.matches('#memories [data-open-gallery]'));
