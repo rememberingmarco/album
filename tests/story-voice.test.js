@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import worker from '../src/worker.js';
+import {emptyMemorial,renderMemorial} from '../src/memorial.js';
 import {AUDIO_RATE,monoWav} from '../public/audio-chunks.js';
 import {makeD1,makeMedia} from '../test/fixtures/worker-storage.mjs';
 
@@ -74,4 +75,29 @@ test('voice stories publish only completed, visible recordings and support parti
   const separate=await complete(memory);
   assert.equal((await req('/api/finish','POST',{id:memory.id},separate.auth)).status,200);
   assert.equal((await req('/memorial-story-audio/'+separate.id)).status,404);
+});
+
+test('homepage previews the newest two of each story type and fills unused slots in date order',()=>{
+  const cases=[
+    {types:'wwwmwaa',preview:[0,1,3,5],archive:[2,4,6]},
+    {types:'aaawww',preview:[0,1,3,4],archive:[2,5]},
+    {types:'wwwwa',preview:[0,1,2,4],archive:[3]},
+    {types:'aaaaaw',preview:[0,1,2,5],archive:[3,4]},
+    {types:'wwaw',preview:[0,1,2,3],archive:[]},
+    {types:'wwwww',preview:[0,1,2,3],archive:[4]},
+    {types:'ww',preview:[0,1],archive:[]}
+  ];
+  for(const {types,preview,archive} of cases){
+    const stories=[...types].map((type,index)=>({
+      name:'Author '+index,
+      story:type==='a'?'':'A written memory',
+      audio:type==='w'?null:'recording-'+index
+    }));
+    const html=renderMemorial('<!-- stories -->',emptyMemorial(),new Set(),{stories});
+    const [shown,rest='']=html.split('<details class="story-archive">');
+    const authors=markup=>Array.from(markup.matchAll(/<cite>Author (\d+)<\/cite>/g),match=>Number(match[1]));
+    assert.deepEqual(authors(shown),preview,types);
+    assert.deepEqual(authors(rest),archive,types);
+    assert.equal(Boolean(rest),archive.length>0,types);
+  }
 });
