@@ -72,8 +72,13 @@
 .voice-note[open] .voice-note-icon::before{content:'−';font-size:19px}
 .voice-note-close-label,.voice-note[open] .voice-note-play-label{display:none}
 .voice-note[open] .voice-note-close-label{display:block}
-.voice-note-name{min-width:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
-.voice-note-date{flex:none;margin-inline-start:auto;color:#796956;font-size:12px}
+.voice-note-heading{display:grid;gap:1px;min-width:0;flex:1}
+.voice-note-title,.voice-note-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.voice-note-title{font-size:14px;font-weight:600}
+.voice-note-meta{display:flex;align-items:center;gap:6px;min-width:0;color:#796956;font-size:12px}
+.voice-note-meta time{flex:none}
+.voice-note-meta time+.voice-note-name::before{content:'·';margin-inline-end:6px}
+.voice-note[open] .voice-note-title{white-space:normal;overflow-wrap:anywhere}
 .voice-note-content{padding:0 0 10px 44px}
 .voice-note-content .story-audio{margin:0}
 .voice-note-content .voice-note-description{margin:6px 0 0;font-size:14px}
