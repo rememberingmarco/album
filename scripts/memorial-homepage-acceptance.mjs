@@ -58,7 +58,7 @@ try{
     assert.equal(await page.locator('footer a').getAttribute('href'),'mailto:Marcoarango1986@gmail.com');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   };
-  await checkLayout(['hero','memory-section','add-story','FOOTER']);
+  await checkLayout(['hero','memory-section','add-story','artwork','FOOTER']);
   console.log('PASS: empty homepage, language, legacy link, collapsed forms and footer');
 
   await page.locator('#add-story > summary').click();
@@ -66,7 +66,7 @@ try{
   await page.locator('#storyName').fill('A test visitor');
   await page.locator('#shareStory').click();
   await page.locator('#stories').getByText('A synthetic memory <with markup>',{exact:true}).waitFor();
-  assert.deepEqual(await sectionOrder(),['hero','memory-section','stories','add-story','FOOTER']);
+  assert.deepEqual(await sectionOrder(),['hero','memory-section','stories','add-story','artwork','FOOTER']);
   for(let i=2;i<=5;i++){
     await page.locator('#story').fill(('This is a longer memory that continues across several lines for story '+i+'. ').repeat(10));
     await page.locator('#storyName').fill('Fixture Author '+i);
@@ -277,7 +277,7 @@ try{
   await editor.getByText('Homepage updated.',{exact:true}).waitFor();
   assert.equal((await parse(await curate())).youtube,'https://youtu.be/abcdefghijk');
   await page.goto(origin+'/?lang=en&fixture=montage');
-  await checkLayout(['hero','montage','memory-section','stories','add-story','FOOTER']);
+  await checkLayout(['hero','montage','memory-section','stories','add-story','artwork','FOOTER']);
   assert.match(await page.locator('#montage iframe').getAttribute('src'),/youtube-nocookie\.com\/embed\/abcdefghijk/);
 
   await editor.locator('#homepage-memories[open]').waitFor();

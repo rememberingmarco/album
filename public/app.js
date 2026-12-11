@@ -6,6 +6,7 @@ import {displayKind,makeRendition,savePhotoDetail,voiceNoteUploadType} from './m
 
 const $=id=>document.getElementById(id);
 const familyUpload=document.body.hasAttribute('data-family-upload');
+const artworkUpload=document.body.hasAttribute('data-artwork-upload');
 const languageKey=familyUpload?'marco-family-language':'marco-lang';
 const copy={
 en:{inMemory:"IN LOVING MEMORY",tagline:"A little piece of him, from all of us.",intro:"Every photo, every laugh, every story. We all carry a little piece of Marco with us. Help us bring those memories together and celebrate the life he shared with us.",photo:"Share photos & videos",photoSub:"The big moments and the little ones.",audio:"Share audio of Marco",audioSub:"His voice, his laugh, or a moment you recorded with him.",audioUpload:"Choose audio",record:"Record a memory",stop:"Stop recording",story:"Tell us a story",storySub:"Something about Marco you'll always remember.",storyPlaceholder:"A favorite memory, a funny moment, or a little context about your photos…",name:"Your name (optional)",namePlaceholder:"With love, from…",submit:"Share a little piece of Marco ♡",thanks:"Thank you for remembering Marco.",thanksSub:"Your memories mean more than you know. They have been safely received for his loved ones.",again:"Share another memory",forever:"Forever in our hearts.",remove:"Remove",retry:"Try again",loading:"Getting things ready…",not_ready:"The collection is not open for submissions yet.",empty:"Please add a memory, photo, video or recording.",too_large:"This file exceeds the upload service's supported size. Please keep the original and contact the organizers.",unsupported:"This file format isn't supported. Please try a photo, video or audio file.",challenge:"Please complete the security check and try again.",try_again:"We couldn't finish your upload. Keep this page open and tap Try again.",storage_full:"The collection is temporarily full. Please keep your originals and contact the organizers.",expired:"This upload session has expired. Reload the page to start again.",recording:"Recording your voice. Tap Stop recording when you're ready.",mic_error:"Microphone access is unavailable. You can upload an existing audio recording instead.",sending:"Sharing your memories… Please keep this page open.",offline:"We couldn't connect. Please check your internet connection and try again."},
@@ -72,6 +73,7 @@ Object.assign(copy.en,{
   voiceNoteTitle:'Title (optional)',voiceNoteTitleExample:'e.g. Marco says hi',voiceNoteDate:'Recording date (optional)',untitledVoiceNote:'Voice note',
   audioDescription:'Description (optional)',audioDescriptionPlaceholder:'Who’s speaking or what’s happening?',
   readStory:'Read more',closeStory:'Show less',showFewerStories:'Show fewer stories',anonymousStory:'Anonymous',
+  artSubmit:'Share artwork',addArtwork:'Add artwork',backToArtwork:'Back to Marco’s art',seeArtwork:'See Marco’s art',artworkTitle:'Artwork title (optional)',artworkDate:'When was it made? (optional)',
   artwork:'Marco’s art',playlist:'Playlists',playlistTracks:'Playlist tracks',openYouTubeMusic:'Open in YouTube Music',openSpotify:'Open in Spotify',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
   mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
   memoryDate:'Date',memoryPeople:'People',memoryLocation:'Location',memoryOccasion:'Occasion',
@@ -97,6 +99,7 @@ Object.assign(copy.es,{
   voiceNoteTitle:'Título (opcional)',voiceNoteTitleExample:'P. ej., Marco manda un saludo',voiceNoteDate:'Fecha de grabación (opcional)',untitledVoiceNote:'Nota de voz',
   audioDescription:'Descripción (opcional)',audioDescriptionPlaceholder:'¿Quién habla o qué está pasando?',
   readStory:'Leer más',closeStory:'Mostrar menos',showFewerStories:'Mostrar menos historias',anonymousStory:'Anónimo',
+  artSubmit:'Compartir arte',addArtwork:'Agregar arte',backToArtwork:'Volver al arte de Marco',seeArtwork:'Ver el arte de Marco',artworkTitle:'Título de la obra (opcional)',artworkDate:'¿Cuándo se hizo? (opcional)',
   artwork:'El arte de Marco',playlist:'Listas de reproducción',playlistTracks:'Canciones de la lista',openYouTubeMusic:'Abrir en YouTube Music',openSpotify:'Abrir en Spotify',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
   mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
   memoryDate:'Fecha',memoryPeople:'Personas',memoryLocation:'Lugar',memoryOccasion:'Ocasión',
@@ -137,6 +140,10 @@ if(familyUpload){
     if(labels[element.dataset.t])element.dataset.t=labels[element.dataset.t];
   }
   document.querySelector('[data-t=thanksSub]').hidden=true;
+}
+if(artworkUpload){
+  document.querySelector('#contribute > summary').dataset.t='addArtwork';
+  for(const element of document.querySelectorAll('.audio-choice,.audio-actions,#recordAudioHint'))element.hidden=true;
 }
 let storySession,storySending=false,storyStatus='',storyAudio=null,storyAudioUrl='',storyRecorder=null,familyBatchKey;
 let verificationState='loading',verifyTimer,setupGeneration=0;
@@ -195,7 +202,7 @@ function updateSubmit(){
   updateStoryVoice();
   verificationUI();
   renderFileNotice();
-  $('submit').textContent=translate(!busy&&['try_again','offline'].includes(statusKey)?'retry':familyUpload?'saveMemories':'submit');
+  $('submit').textContent=translate(!busy&&['try_again','offline'].includes(statusKey)?'retry':familyUpload?'saveMemories':artworkUpload?'artSubmit':'submit');
 }
 const descriptionLimit=1500;
 const contextFields=[['approximate_date','dateLabel','datePlaceholder',120],['location','locationLabel','locationPlaceholder',200],['people','peopleLabel','peoplePlaceholder',500],['occasion','occasionLabel','occasionPlaceholder',200],['description','descriptionLabel','descriptionPlaceholder',descriptionLimit]];
@@ -238,14 +245,14 @@ function drawFiles(){
     const values=contexts.get(f)||{};
     contexts.set(f,values);
     if(mediaFiles.has(f)){
-      if(kind==='image'){
+      if(kind==='image'||artworkUpload){
         const field=document.createElement('label'),label=document.createElement('span'),input=document.createElement('input');
         field.className='context-fields upload-photo-name';
-        label.textContent=translate('photoName');
+        label.textContent=translate(artworkUpload?'artworkTitle':'photoName');
         input.type='text';
         input.maxLength=120;
         input.value=values.display_name||'';
-        input.placeholder=translate('photoNameExample');
+        input.placeholder=artworkUpload?'':translate('photoNameExample');
         input.disabled=uploadLocked;
         input.oninput=()=>{values.display_name=input.value;};
         field.append(label,input);
@@ -266,8 +273,9 @@ function drawFiles(){
       summary.textContent=summaryText();hint.className='context-hint';hint.textContent=translate('contextHint');fields.className='context-fields';
       details.ontoggle=()=>{if(details.open)expanded.add(f);else expanded.delete(f);};
       for(const [key,labelKey,placeholder,max] of contextFields){
+        if(artworkUpload&&!['approximate_date','description'].includes(key))continue;
         const field=document.createElement('label'),caption=document.createElement('span'),input=document.createElement(key==='description'?'textarea':'input');
-        caption.textContent=translate(labelKey);input.value=values[key]||'';input.placeholder=translate(placeholder);input.maxLength=max;input.disabled=uploadLocked;
+        caption.textContent=translate(artworkUpload&&key==='approximate_date'?'artworkDate':labelKey);input.value=values[key]||'';input.placeholder=translate(placeholder);input.maxLength=max;input.disabled=uploadLocked;
         if(key==='description')input.rows=3;else input.type='text';
         input.oninput=()=>{values[key]=input.value;summary.textContent=summaryText();};
         field.append(caption,input);fields.append(field);
@@ -340,6 +348,7 @@ function addFiles(incoming,isVisual=false){
   const combined=files.concat(selected.filter(f=>!files.some(old=>old.name===f.name&&old.size===f.size&&old.lastModified===f.lastModified)));
   if(config?.maxFile&&combined.some(f=>f.size>config.maxFile)){setStatus('too_large');return;}
   const newFiles=combined.filter(f=>!files.includes(f));for(const f of newFiles){if(isVisual&&!f.type.startsWith('audio/'))mediaFiles.add(f);}
+  if(artworkUpload)for(const file of newFiles)expanded.add(file);
   if(newFiles.some(f=>mediaFiles.has(f))&&!files.some(f=>mediaFiles.has(f)))expanded.add(newFiles.find(f=>mediaFiles.has(f)));
   if(newFiles.some(f=>removedFile&&f.name===removedFile.file.name&&f.size===removedFile.file.size&&f.lastModified===removedFile.file.lastModified))removedFile=null;
   files=combined;drawFiles();setStatus('');
@@ -500,7 +509,7 @@ function prepareGalleryAfterSave(jobs,uploadComplete=false){
   }
   updateReceipt(jobs.length?'preparingMedia':'');
   if(!jobs.length){
-    if(!familyUpload)void refreshHomepage();
+    if(!familyUpload&&!artworkUpload)void refreshHomepage();
     return;
   }
   displayWork=displayWork.then(async()=>{
@@ -536,7 +545,7 @@ function prepareGalleryAfterSave(jobs,uploadComplete=false){
       }
     }
     updateReceipt(needsPreview?'mediaPending':'');
-    if(!familyUpload)await refreshHomepage();
+    if(!familyUpload&&!artworkUpload)await refreshHomepage();
   });
 }
 $('memoryForm').addEventListener('submit',async e=>{
@@ -556,7 +565,7 @@ $('memoryForm').addEventListener('submit',async e=>{
         setStatus('startingUpload');
         if(!familyUpload&&(batchOffset>0||!challenge)){const ticket=await request('/api/ticket',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});challenge=ticket.ticket;}
         familyBatchKey=familyUpload?(familyBatchKey||crypto.randomUUID()):undefined;
-        const source=familyUpload?{batch_key:familyBatchKey+':'+batchOffset}:{public_contribution:'memory',challenge};
+        const source=familyUpload?{batch_key:familyBatchKey+':'+batchOffset}:{public_contribution:'memory',challenge,...(artworkUpload?{collection:'artwork'}:{})};
         const data={name:$('name').value,...source,lang,files:batch.map(f=>{
           const {display_name,show_on_homepage,...context}=contexts.get(f)||{};
           return {name:f.name,type:mediaTypes.get(f),size:f.size,context,...(display_name?.trim()?{display_name}:{}),
@@ -594,6 +603,7 @@ $('memoryForm').addEventListener('submit',async e=>{
     $('thankYou').hidden=false;
     $('thankYou').scrollIntoView({block:'center'});
     if(familyUpload)$('familyUploadDone').hidden=false;
+    if(artworkUpload)$('artworkUploadDone').hidden=false;
     renditionJobs=[];
   }catch(e){
     if(renditionJobs.length){
@@ -608,6 +618,7 @@ $('memoryForm').addEventListener('submit',async e=>{
 });
 $('again').onclick=()=>{
   if(familyUpload)$('familyUploadDone').hidden=true;
+  if(artworkUpload)$('artworkUploadDone').hidden=true;
   session=null;batchOffset=0;removedFile=null;displayReceipt=null;renditionJobs=[];files=[];contexts.clear();expanded.clear();mediaFiles.clear();doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('uploadProgress').hidden=true;freeze(false);setStatus('');setMemoryRecordingStatus('');resetChallenge();$('contribute').querySelector('summary').focus();
 };
 window.addEventListener('beforeunload',e=>{if(busy||session||batchOffset||recording||files.length||storySending||storySession||storyAudio||storyRecorder||requestingMic||$('story')?.value.trim()||$('storyName')?.value.trim()||$('name').value.trim()){e.preventDefault();e.returnValue='';}});
@@ -979,7 +990,7 @@ document.addEventListener('click',event=>{
   if(opener){
     galleryOpener=opener;
     galleryTitle.dataset.t=opener.dataset.openGallery;
-    galleryFilters.hidden=opener.dataset.openGallery!=='memories';
+    galleryFilters.hidden=!['memories','artwork'].includes(opener.dataset.openGallery);
     const voiceGallery=opener.dataset.openGallery==='voiceNotes';
     galleryItems.classList.toggle('voice-note-list',voiceGallery);
     if(voiceGallery)for(const audio of opener.closest('#voice-notes').querySelectorAll('audio'))audio.pause();
@@ -1001,7 +1012,7 @@ document.addEventListener('click',event=>{
   openedFrom=tile;
   const inGallery=galleryItems.contains(tile);
   tiles=inGallery?[...galleryItems.querySelectorAll('[data-view]:not([hidden])')]:
-    [...tile.closest('.memorial-section').querySelector('[data-gallery-items]').content.querySelectorAll('[data-view=image]')];
+    [...tile.closest('.memorial-section').querySelector('[data-gallery-items]').content.querySelectorAll(tile.closest('#artwork')?'[data-view]':'[data-view=image]')];
   const href=tile.getAttribute('href');
   close.dataset.t=inGallery?'backToGallery':'close';
   close.textContent=translate(close.dataset.t);
