@@ -110,15 +110,20 @@ function gallery(id,key,label,items){
 
 function voiceNotesSection(voiceNotes){
   const dateFormat=new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeZone:'America/Los_Angeles'});
-  const cards=voiceNotes.map(({id,name,description,created})=>{
-    const date=created==null?null:new Date(created);
+  const cards=voiceNotes.map(({id,name,title,description,recorded,created})=>{
+    const caption=title?.trim()||description?.trim();
+    const originalDate=/^\d{4}-\d{2}-\d{2}$/.test(recorded||'')?new Date(recorded+'T12:00:00Z'):null;
+    const date=originalDate&&Number.isFinite(originalDate.getTime())?originalDate:created==null?null:new Date(created);
     const timestamp=date&&Number.isFinite(date.getTime())?
       '<time class="voice-note-date" datetime="'+date.toISOString()+'">'+dateFormat.format(date)+'</time>':'';
     return '<details class="voice-note"><summary>'+
       '<span class="voice-note-icon" aria-hidden="true"></span>'+
       '<span class="voice-note-play-label visually-hidden" data-t="playVoiceNote">Play voice note</span>'+
       '<span class="voice-note-close-label visually-hidden" data-t="closeVoiceNote">Close voice note</span>'+
-      '<span class="voice-note-name"'+(name?'>'+esc(name):' data-t="anonymousStory">Anonymous')+'</span>'+timestamp+
+      '<span class="voice-note-heading">'+
+      '<span class="voice-note-title"'+(caption?'>'+esc(caption):' data-t="untitledVoiceNote">Voice note')+'</span>'+
+      '<span class="voice-note-meta">'+timestamp+
+      '<span class="voice-note-name"'+(name?'>'+esc(name):' data-t="anonymousStory">Anonymous')+'</span></span></span>'+
       '</summary><div class="voice-note-content">'+
       '<audio class="story-audio" controls preload="none" data-title="playVoiceNote" aria-label="Play voice note" src="/memorial-voice-note/'+
       encodeURIComponent(id)+'"></audio>'+
