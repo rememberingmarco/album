@@ -39,7 +39,7 @@ test('approved search results append directly to the designated YouTube playlist
     if(address.pathname.endsWith('/search')){
       assert.equal(address.searchParams.get('videoEmbeddable'),'true');
       assert.equal(address.searchParams.get('q'),'A song title');
-      return Response.json({items:[{id:{videoId:video},snippet:{title:'Fixture song',channelTitle:'Fixture artist'}}]});
+      return Response.json({items:[{id:{videoId:video},snippet:{title:'Fixture song &amp; friends&#39; mix',channelTitle:'Fixture artist'}}]});
     }
     if(address.pathname.endsWith('/playlists')){
       assert.equal(address.searchParams.get('id'),playlist);
@@ -50,7 +50,7 @@ test('approved search results append directly to the designated YouTube playlist
       playlistReads++;
       const makeTrack=(id,title)=>({snippet:{resourceId:{videoId:id},title,videoOwnerChannelTitle:'Fixture artist'}});
       if(address.searchParams.get('pageToken')==='second'){
-        return Response.json({items:[makeTrack('othertrack1','Second track'),...(added.length?[makeTrack(video,'Fixture song')]:[])]});
+        return Response.json({items:[makeTrack('othertrack1','Second track'),...(added.length?[makeTrack(video,'Fixture song &amp; friends&#39; mix')]:[])]});
       }
       return Response.json({nextPageToken:'second',items:[
         makeTrack('firsttrack1','First track'),
@@ -81,7 +81,7 @@ test('approved search results append directly to the designated YouTube playlist
   const search=await post('/api/community-songs/search',{query:'A song title',challenge:await ticket(),privacyAccepted:true});
   assert.equal(search.status,200);
   const [song]=(await search.json()).items;
-  assert.equal(song.title,'Fixture song');
+  assert.equal(song.title,"Fixture song & friends' mix");
   const selection={video:song.id,proof:song.proof,expires:song.expires,privacyAccepted:true};
   assert.equal((await post('/api/community-songs/add',{...selection,challenge:await ticket()},'https://other.test')).status,403);
   assert.equal((await post('/api/community-songs/add',{...selection,privacyAccepted:false,challenge:await ticket()})).status,400);
@@ -92,7 +92,7 @@ test('approved search results append directly to the designated YouTube playlist
   const duplicate=await post('/api/community-songs/add',{...selection,challenge:await ticket()});
   assert.deepEqual(await duplicate.json(),{duplicate:true});
   assert.equal(added.length,1);
-  assert.deepEqual((await list()).tracks.map(track=>track.title),['First track','Second track','Fixture song']);
+  assert.deepEqual((await list()).tracks.map(track=>track.title),['First track','Second track',"Fixture song & friends' mix"]);
   assert.equal(playlistReads,4);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM admission').get().count,0);
 });
@@ -104,8 +104,8 @@ test('shuffle starts with a different track and keeps every song in the queue',(
   assert.deepEqual([...order].sort(),[...ids].sort());
   assert.deepEqual(shuffledTracks([ids[0]],ids[0]),[ids[0]]);
   const cue=new URL(communityPlayerUrl(order));
-  assert.equal(cue.pathname,'/embed/'+order[0]);
-  assert.equal(cue.searchParams.get('playlist'),order.slice(1).join(','));
+  assert.equal(cue.pathname,'/embed/videoseries');
+  assert.equal(cue.searchParams.get('playlist'),order.join(','));
   assert.equal(cue.searchParams.has('autoplay'),false);
   assert.equal(new URL(communityPlayerUrl(order,true)).searchParams.get('autoplay'),'1');
 });

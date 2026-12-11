@@ -12,9 +12,10 @@ export function shuffledTracks(ids,lastFirst,random=Math.random){
 }
 
 export function communityPlayerUrl(order,autoplay=false){
-  const [first,...rest]=order;
-  return 'https://www.youtube-nocookie.com/embed/'+first+'?playsinline=1'+
-    (rest.length?'&playlist='+rest.join(','):'')+(autoplay?'&autoplay=1':'');
+  const series=order.length>1;
+  const path=series?'videoseries':order[0];
+  return 'https://www.youtube-nocookie.com/embed/'+path+'?playsinline=1'+
+    (series?'&playlist='+order.join(','):'')+(autoplay?'&autoplay=1':'');
 }
 
 export function setupCommunityPlayback(card,{translate,request}){
@@ -86,6 +87,8 @@ export function setupCommunityPlayback(card,{translate,request}){
     event.preventDefault();
     const id=link.dataset.communityTrack;
     player.src=communityPlayerUrl([id,...queue.filter(video=>video!==id)],true);
+    const track=tracks?.find(item=>item.id===id);
+    if(track)player.title=track.title;
     player.scrollIntoView({block:'nearest'});
   });
 

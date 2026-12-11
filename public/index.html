@@ -49,6 +49,10 @@
   <button class="small-button" id="storyRemoveAudio" type="button" data-t="removeStoryRecording" hidden>Remove recording</button>
   <audio class="story-audio" id="storyAudioPreview" controls preload="metadata" aria-label="Preview your recording" data-title="previewStoryRecording" hidden></audio>
 </div>
+<div class="context-fields audio-upload-description" id="storyRecordingDetails" hidden>
+  <label><span data-t="storyRecordingTitle">Recording title (optional)</span><input id="storyRecordingTitle" type="text" maxlength="120"></label>
+  <label><span data-t="voiceNoteDate">Recording date (optional)</span><input id="storyRecordingDate" type="date"></label>
+</div>
 <p class="story-public-note" id="storyPublicNote" data-t="storyPublicNote">Share a written story, a recording, or both. What you share here appears on the public memorial.</p>
 <label class="field" for="storyName" data-t="name">Your name (optional)</label>
 <input class="name-input" id="storyName" type="text" autocomplete="name" maxlength="150" data-placeholder="namePlaceholder" placeholder="With love, from…">

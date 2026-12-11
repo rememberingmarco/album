@@ -109,14 +109,18 @@ function gallery(id,key,label,items){
     '<template data-gallery-items>'+items.map(item=>galleryTile(item,true)).join('')+'</template></section>';
 }
 
+const recordingDateFormat=new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeZone:'America/Los_Angeles'});
+function recordingDate(recorded,created,className){
+  const original=/^\d{4}-\d{2}-\d{2}$/.test(recorded||'')?new Date(recorded+'T12:00:00Z'):null;
+  const date=original&&Number.isFinite(original.getTime())?original:created==null?null:new Date(created);
+  return date&&Number.isFinite(date.getTime())?
+    '<time class="'+className+'" datetime="'+date.toISOString()+'">'+recordingDateFormat.format(date)+'</time>':'';
+}
+
 function voiceNotesSection(voiceNotes){
-  const dateFormat=new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeZone:'America/Los_Angeles'});
   const cards=voiceNotes.map(({id,name,title,description,recorded,created})=>{
     const caption=title?.trim()||description?.trim();
-    const originalDate=/^\d{4}-\d{2}-\d{2}$/.test(recorded||'')?new Date(recorded+'T12:00:00Z'):null;
-    const date=originalDate&&Number.isFinite(originalDate.getTime())?originalDate:created==null?null:new Date(created);
-    const timestamp=date&&Number.isFinite(date.getTime())?
-      '<time class="voice-note-date" datetime="'+date.toISOString()+'">'+dateFormat.format(date)+'</time>':'';
+    const timestamp=recordingDate(recorded,created,'voice-note-date');
     return '<details class="voice-note"><summary>'+
       '<span class="voice-note-icon" aria-hidden="true"></span>'+
       '<span class="voice-note-play-label visually-hidden" data-t="playVoiceNote">Play voice note</span>'+
@@ -147,14 +151,16 @@ function playlistTrackList(){
     }).join('')+'</ol>';
 }
 
-function storyCard({story,name,audio},index){
+function storyCard({story,name,audio,title,recorded,created},index){
   const id='memorial-story-'+index;
   const text=story?'<p id="'+id+'" class="story story-preview" data-story-body>'+esc(story)+'</p>':'';
   const player=audio?'<audio class="story-audio" controls preload="none" data-title="playStoryRecording" aria-label="Play voice recording" src="/memorial-story-audio/'+encodeURIComponent(audio)+'"></audio>':'';
   const toggle=story?'<button class="small-button story-toggle" type="button" data-story-toggle data-t="readStory" '+
     'aria-expanded="false" aria-controls="'+id+'" hidden>Read more</button>':'';
-  return '<article class="memorial-story">'+text+
-    '<cite'+(name?'>'+esc(name):' data-t="anonymousStory">Anonymous')+'</cite>'+player+toggle+'</article>';
+  const heading=audio&&title?'<h3 class="story-recording-title">'+esc(title)+'</h3>':'';
+  const date=audio?recordingDate(recorded,created,'story-recording-date'):'';
+  return '<article class="memorial-story">'+heading+text+
+    '<cite'+(name?'>'+esc(name):' data-t="anonymousStory">Anonymous')+'</cite>'+date+player+toggle+'</article>';
 }
 
 function storiesSection(stories){

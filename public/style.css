@@ -56,6 +56,8 @@
 .memorial-story cite{display:block;margin-top:7px;color:#796956;font-size:14px;overflow-wrap:anywhere}
 .memorial-story .story-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .story-toggle{margin-top:8px}
+.story-recording-title{font-size:16px;margin:0 0 6px}
+.story-recording-date{color:#796956;font-size:12px}
 .story-recording{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
 .story-public-note{margin:8px 0 0;color:#66584b;font-size:14px}
 #uploadProgress{display:flex;align-items:center;gap:8px;margin-bottom:12px}

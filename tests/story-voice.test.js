@@ -30,6 +30,7 @@ test('voice stories publish only completed, visible recordings and support parti
   }
   const voice=monoWav(Float32Array.from({length:AUDIO_RATE},(_,i)=>Math.sin(i/8)*0.08));
   const entry={name:'story.wav',type:'audio/wav',size:voice.byteLength};
+  const titled={...entry,display_name:'A recording <of Marco>',context:{approximate_date:'2023-11-26'}};
   async function start(kind,story,attachments){
     const {ticket}=await (await req('/api/ticket','POST',{})).json();
     return req('/api/start','POST',{name:'Voice fixture author',story,public_contribution:kind,challenge:ticket,files:attachments});
@@ -42,7 +43,7 @@ test('voice stories publish only completed, visible recordings and support parti
   }
   assert.equal((await start('story','',[entry,entry])).status,400);
   assert.equal((await start('story','',[{...entry,type:'image/jpeg'}])).status,400);
-  const draftResponse=await start('story','',[entry]);
+  const draftResponse=await start('story','',[titled]);
   assert.equal(draftResponse.status,200);
   const draft=await draftResponse.json();
   const {id,auth}=await complete(draft);
@@ -54,6 +55,8 @@ test('voice stories publish only completed, visible recordings and support parti
   const home=await (await req('/')).text();
   assert.equal(home.split(path).length,2);
   assert.match(home,/Voice fixture author/);
+  assert.match(home,/A recording &lt;of Marco&gt;/);
+  assert.match(home,/story-recording-date[^>]+2023-11-26/);
   assert.match(home,/preload="none"/);
   const published=await req(path);
   assert.equal(published.headers.get('Content-Type'),'audio/wav');
