@@ -28,8 +28,8 @@
 <form id="memoryForm"><section class="choices" aria-label="Memories / Recuerdos">
 <label class="choice" for="photos"><span class="choice-icon" aria-hidden="true">▧</span><span><strong data-t="photo">Share photos &amp; videos</strong><small data-t="photoSub">The big moments and the little ones.</small></span><span class="plus" aria-hidden="true">+</span></label>
 <input class="visually-hidden" type="file" id="photos" accept="image/*,video/*" multiple>
-<div class="choice audio-choice"><span class="choice-icon" aria-hidden="true">♫</span><span><strong data-t="audio">Share a voice recording</strong><small data-t="audioSub">His voice, his laugh, or a memory in yours.</small></span></div>
-<div class="audio-actions"><label class="small-button" for="audio" data-t="audioUpload">Choose audio</label><input class="visually-hidden" type="file" id="audio" accept="audio/*,.m4a,.caf,.opus,.ogg,.wav,.mp3" multiple><button class="small-button" type="button" id="record" data-t="record">Record a memory</button></div>
+<div class="choice audio-choice"><span class="choice-icon" aria-hidden="true">♫</span><span><strong data-t="audio">Share audio of Marco</strong><small data-t="audioSub">His voice, his laugh, or a moment you recorded with him.</small></span></div>
+<div class="audio-actions"><label class="small-button" for="audio" data-t="audioUpload">Choose audio</label><input class="visually-hidden" type="file" id="audio" accept="audio/*,.m4a,.mp4,.webm,.caf,.opus,.ogg,.wav,.mp3,.aac,.flac" multiple><button class="small-button" type="button" id="record" data-t="record" hidden>Record a memory</button></div>
 <ul id="files" class="file-list" aria-live="polite"></ul>
 </section>
 <label class="field" for="name" data-t="name">Your name (optional)</label><input class="name-input" id="name" type="text" autocomplete="name" maxlength="150" data-placeholder="namePlaceholder" placeholder="With love, from…">
