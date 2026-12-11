@@ -76,7 +76,7 @@ Object.assign(copy.en,{
   readStory:'Read more',closeStory:'Show less',showFewerStories:'Show fewer stories',anonymousStory:'Anonymous',
   artSubmit:'Share artwork',addArtwork:'Add artwork',backToArtwork:'Back to Marco’s art',seeArtwork:'See Marco’s art',artworkTitle:'Artwork title (optional)',artworkDate:'When was it made? (optional)',
   artwork:'Marco’s art',playlist:'Playlists',playlistTracks:'Playlist tracks',openYouTubeMusic:'Open in YouTube Music',openSpotify:'Open in Spotify',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
-  mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
+  galleryPage:'Page {page} of {pages}',mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
   memoryDate:'Date',memoryPeople:'People',memoryLocation:'Location',memoryOccasion:'Occasion',
   close:'Close',previous:'Previous',next:'Next',watchMontage:'Watch on YouTube',thanksSub:'Thank you for sharing a little piece of Marco.',
   memorialUnavailable:'Shared memories and uploads are temporarily unavailable.',
@@ -103,7 +103,7 @@ Object.assign(copy.es,{
   readStory:'Leer más',closeStory:'Mostrar menos',showFewerStories:'Mostrar menos historias',anonymousStory:'Anónimo',
   artSubmit:'Compartir arte',addArtwork:'Agregar arte',backToArtwork:'Volver al arte de Marco',seeArtwork:'Ver el arte de Marco',artworkTitle:'Título de la obra (opcional)',artworkDate:'¿Cuándo se hizo? (opcional)',
   artwork:'El arte de Marco',playlist:'Listas de reproducción',playlistTracks:'Canciones de la lista',openYouTubeMusic:'Abrir en YouTube Music',openSpotify:'Abrir en Spotify',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
-  mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
+  galleryPage:'Página {page} de {pages}',mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
   memoryDate:'Fecha',memoryPeople:'Personas',memoryLocation:'Lugar',memoryOccasion:'Ocasión',
   close:'Cerrar',previous:'Anterior',next:'Siguiente',watchMontage:'Ver en YouTube',thanksSub:'Gracias por compartir un pedacito de Marco.',
   memorialUnavailable:'Los recuerdos compartidos y las cargas no están disponibles por ahora.',
@@ -803,7 +803,17 @@ const filters=new Map([
   ['video',galleryButton('videosOnly')]
 ]);
 let galleryOpener, galleryLoadingFrame;
-let galleryFilter='all';
+const artworkWideGrid=window.matchMedia('(min-width:740px)');
+const artworkPager=document.createElement('div');
+artworkPager.className='artwork-pager';
+artworkPager.hidden=true;
+const artworkPrevious=galleryButton('previous'),artworkNext=galleryButton('next');
+const artworkPageLabel=document.createElement('span');
+artworkPageLabel.setAttribute('role','status');
+artworkPager.append(artworkPrevious,artworkPageLabel,artworkNext);
+let galleryFilter='all',artworkPage=0;
+const isArtworkGallery=()=>galleryOpener?.dataset.openGallery==='artwork';
+const matchingGalleryItems=()=>[...galleryItems.children].filter(tile=>galleryFilter==='all'||tile.dataset.view===galleryFilter);
 function loadGalleryMedia(){
   cancelAnimationFrame(galleryLoadingFrame);
   if(!gallery.open)return;
@@ -826,24 +836,47 @@ function loadGalleryMedia(){
 }
 gallery.addEventListener('scroll',loadGalleryMedia,{passive:true});
 window.addEventListener('resize',loadGalleryMedia);
-function filterGallery(kind){
-  galleryFilter=kind;
-  for(const [value,button] of filters)button.setAttribute('aria-pressed',String(kind===value));
-  let hasItems=false;
-  for(const tile of galleryItems.children){
-    tile.hidden=kind!=='all'&&tile.dataset.view!==kind;
-    hasItems ||= !tile.hidden;
-  }
-  galleryEmpty.dataset.t=kind==='video'?'emptyVideos':'emptyPhotos';
+function showGalleryPage(){
+  const matches=matchingGalleryItems();
+  const artwork=isArtworkGallery();
+  // Keep the page size aligned with two rows at the gallery grid's breakpoint.
+  const pageSize=artworkWideGrid.matches?8:6;
+  const pages=Math.max(1,Math.ceil(matches.length/pageSize));
+  artworkPage=Math.min(artworkPage,pages-1);
+  const visible=new Set(artwork?matches.slice(artworkPage*pageSize,(artworkPage+1)*pageSize):matches);
+  for(const tile of galleryItems.children)tile.hidden=!visible.has(tile);
+  galleryEmpty.dataset.t=galleryFilter==='video'?'emptyVideos':'emptyPhotos';
   galleryEmpty.textContent=translate(galleryEmpty.dataset.t);
-  galleryEmpty.hidden=hasItems;
+  galleryEmpty.hidden=visible.size>0;
+  artworkPager.hidden=!artwork||pages<=1;
+  if(artwork&&!artworkPager.hidden){
+    artworkPrevious.disabled=artworkPage===0;
+    artworkNext.disabled=artworkPage===pages-1;
+    artworkPageLabel.textContent=translate('galleryPage').replace('{page}',artworkPage+1).replace('{pages}',pages);
+  }
   loadGalleryMedia();
 }
+function filterGallery(kind){
+  galleryFilter=kind;
+  artworkPage=0;
+  for(const [value,button] of filters)button.setAttribute('aria-pressed',String(kind===value));
+  showGalleryPage();
+}
+function turnArtworkPage(offset){
+  artworkPage+=offset;
+  gallery.scrollTop=0;
+  showGalleryPage();
+}
+artworkPrevious.onclick=()=>turnArtworkPage(-1);
+artworkNext.onclick=()=>turnArtworkPage(1);
+artworkWideGrid.addEventListener('change',()=>{
+  if(gallery.open&&isArtworkGallery())showGalleryPage();
+});
 for(const [kind,button] of filters){
   button.onclick=()=>filterGallery(kind);
   galleryFilters.append(button);
 }
-gallery.append(galleryHeader,galleryFilters,galleryItems,galleryEmpty);
+gallery.append(galleryHeader,galleryFilters,galleryItems,galleryEmpty,artworkPager);
 document.body.append(gallery);
 closeGallery.onclick=()=>gallery.close();
 gallery.addEventListener('close',()=>{
@@ -1019,7 +1052,7 @@ document.addEventListener('click',event=>{
   event.preventDefault();
   openedFrom=tile;
   const inGallery=galleryItems.contains(tile);
-  tiles=inGallery?[...galleryItems.querySelectorAll('[data-view]:not([hidden])')]:
+  tiles=inGallery?matchingGalleryItems():
     [...tile.closest('.memorial-section').querySelector('[data-gallery-items]').content.querySelectorAll(tile.closest('#artwork')?'[data-view]':'[data-view=image]')];
   const href=tile.getAttribute('href');
   close.dataset.t=inGallery?'backToGallery':'close';
