@@ -1173,7 +1173,7 @@ const visibleMemory=item=>item.eligible&&item.ready&&!item.hidden;
 async function memorialCollections(env,draft){
   const items=(await memorialCollectionItems(env,draft)).filter(visibleMemory);
   const stories=await all(env,"SELECT s.story,s.name,audio.id AS audio"+STORY_FROM+" AND c.hidden=0 ORDER BY s.created DESC,s.id");
-  const voiceNotes=await all(env,"SELECT f.id,s.name,COALESCE(m.description,context.description,'') AS description"+
+  const voiceNotes=await all(env,"SELECT f.id,s.name,s.created,COALESCE(m.description,context.description,'') AS description"+
     VOICE_MEMORY_FROM+" ORDER BY s.created DESC,f.rowid DESC");
   return {memories:items.filter(item=>item.album===MEMORIES),voiceNotes,stories,
     artwork:items.filter(item=>item.album===ARTWORK).map(item=>({...item,contribution:false,description:'',display_name:''}))};

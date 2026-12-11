@@ -109,11 +109,21 @@ function gallery(id,key,label,items){
 }
 
 function voiceNotesSection(voiceNotes){
-  const cards=voiceNotes.map(({id,name,description})=>'<article class="memorial-story">'+
-    (description?'<p class="story voice-note-description">'+esc(description)+'</p>':'')+
-    '<cite'+(name?'>'+esc(name):' data-t="anonymousStory">Anonymous')+'</cite>'+
-    '<audio class="story-audio" controls preload="none" data-title="playVoiceNote" aria-label="Play voice note" src="/memorial-voice-note/'+
-    encodeURIComponent(id)+'"></audio></article>');
+  const dateFormat=new Intl.DateTimeFormat('en-US',{dateStyle:'medium',timeZone:'America/Los_Angeles'});
+  const cards=voiceNotes.map(({id,name,description,created})=>{
+    const date=created==null?null:new Date(created);
+    const timestamp=date&&Number.isFinite(date.getTime())?
+      '<time class="voice-note-date" datetime="'+date.toISOString()+'">'+dateFormat.format(date)+'</time>':'';
+    return '<details class="voice-note"><summary>'+
+      '<span class="voice-note-icon" aria-hidden="true"></span>'+
+      '<span class="voice-note-play-label visually-hidden" data-t="playVoiceNote">Play voice note</span>'+
+      '<span class="voice-note-close-label visually-hidden" data-t="closeVoiceNote">Close voice note</span>'+
+      '<span class="voice-note-name"'+(name?'>'+esc(name):' data-t="anonymousStory">Anonymous')+'</span>'+timestamp+
+      '</summary><div class="voice-note-content">'+
+      '<audio class="story-audio" controls preload="none" data-title="playVoiceNote" aria-label="Play voice note" src="/memorial-voice-note/'+
+      encodeURIComponent(id)+'"></audio>'+
+      (description?'<p class="story voice-note-description">'+esc(description)+'</p>':'')+'</div></details>';
+  });
   return '<section class="memorial-section" id="voice-notes"><h3 data-t="voiceNotes">Voice Notes</h3>'+
     (cards.length?cards.slice(0,4).join('')+
       '<button class="small-button gallery-more" type="button" data-open-gallery="voiceNotes" data-t="viewAll">See all</button>'+

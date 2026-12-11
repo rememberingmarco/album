@@ -63,7 +63,21 @@
 #uploadPercent{font-size:13px;font-variant-numeric:tabular-nums}
 #uploadReceipt{font-weight:600}
 .audio-upload-description{margin-top:8px}
-.voice-note-description{margin:0}
+.voice-note{border-bottom:1px solid #ded5c8}
+.voice-note>summary{display:flex;align-items:center;gap:10px;min-height:46px;padding:5px 2px;list-style:none;cursor:pointer}
+.voice-note>summary::-webkit-details-marker{display:none}
+.voice-note>summary:focus-visible{outline:2px solid #826b51;outline-offset:1px;border-radius:4px}
+.voice-note-icon{display:grid;place-items:center;flex:none;width:32px;height:32px;border:1px solid #d8cbb8;border-radius:50%;background:#fffaf4;color:#5f5143;font-size:12px}
+.voice-note-icon::before{content:'▶'}
+.voice-note[open] .voice-note-icon::before{content:'−';font-size:19px}
+.voice-note-close-label,.voice-note[open] .voice-note-play-label{display:none}
+.voice-note[open] .voice-note-close-label{display:block}
+.voice-note-name{min-width:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.voice-note-date{flex:none;margin-inline-start:auto;color:#796956;font-size:12px}
+.voice-note-content{padding:0 0 10px 44px}
+.voice-note-content .story-audio{margin:0}
+.voice-note-content .voice-note-description{margin:6px 0 0;font-size:14px}
+#voice-notes .gallery-more{margin-top:10px}
 .story-audio{display:block;width:100%;max-width:420px;margin-top:8px}
 .story-archive>summary{margin-bottom:4px}
 .story-archive>summary [data-t=showFewerStories],.story-archive[open]>summary [data-t=viewAll]{display:none}

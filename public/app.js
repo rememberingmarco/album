@@ -65,7 +65,7 @@ Object.assign(copy.en,{
   storyPublicNote:'Share a written story, a recording, or both. What you share here appears on the public memorial.',
   emptyStory:'Write a story or record one to share.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',supportFamily:'Support Marco’s family',supportFundraiser:'GoFundMe fundraiser',supportDonate:'Donate',memorialVideoTitle:'Marco’s tribute video',memories:'Memories',stories:'Stories',
-  memoryPhotos:'Photos',voiceNotes:'Voice Notes',playVoiceNote:'Play voice note',emptyVoiceNotes:'No voice notes yet.',
+  memoryPhotos:'Photos',voiceNotes:'Voice Notes',playVoiceNote:'Play voice note',closeVoiceNote:'Close voice note',emptyVoiceNotes:'No voice notes yet.',
   voiceNoteNeedsAudio:'Choose an audio file for Voice Notes. To share a video, use Share photos & videos.',
   audioDescription:'Description (optional)',audioDescriptionPlaceholder:'Who’s speaking, when it was recorded, or what’s happening?',
   readStory:'Read more',closeStory:'Show less',showFewerStories:'Show fewer stories',anonymousStory:'Anonymous',
@@ -87,7 +87,7 @@ Object.assign(copy.es,{
   storyPublicNote:'Comparte una historia escrita, una grabación o ambas. Lo que compartas aquí aparece en el memorial público.',
   emptyStory:'Escribe o graba una historia para compartirla.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',supportFamily:'Apoya a la familia de Marco',supportFundraiser:'Colecta en GoFundMe',supportDonate:'Donar',memorialVideoTitle:'Video en homenaje a Marco',memories:'Recuerdos',stories:'Historias',
-  memoryPhotos:'Fotos',voiceNotes:'Notas de voz',playVoiceNote:'Reproducir nota de voz',emptyVoiceNotes:'Aún no hay notas de voz.',
+  memoryPhotos:'Fotos',voiceNotes:'Notas de voz',playVoiceNote:'Reproducir nota de voz',closeVoiceNote:'Cerrar nota de voz',emptyVoiceNotes:'Aún no hay notas de voz.',
   voiceNoteNeedsAudio:'Elige un archivo de audio para Notas de voz. Para compartir un video, usa Comparte fotos y videos.',
   audioDescription:'Descripción (opcional)',audioDescriptionPlaceholder:'¿Quién habla, cuándo se grabó o qué está pasando?',
   readStory:'Leer más',closeStory:'Mostrar menos',showFewerStories:'Mostrar menos historias',anonymousStory:'Anónimo',
@@ -568,6 +568,11 @@ $('again').onclick=()=>{
 };
 window.addEventListener('beforeunload',e=>{if(busy||session||batchOffset||recording||files.length||storySending||storySession||storyAudio||storyRecorder||requestingMic||$('story')?.value.trim()||$('storyName')?.value.trim()||$('name').value.trim()){e.preventDefault();e.returnValue='';}});
 function translateMemorial(root){
+  const dates=root.querySelectorAll('.voice-note-date');
+  if(dates.length){
+    const format=new Intl.DateTimeFormat(lang==='es'?'es-US':'en-US',{dateStyle:'medium',timeZone:'America/Los_Angeles'});
+    for(const date of dates)date.textContent=format.format(new Date(date.dateTime));
+  }
   for(const el of root.querySelectorAll('[data-t]'))el.textContent=translate(el.dataset.t);
   for(const el of root.querySelectorAll('[data-title]')){
     const label=translate(el.dataset.title);
@@ -595,6 +600,7 @@ async function refreshHomepage(){
       const replacement=updated.getElementById(id),existing=$(id);
       if(!replacement){existing?.remove();continue;}
       translateMemorial(replacement);
+      if(id==='voice-notes')for(const audio of existing?.querySelectorAll('audio')||[])audio.pause();
       if(existing)existing.replaceWith(replacement);
       else ($(anchor)||$('contribute')).before(replacement);
     }
@@ -779,6 +785,7 @@ document.body.append(gallery);
 closeGallery.onclick=()=>gallery.close();
 gallery.addEventListener('close',()=>{
   cancelAnimationFrame(galleryLoadingFrame);
+  for(const audio of galleryItems.querySelectorAll('audio'))audio.pause();
   galleryItems.replaceChildren();
   galleryOpener?.focus();
 });
@@ -906,12 +913,32 @@ document.addEventListener('click',event=>{
     }
     return;
   }
+  const voiceSummary=event.target.closest('.voice-note > summary');
+  if(voiceSummary){
+    event.preventDefault();
+    const note=voiceSummary.parentElement;
+    const audio=note.querySelector('audio');
+    if(note.open){
+      audio.pause();
+      note.open=false;
+    }else{
+      for(const previous of document.querySelectorAll('.voice-note[open]')){
+        previous.querySelector('audio').pause();
+        previous.open=false;
+      }
+      note.open=true;
+      void audio.play().catch(()=>{});
+    }
+    return;
+  }
   const opener=event.target.closest('[data-open-gallery]');
   if(opener){
     galleryOpener=opener;
     galleryTitle.dataset.t=opener.dataset.openGallery;
     galleryFilters.hidden=opener.dataset.openGallery!=='memories';
-    galleryItems.classList.toggle('voice-note-list',opener.dataset.openGallery==='voiceNotes');
+    const voiceGallery=opener.dataset.openGallery==='voiceNotes';
+    galleryItems.classList.toggle('voice-note-list',voiceGallery);
+    if(voiceGallery)for(const audio of opener.closest('#voice-notes').querySelectorAll('audio'))audio.pause();
     const items=opener.closest('.memorial-section').querySelector('[data-gallery-items]');
     galleryItems.replaceChildren(items.content.cloneNode(true));
     for(const image of galleryItems.querySelectorAll('[data-frame-x]')){
