@@ -67,7 +67,8 @@ Object.assign(copy.en,{
   storySending:'Sharing your story…',contactFamily:'Contact the family',supportFamily:'Support Marco’s family',supportFundraiser:'GoFundMe fundraiser',supportDonate:'Donate',memorialVideoTitle:'Marco’s tribute video',memories:'Memories',stories:'Stories',
   memoryPhotos:'Photos',voiceNotes:'Voice Notes',playVoiceNote:'Play voice note',closeVoiceNote:'Close voice note',emptyVoiceNotes:'No voice notes yet.',
   voiceNoteNeedsAudio:'Choose an audio file for Voice Notes. To share a video, use Share photos & videos.',
-  audioDescription:'Description (optional)',audioDescriptionPlaceholder:'Who’s speaking, when it was recorded, or what’s happening?',
+  voiceNoteTitle:'Title (optional)',voiceNoteTitleExample:'e.g. Marco says hi',voiceNoteDate:'Recording date (optional)',untitledVoiceNote:'Voice note',
+  audioDescription:'Description (optional)',audioDescriptionPlaceholder:'Who’s speaking or what’s happening?',
   readStory:'Read more',closeStory:'Show less',showFewerStories:'Show fewer stories',anonymousStory:'Anonymous',
   artwork:'Marco’s art',playlist:'Playlists',playlistTracks:'Playlist tracks',openYouTubeMusic:'Open in YouTube Music',openSpotify:'Open in Spotify',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
   mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
@@ -89,7 +90,8 @@ Object.assign(copy.es,{
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',supportFamily:'Apoya a la familia de Marco',supportFundraiser:'Colecta en GoFundMe',supportDonate:'Donar',memorialVideoTitle:'Video en homenaje a Marco',memories:'Recuerdos',stories:'Historias',
   memoryPhotos:'Fotos',voiceNotes:'Notas de voz',playVoiceNote:'Reproducir nota de voz',closeVoiceNote:'Cerrar nota de voz',emptyVoiceNotes:'Aún no hay notas de voz.',
   voiceNoteNeedsAudio:'Elige un archivo de audio para Notas de voz. Para compartir un video, usa Comparte fotos y videos.',
-  audioDescription:'Descripción (opcional)',audioDescriptionPlaceholder:'¿Quién habla, cuándo se grabó o qué está pasando?',
+  voiceNoteTitle:'Título (opcional)',voiceNoteTitleExample:'P. ej., Marco manda un saludo',voiceNoteDate:'Fecha de grabación (opcional)',untitledVoiceNote:'Nota de voz',
+  audioDescription:'Descripción (opcional)',audioDescriptionPlaceholder:'¿Quién habla o qué está pasando?',
   readStory:'Leer más',closeStory:'Mostrar menos',showFewerStories:'Mostrar menos historias',anonymousStory:'Anónimo',
   artwork:'El arte de Marco',playlist:'Listas de reproducción',playlistTracks:'Canciones de la lista',openYouTubeMusic:'Abrir en YouTube Music',openSpotify:'Abrir en Spotify',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
   mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
@@ -270,18 +272,26 @@ function drawFiles(){
       }
       li.append(details);
     }else{
-      const field=document.createElement('div'),label=document.createElement('label'),caption=document.createElement('span'),input=document.createElement('textarea');
-      field.className='context-fields audio-upload-description';
-      caption.textContent=translate('audioDescription');
-      input.placeholder=translate('audioDescriptionPlaceholder');
-      input.value=values.description||'';
-      input.maxLength=descriptionLimit;
-      input.rows=2;
-      input.disabled=uploadLocked;
-      input.oninput=()=>{values.description=input.value;};
-      label.append(caption,input);
-      field.append(label);
-      info.append(field);
+      const fields=document.createElement('div');
+      fields.className='context-fields audio-upload-description';
+      for(const [key,labelKey,type,placeholder,max] of [
+        ['display_name','voiceNoteTitle','text','voiceNoteTitleExample',120],
+        ['approximate_date','voiceNoteDate','date'],
+        ['description','audioDescription','textarea','audioDescriptionPlaceholder',descriptionLimit]
+      ]){
+        const label=document.createElement('label'),caption=document.createElement('span');
+        const input=document.createElement(type==='textarea'?'textarea':'input');
+        caption.textContent=translate(labelKey);
+        if(type==='textarea')input.rows=2;else input.type=type;
+        if(placeholder)input.placeholder=translate(placeholder);
+        if(max)input.maxLength=max;
+        input.value=values[key]||'';
+        input.disabled=uploadLocked;
+        input.oninput=()=>{values[key]=input.value;};
+        label.append(caption,input);
+        fields.append(label);
+      }
+      info.append(fields);
     }
     $('files').append(li);
   });
