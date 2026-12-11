@@ -7,7 +7,7 @@ import {AUDIO_RATE, MAX_AUDIO_CHUNK, validMonoWav} from '../public/audio-chunks.
 import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, MAX_PHOTO_DETAIL_BYTES, MAX_VIDEO_THUMBNAIL_BYTES, ORIGINAL_AI_BYTES, needsCompatiblePreview} from '../public/photo-preview-policy.js';
 import {originalPhotoEvidence,quickTimeCaptureEvidence} from './photo-metadata.js';
 import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors,serializeVector} from './semantic-search.js';
-import {DEFAULT_PUBLIC_MEMORY,FAMILY_PUBLIC_PHOTO} from './memorial-eligibility.js';
+import {DEFAULT_PUBLIC_MEMORY,FAMILY_PUBLIC_PHOTO,LEGACY_PUBLIC_SUBMISSION} from './memorial-eligibility.js';
 import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial,renderFamilyUpload,playlistEmbed,youtubeId} from './memorial.js';
 import {eligibleImage,describeImage,suggestPhotoDate,captionTopics,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories,searchWords} from '../public/family-search.js';
@@ -1091,6 +1091,15 @@ const STORY_FROM=` FROM memorial_contributions c JOIN submissions s ON s.id=c.su
     AND NOT EXISTS(SELECT 1 FROM family_memory_details m WHERE m.file_id=audio.id AND m.trashed=1)
   WHERE c.kind='story' AND s.status='submitted' AND s.consent=1 AND (s.story<>'' OR audio.id IS NOT NULL)`;
 
+const VOICE_MEMORY_FROM=` FROM files f JOIN submissions s ON s.id=f.submission_id
+  LEFT JOIN memorial_contributions c ON c.submission_id=s.id
+  LEFT JOIN memorial_photo_permission p ON p.file_id=f.id
+  LEFT JOIN family_memory_details m ON m.file_id=f.id
+  LEFT JOIN file_context context ON context.file_id=f.id
+  WHERE f.state='complete' AND f.mime LIKE 'audio/%' AND s.status='submitted' AND s.consent=1
+    AND COALESCE(m.trashed,0)=0 AND COALESCE(p.granted,1)=1
+    AND ((c.kind='memory' AND c.hidden=0) OR (${LEGACY_PUBLIC_SUBMISSION}))`;
+
 function sortHomepageItems(items,legacyOrder){
   return items.sort((a,b)=>(a.pin??Infinity)-(b.pin??Infinity)||
     (a.position??Infinity)-(b.position??Infinity)||
@@ -1164,12 +1173,21 @@ const visibleMemory=item=>item.eligible&&item.ready&&!item.hidden;
 async function memorialCollections(env,draft){
   const items=(await memorialCollectionItems(env,draft)).filter(visibleMemory);
   const stories=await all(env,"SELECT s.story,s.name,audio.id AS audio"+STORY_FROM+" AND c.hidden=0 ORDER BY s.created DESC,s.id");
-  return {memories:items.filter(item=>item.album===MEMORIES),stories,
+  const voiceNotes=await all(env,"SELECT f.id,s.name,COALESCE(m.description,context.description,'') AS description"+
+    VOICE_MEMORY_FROM+" ORDER BY s.created DESC,f.rowid DESC");
+  return {memories:items.filter(item=>item.album===MEMORIES),voiceNotes,stories,
     artwork:items.filter(item=>item.album===ARTWORK).map(item=>({...item,contribution:false,description:'',display_name:''}))};
 }
 
 async function publicStoryAudio(req,env,id){
   const getAudio=()=>first(env,"SELECT audio.object_key,audio.size,audio.mime"+STORY_FROM+" AND c.hidden=0 AND audio.id=?",id);
+  const audio=await getAudio();
+  requireThat(audio,'not_found',404);
+  return serveStoredMedia(req,env,audio,audio.mime,async()=>(await getAudio())?.object_key===audio.object_key);
+}
+
+async function publicVoiceMemory(req,env,id){
+  const getAudio=()=>first(env,"SELECT f.object_key,f.size,f.mime"+VOICE_MEMORY_FROM+" AND f.id=?",id);
   const audio=await getAudio();
   requireThat(audio,'not_found',404);
   return serveStoredMedia(req,env,audio,audio.mime,async()=>(await getAudio())?.object_key===audio.object_key);
@@ -1968,6 +1986,8 @@ export default {
           return response(null,302,{Location:'/'+url.search+(p.startsWith('/contribute')?'#contribute':'')});
         const storyAudio=p.match(/^\/memorial-story-audio\/([a-f0-9-]{36})$/);
         if(storyAudio){await ready(env);return await publicStoryAudio(req,env,storyAudio[1]);}
+        const voiceMemory=p.match(/^\/memorial-voice-note\/([a-f0-9-]{36})$/);
+        if(voiceMemory){await ready(env);return await publicVoiceMemory(req,env,voiceMemory[1]);}
         const display=p.match(/^\/memorial-media\/([^/]+)\/([^/]+)$/);
         if(display){await ready(env);return await publicMemorialMedia(req,env,display[1],display[2]);}
         if(p==='/family-import.html')return response(null,302,{Location:'/family/add'+url.search});
