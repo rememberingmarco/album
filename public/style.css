@@ -110,6 +110,8 @@
 .gallery-filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .gallery-filters button[aria-pressed=true]{background:#705842;color:#fff;border-color:#705842}
 .gallery-empty{margin:16px 0}
+.artwork-pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:12px}
+.artwork-pager span{color:#66584b;font-size:13px}
 .viewer-caption{margin:12px 0 0;padding:0 3px;white-space:pre-wrap;overflow-wrap:anywhere}
 body:has(.public-gallery-dialog[open],.memorial-gallery-dialog[open]){overflow:hidden}
 .memorial-playlist h3{margin:0 0 4px;font:500 22px Georgia,serif}
