@@ -434,7 +434,10 @@ function prepareGalleryAfterSave(jobs){
   const receipt={};
   displayReceipt=receipt;
   displayStatus(jobs.length?'preparingMedia':'');
-  if(!jobs.length)return;
+  if(!jobs.length){
+    if(!familyUpload)void refreshHomepage();
+    return;
+  }
   displayWork=displayWork.then(async()=>{
     let needsPreview=false;
     for(const {file,id,headers} of jobs){
