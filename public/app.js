@@ -2,14 +2,14 @@ import {setupCommunitySongs} from './community-songs.js';
 import {selectedFilePreviews} from './upload-previews.js';
 import {videoThumbnail} from './video-thumbnail.js';
 import {applyPhotoFrame} from './memorial-framing.js';
-import {displayKind,makeRendition,savePhotoDetail} from './memorial-rendition.js';
+import {displayKind,makeRendition,savePhotoDetail,voiceNoteUploadType} from './memorial-rendition.js';
 
 const $=id=>document.getElementById(id);
 const familyUpload=document.body.hasAttribute('data-family-upload');
 const languageKey=familyUpload?'marco-family-language':'marco-lang';
 const copy={
-en:{inMemory:"IN LOVING MEMORY",tagline:"A little piece of him, from all of us.",intro:"Every photo, every laugh, every story. We all carry a little piece of Marco with us. Help us bring those memories together and celebrate the life he shared with us.",photo:"Share photos & videos",photoSub:"The big moments and the little ones.",audio:"Share a voice recording",audioSub:"His voice, his laugh, or a memory in yours.",audioUpload:"Choose audio",record:"Record a memory",stop:"Stop recording",story:"Tell us a story",storySub:"Something about Marco you'll always remember.",storyPlaceholder:"A favorite memory, a funny moment, or a little context about your photos…",name:"Your name (optional)",namePlaceholder:"With love, from…",submit:"Share a little piece of Marco ♡",thanks:"Thank you for remembering Marco.",thanksSub:"Your memories mean more than you know. They have been safely received for his loved ones.",again:"Share another memory",forever:"Forever in our hearts.",remove:"Remove",retry:"Try again",loading:"Getting things ready…",not_ready:"The collection is not open for submissions yet.",empty:"Please add a memory, photo, video or recording.",too_large:"This file exceeds the upload service's supported size. Please keep the original and contact the organizers.",unsupported:"This file format isn't supported. Please try a photo, video or audio file.",challenge:"Please complete the security check and try again.",try_again:"We couldn't finish your upload. Keep this page open and tap Try again.",storage_full:"The collection is temporarily full. Please keep your originals and contact the organizers.",expired:"This upload session has expired. Reload the page to start again.",recording:"Recording your voice. Tap Stop recording when you're ready.",mic_error:"Microphone access is unavailable. You can upload an existing audio recording instead.",sending:"Sharing your memories… Please keep this page open.",offline:"We couldn't connect. Please check your internet connection and try again."},
-es:{inMemory:"EN MEMORIA DE",tagline:"Un pedacito de él, de parte de todos nosotros.",intro:"Cada foto, cada risa, cada historia. Todos llevamos un pedacito de Marco con nosotros. Ayúdanos a juntar esos recuerdos y celebrar la vida que compartió con nosotros.",photo:"Comparte fotos y videos",photoSub:"Los grandes y pequeños momentos.",audio:"Comparte una grabación de voz",audioSub:"Su voz, su risa o un recuerdo contado por ti.",audioUpload:"Elegir audio",record:"Grabar un recuerdo",stop:"Detener grabación",story:"Cuéntanos una historia",storySub:"Algo de Marco que siempre recordarás.",storyPlaceholder:"Un recuerdo especial, un momento divertido o un poco de contexto sobre tus fotos…",name:"Tu nombre (opcional)",namePlaceholder:"Con cariño, de parte de…",submit:"Comparte un pedacito de Marco ♡",thanks:"Gracias por recordar a Marco.",thanksSub:"Tus recuerdos significan más de lo que imaginas. Los hemos recibido para sus seres queridos.",again:"Compartir otro recuerdo",forever:"Por siempre en nuestros corazones.",remove:"Quitar",retry:"Intentar de nuevo",loading:"Preparando todo…",not_ready:"La colección aún no está abierta para recibir recuerdos.",empty:"Agrega un recuerdo, una foto, un video o una grabación.",too_large:"Este archivo supera el tamaño admitido por el servicio. Conserva el original y comunícate con los organizadores.",unsupported:"Este formato no es compatible. Intenta con una foto, un video o un archivo de audio.",challenge:"Completa la verificación de seguridad e inténtalo de nuevo.",try_again:"No pudimos terminar la carga. Mantén esta página abierta y toca Intentar de nuevo.",storage_full:"La colección está temporalmente llena. Conserva tus archivos originales y comunícate con los organizadores.",expired:"Esta sesión ha caducado. Recarga la página para comenzar de nuevo.",recording:"Grabando tu voz. Toca Detener grabación cuando termines.",mic_error:"No se pudo acceder al micrófono. Puedes subir una grabación existente.",sending:"Compartiendo tus recuerdos… Mantén esta página abierta.",offline:"No pudimos conectarnos. Revisa tu conexión e inténtalo de nuevo."}};
+en:{inMemory:"IN LOVING MEMORY",tagline:"A little piece of him, from all of us.",intro:"Every photo, every laugh, every story. We all carry a little piece of Marco with us. Help us bring those memories together and celebrate the life he shared with us.",photo:"Share photos & videos",photoSub:"The big moments and the little ones.",audio:"Share audio of Marco",audioSub:"His voice, his laugh, or a moment you recorded with him.",audioUpload:"Choose audio",record:"Record a memory",stop:"Stop recording",story:"Tell us a story",storySub:"Something about Marco you'll always remember.",storyPlaceholder:"A favorite memory, a funny moment, or a little context about your photos…",name:"Your name (optional)",namePlaceholder:"With love, from…",submit:"Share a little piece of Marco ♡",thanks:"Thank you for remembering Marco.",thanksSub:"Your memories mean more than you know. They have been safely received for his loved ones.",again:"Share another memory",forever:"Forever in our hearts.",remove:"Remove",retry:"Try again",loading:"Getting things ready…",not_ready:"The collection is not open for submissions yet.",empty:"Please add a memory, photo, video or recording.",too_large:"This file exceeds the upload service's supported size. Please keep the original and contact the organizers.",unsupported:"This file format isn't supported. Please try a photo, video or audio file.",challenge:"Please complete the security check and try again.",try_again:"We couldn't finish your upload. Keep this page open and tap Try again.",storage_full:"The collection is temporarily full. Please keep your originals and contact the organizers.",expired:"This upload session has expired. Reload the page to start again.",recording:"Recording your voice. Tap Stop recording when you're ready.",mic_error:"Microphone access is unavailable. You can upload an existing audio recording instead.",sending:"Sharing your memories… Please keep this page open.",offline:"We couldn't connect. Please check your internet connection and try again."},
+es:{inMemory:"EN MEMORIA DE",tagline:"Un pedacito de él, de parte de todos nosotros.",intro:"Cada foto, cada risa, cada historia. Todos llevamos un pedacito de Marco con nosotros. Ayúdanos a juntar esos recuerdos y celebrar la vida que compartió con nosotros.",photo:"Comparte fotos y videos",photoSub:"Los grandes y pequeños momentos.",audio:"Comparte un audio de Marco",audioSub:"Su voz, su risa o un momento que grabaste con él.",audioUpload:"Elegir audio",record:"Grabar un recuerdo",stop:"Detener grabación",story:"Cuéntanos una historia",storySub:"Algo de Marco que siempre recordarás.",storyPlaceholder:"Un recuerdo especial, un momento divertido o un poco de contexto sobre tus fotos…",name:"Tu nombre (opcional)",namePlaceholder:"Con cariño, de parte de…",submit:"Comparte un pedacito de Marco ♡",thanks:"Gracias por recordar a Marco.",thanksSub:"Tus recuerdos significan más de lo que imaginas. Los hemos recibido para sus seres queridos.",again:"Compartir otro recuerdo",forever:"Por siempre en nuestros corazones.",remove:"Quitar",retry:"Intentar de nuevo",loading:"Preparando todo…",not_ready:"La colección aún no está abierta para recibir recuerdos.",empty:"Agrega un recuerdo, una foto, un video o una grabación.",too_large:"Este archivo supera el tamaño admitido por el servicio. Conserva el original y comunícate con los organizadores.",unsupported:"Este formato no es compatible. Intenta con una foto, un video o un archivo de audio.",challenge:"Completa la verificación de seguridad e inténtalo de nuevo.",try_again:"No pudimos terminar la carga. Mantén esta página abierta y toca Intentar de nuevo.",storage_full:"La colección está temporalmente llena. Conserva tus archivos originales y comunícate con los organizadores.",expired:"Esta sesión ha caducado. Recarga la página para comenzar de nuevo.",recording:"Grabando tu voz. Toca Detener grabación cuando termines.",mic_error:"No se pudo acceder al micrófono. Puedes subir una grabación existente.",sending:"Compartiendo tus recuerdos… Mantén esta página abierta.",offline:"No pudimos conectarnos. Revisa tu conexión e inténtalo de nuevo."}};
 let lang=(navigator.language||'en').startsWith('es')?'es':'en';
 try{lang=localStorage.getItem(languageKey)||localStorage.getItem('marco-lang')||lang;}catch{}
 const requestedLanguage=new URLSearchParams(location.search).get('lang');
@@ -66,6 +66,7 @@ Object.assign(copy.en,{
   emptyStory:'Write a story or record one to share.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',supportFamily:'Support Marco’s family',supportFundraiser:'GoFundMe fundraiser',supportDonate:'Donate',memorialVideoTitle:'Marco’s tribute video',memories:'Memories',stories:'Stories',
   memoryPhotos:'Photos',voiceNotes:'Voice Notes',playVoiceNote:'Play voice note',emptyVoiceNotes:'No voice notes yet.',
+  voiceNoteNeedsAudio:'Choose an audio file for Voice Notes. To share a video, use Share photos & videos.',
   audioDescription:'Description (optional)',audioDescriptionPlaceholder:'Who’s speaking, when it was recorded, or what’s happening?',
   readStory:'Read more',closeStory:'Show less',showFewerStories:'Show fewer stories',anonymousStory:'Anonymous',
   artwork:'Marco’s art',playlist:'Playlists',playlistTracks:'Playlist tracks',openYouTubeMusic:'Open in YouTube Music',openSpotify:'Open in Spotify',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
@@ -87,6 +88,7 @@ Object.assign(copy.es,{
   emptyStory:'Escribe o graba una historia para compartirla.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',supportFamily:'Apoya a la familia de Marco',supportFundraiser:'Colecta en GoFundMe',supportDonate:'Donar',memorialVideoTitle:'Video en homenaje a Marco',memories:'Recuerdos',stories:'Historias',
   memoryPhotos:'Fotos',voiceNotes:'Notas de voz',playVoiceNote:'Reproducir nota de voz',emptyVoiceNotes:'Aún no hay notas de voz.',
+  voiceNoteNeedsAudio:'Elige un archivo de audio para Notas de voz. Para compartir un video, usa Comparte fotos y videos.',
   audioDescription:'Descripción (opcional)',audioDescriptionPlaceholder:'¿Quién habla, cuándo se grabó o qué está pasando?',
   readStory:'Leer más',closeStory:'Mostrar menos',showFewerStories:'Mostrar menos historias',anonymousStory:'Anónimo',
   artwork:'El arte de Marco',playlist:'Listas de reproducción',playlistTracks:'Canciones de la lista',openYouTubeMusic:'Abrir en YouTube Music',openSpotify:'Abrir en Spotify',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
@@ -120,6 +122,7 @@ Object.assign(copy.es,{
   uploadSetupFailed:'No se pudo cargar el formulario. Toca Intentar de nuevo.'
 });
 if(familyUpload){
+  $('record').hidden=false;
   const labels={photo:'addPhotos',audio:'addRecording',name:'uploadedBy',submit:'saveMemories',thanks:'savedMemories',again:'saveAnother'};
   $('name').dataset.placeholder='uploaderExample';
   for(const element of document.querySelectorAll('[data-t]')){
@@ -500,6 +503,9 @@ $('memoryForm').addEventListener('submit',async e=>{
   const total=files.reduce((sum,f)=>sum+f.size,0);
   showProgress(total);
   try{
+    const mediaTypes=new Map(await Promise.all(files.map(async file=>[
+      file,familyUpload||mediaFiles.has(file)?file.type:await voiceNoteUploadType(file)
+    ])));
     do{
       const batch=files.slice(batchOffset,batchOffset+(config.manifestBatchSize||20));
       if(!session){
@@ -509,7 +515,7 @@ $('memoryForm').addEventListener('submit',async e=>{
         const source=familyUpload?{batch_key:familyBatchKey+':'+batchOffset}:{public_contribution:'memory',challenge};
         const data={name:$('name').value,...source,lang,files:batch.map(f=>{
           const {display_name,show_on_homepage,...context}=contexts.get(f)||{};
-          return {name:f.name,type:f.type,size:f.size,context,...(display_name?.trim()?{display_name}:{}),
+          return {name:f.name,type:mediaTypes.get(f),size:f.size,context,...(display_name?.trim()?{display_name}:{}),
             ...(familyUpload&&displayKind(f)==='image'&&show_on_homepage!==false?{show_on_homepage:true}:{})};
         })};
         const result=await request(familyUpload?'/api/family/import':'/api/start',{
@@ -528,7 +534,7 @@ $('memoryForm').addEventListener('submit',async e=>{
       setStatus('finishingUpload');
       await request('/api/finish',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({id:session.id})},2);
       for(const [index,file] of batch.entries()){
-        const kind=displayKind(file);
+        const kind=mediaTypes.get(file)?.startsWith('audio/')?'':displayKind(file);
         if(kind&&(!familyUpload||kind==='video'||contexts.get(file)?.show_on_homepage!==false)){
           renditionJobs.push({file,id:session.files[index].id,headers});
         }
