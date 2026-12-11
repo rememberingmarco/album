@@ -86,7 +86,7 @@ function galleryTile(item,deferred=false){
   return '<a class="public-tile" href="'+url+'" data-view="'+(video?'video':'image')+
     '"'+(video?'':' data-photo-thumb="'+thumb+'" data-photo-detail="'+media+'?view=detail"')+
     details+' data-description="'+esc(item.description||'')+'" data-photo-name="'+esc(item.display_name||'')+'" data-title="'+(video?'openVideo':'openPhoto')+'" aria-label="'+(video?'Open video':'Open photo')+'">'+
-    (video?'<img data-gallery-src="'+url+'?poster=1" decoding="async" alt=""><span aria-hidden="true">▶</span>':image)+'</a>';
+    (video?'<img '+(deferred?'data-gallery-src':'loading="lazy" src')+'="'+url+'?poster=1" decoding="async" alt=""><span aria-hidden="true">▶</span>':image)+'</a>';
 }
 
 function photoPreview(photos){
@@ -98,13 +98,14 @@ function photoPreview(photos){
 }
 
 function gallery(id,key,label,items){
-  if(!items.length)return '';
+  if(!items.length&&key!=='artwork')return '';
   const photos=items.filter(item=>item.mime.startsWith('image/'));
   const heading=key==='memories'?'<h3 data-t="memoryPhotos">Photos</h3>':'<h2 data-t="'+key+'">'+label+'</h2>';
   return '<section class="memorial-section" id="'+id+'">'+heading+
-    (photos.length?(key==='memories'?photoPreview(photos):
-      '<div class="public-gallery gallery-preview artwork-preview">'+photos.slice(0,8).map(item=>galleryTile(item)).join('')+'</div>'):'')+
-    '<button class="small-button gallery-more" type="button" data-open-gallery="'+key+'" data-t="viewAll">See all</button>'+
+    (key==='memories'&&photos.length?photoPreview(photos):key==='artwork'&&items.length?
+      '<div class="public-gallery gallery-preview artwork-preview">'+items.slice(0,8).map(item=>galleryTile(item)).join('')+'</div>':'')+
+    (items.length?'<button class="small-button gallery-more" type="button" data-open-gallery="'+key+'" data-t="viewAll">See all</button>':'')+
+    (key==='artwork'?' <a class="small-button" href="/add-artwork" data-t="addArtwork">Add artwork</a>':'')+
     '<template data-gallery-items>'+items.map(item=>galleryTile(item,true)).join('')+'</template></section>';
 }
 
@@ -241,15 +242,17 @@ export function renderMemorial(template,d,allowed,{memories=[],voiceNotes=[],sto
     (original,block,fragment)=>block?(blocks[block]||original.replace(/<!-- \/?\w+ -->/g,'')):fragment?fragments[fragment]:d.mode!=='gathering'?'<title>'+esc(d.title)+'</title>':original);
 }
 
-export function renderFamilyUpload(template){
+export function renderUploadPage(template,{artwork=false}={}){
   const section=name=>template.split('<!-- '+name+' -->')[1].split('<!-- /'+name+' -->')[0];
   const form=section('memory-upload').replace('<details class="contribution" id="contribute">','<details class="contribution" id="contribute" open>');
   return '<!doctype html><html lang="en" translate="no"><head><meta charset="utf-8">'+
     '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">'+
-    '<title>Add a memory | MarcoForever</title><link rel="stylesheet" href="/style.css">'+
+    '<title>'+(artwork?'Add artwork':'Add a memory')+' | MarcoForever</title><link rel="stylesheet" href="/style.css">'+
     '<script type="module" src="/app.js"></script></head>'+
-    '<body data-family-upload><main class="page">'+section('upload-language')+
-    '<a class="small-button" href="/family" data-t="backToFamily">Back to family memories</a>'+form+
-    '<p id="familyUploadDone" hidden><a class="small-button" href="/family" data-t="seeFamilyMemories">See family memories</a></p>'+
+    (artwork?'<body data-artwork-upload>':'<body data-family-upload>')+'<main class="page">'+section('upload-language')+
+    (artwork?'<a class="small-button" href="/#artwork" data-t="backToArtwork">Back to Marco’s art</a>':
+      '<a class="small-button" href="/family" data-t="backToFamily">Back to family memories</a>')+form+
+    (artwork?'<p id="artworkUploadDone" hidden><a class="small-button" href="/#artwork" data-t="seeArtwork">See Marco’s art</a></p>':
+      '<p id="familyUploadDone" hidden><a class="small-button" href="/family" data-t="seeFamilyMemories">See family memories</a></p>')+
     '</main></body></html>';
 }
