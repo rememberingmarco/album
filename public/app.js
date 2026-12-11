@@ -66,6 +66,8 @@ Object.assign(copy.en,{
   emptyStory:'Write a story or record one to share.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',supportFamily:'Support Marco’s family',supportFundraiser:'GoFundMe fundraiser',supportDonate:'Donate',memorialVideoTitle:'Marco’s tribute video',memories:'Memories',stories:'Stories',
   memoryPhotos:'Photos',voiceNotes:'Voice Notes',playVoiceNote:'Play voice note',closeVoiceNote:'Close voice note',emptyVoiceNotes:'No voice notes yet.',
+  recordMarcoAudio:'Record audio',recordAudioHint:'Tap Record audio, then play Marco’s clip on another device near your microphone.',
+  recordingMarcoAudio:'Recording now. Tap Stop recording when the clip ends.',recordingReady:'Recording ready. Listen back before sharing.',
   voiceNoteNeedsAudio:'Choose an audio file for Voice Notes. To share a video, use Share photos & videos.',
   voiceNoteTitle:'Title (optional)',voiceNoteTitleExample:'e.g. Marco says hi',voiceNoteDate:'Recording date (optional)',untitledVoiceNote:'Voice note',
   audioDescription:'Description (optional)',audioDescriptionPlaceholder:'Who’s speaking or what’s happening?',
@@ -89,6 +91,8 @@ Object.assign(copy.es,{
   emptyStory:'Escribe o graba una historia para compartirla.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',supportFamily:'Apoya a la familia de Marco',supportFundraiser:'Colecta en GoFundMe',supportDonate:'Donar',memorialVideoTitle:'Video en homenaje a Marco',memories:'Recuerdos',stories:'Historias',
   memoryPhotos:'Fotos',voiceNotes:'Notas de voz',playVoiceNote:'Reproducir nota de voz',closeVoiceNote:'Cerrar nota de voz',emptyVoiceNotes:'Aún no hay notas de voz.',
+  recordMarcoAudio:'Grabar audio',recordAudioHint:'Toca Grabar audio y luego reproduce el clip de Marco en otro dispositivo cerca del micrófono.',
+  recordingMarcoAudio:'Grabando. Toca Detener grabación cuando termine el clip.',recordingReady:'Grabación lista. Escúchala antes de compartirla.',
   voiceNoteNeedsAudio:'Elige un archivo de audio para Notas de voz. Para compartir un video, usa Comparte fotos y videos.',
   voiceNoteTitle:'Título (opcional)',voiceNoteTitleExample:'P. ej., Marco manda un saludo',voiceNoteDate:'Fecha de grabación (opcional)',untitledVoiceNote:'Nota de voz',
   audioDescription:'Descripción (opcional)',audioDescriptionPlaceholder:'¿Quién habla o qué está pasando?',
@@ -124,7 +128,9 @@ Object.assign(copy.es,{
   uploadSetupFailed:'No se pudo cargar el formulario. Toca Intentar de nuevo.'
 });
 if(familyUpload){
-  $('record').hidden=false;
+  $('record').dataset.t='record';
+  $('record').removeAttribute('aria-describedby');
+  $('recordAudioHint').hidden=true;
   const labels={photo:'addPhotos',audio:'addRecording',name:'uploadedBy',submit:'saveMemories',thanks:'savedMemories',again:'saveAnother'};
   $('name').dataset.placeholder='uploaderExample';
   for(const element of document.querySelectorAll('[data-t]')){
@@ -148,6 +154,7 @@ function verificationUI(){
 }
 function verifyState(value){verificationState=value;verificationUI();updateSubmit();}
 const contexts=new Map(),expanded=new Set(),mediaFiles=new Set();
+const recordedMemories=new WeakSet(),recordingPreviewUrls=[];
 const uploadPreviews=selectedFilePreviews();
 const fileNotice=document.createElement('div');
 fileNotice.className='archive-actions';
@@ -174,6 +181,7 @@ undoRemoval.onclick=()=>{
   if(context)contexts.set(file,context);
   if(open)expanded.add(file);
   if(visual)mediaFiles.add(file);
+  if(recordedMemories.has(file))setMemoryRecordingStatus('recordingReady');
   drawFiles();
   $('files').children[index]?.querySelector('button')?.focus();
 };
@@ -196,6 +204,7 @@ function drawFiles(){
   renderFileNotice();
   const uploadLocked=busy||Boolean(session)||batchOffset>0||!!familyBatchKey;
   uploadPreviews.reset(files);
+  for(const url of recordingPreviewUrls.splice(0))URL.revokeObjectURL(url);
   $('files').replaceChildren();
   const visualCount=mediaFiles.size;
   files.forEach((f,i)=>{
@@ -221,6 +230,7 @@ function drawFiles(){
     remove.onclick=()=>{
       removedFile={file:f,index:i,context:contexts.get(f),open:expanded.has(f),visual:mediaFiles.has(f)};
       contexts.delete(f);expanded.delete(f);mediaFiles.delete(f);files.splice(i,1);
+      if(recordedMemories.has(f)&&!files.some(file=>recordedMemories.has(file)))setMemoryRecordingStatus('');
       drawFiles();
       if(!undoRemoval.disabled)undoRemoval.focus();
     };
@@ -274,6 +284,16 @@ function drawFiles(){
     }else{
       const fields=document.createElement('div');
       fields.className='context-fields audio-upload-description';
+      if(recordedMemories.has(f)){
+        const preview=document.createElement('audio');
+        preview.className='story-audio';
+        preview.controls=true;
+        preview.preload='metadata';
+        preview.setAttribute('aria-label',translate('previewStoryRecording'));
+        preview.src=URL.createObjectURL(f);
+        recordingPreviewUrls.push(preview.src);
+        info.append(preview);
+      }
       for(const [key,labelKey,type,placeholder,max] of [
         ['display_name','voiceNoteTitle','text','voiceNoteTitleExample',120],
         ['approximate_date','voiceNoteDate','date'],
@@ -302,7 +322,7 @@ function setLanguage(value){
   translateMemorial(document);
   for(const el of document.querySelectorAll('[data-placeholder]'))el.placeholder=translate(el.dataset.placeholder);
   $('en').setAttribute('aria-pressed',String(lang==='en'));$('es').setAttribute('aria-pressed',String(lang==='es'));
-  $('record').textContent=translate(recording?'stop':'record');
+  updateMemoryRecorder();
   if($('storyStatus'))$('storyStatus').textContent=storyStatus?translate(storyStatus):'';
   setStatus(statusKey);drawFiles();updateSubmit();
 }
@@ -355,20 +375,34 @@ async function captureVoice({canStart,onStart,onSaved,onError,name}){
   }catch(error){release();throw error;}
 }
 
+let memoryRecordingStatus='';
+function updateMemoryRecorder(){
+  $('record').textContent=translate(recording?'stop':familyUpload?'record':'recordMarcoAudio');
+  $('recordAudioStatus').textContent=memoryRecordingStatus?translate(memoryRecordingStatus):'';
+}
+function setMemoryRecordingStatus(key){
+  memoryRecordingStatus=key;
+  updateMemoryRecorder();
+}
+
 $('record').onclick=async()=>{
   if(recording){if(recording.state==='recording')recording.stop();return;}
   if(busy||session||batchOffset||familyBatchKey||requestingMic||storyRecorder)return;
   requestingMic=true;
   updateSubmit();
-  const failed=()=>{recording=null;$('record').textContent=translate('record');setStatus('mic_error');updateSubmit();};
+  const failed=()=>{recording=null;setMemoryRecordingStatus('mic_error');updateSubmit();};
   try{
     await captureVoice({
       name:'voice-memory',
       canStart:()=>!busy&&!session&&!batchOffset,
-      onStart:rec=>{recording=rec;$('record').textContent=translate('stop');setStatus('recording');},
+      onStart:rec=>{recording=rec;setMemoryRecordingStatus(familyUpload?'recording':'recordingMarcoAudio');},
       onSaved:file=>{
-        recording=null;$('record').textContent=translate('record');setStatus('');
-        if(file.size)addFiles([file]);else setStatus('recordingEmpty');
+        recording=null;
+        if(file.size){
+          recordedMemories.add(file);
+          addFiles([file]);
+          setMemoryRecordingStatus(files.includes(file)?'recordingReady':'');
+        }else setMemoryRecordingStatus('recordingEmpty');
         updateSubmit();
       },
       onError:failed
@@ -574,7 +608,7 @@ $('memoryForm').addEventListener('submit',async e=>{
 });
 $('again').onclick=()=>{
   if(familyUpload)$('familyUploadDone').hidden=true;
-  session=null;batchOffset=0;removedFile=null;displayReceipt=null;renditionJobs=[];files=[];contexts.clear();expanded.clear();mediaFiles.clear();doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('uploadProgress').hidden=true;freeze(false);setStatus('');resetChallenge();$('contribute').querySelector('summary').focus();
+  session=null;batchOffset=0;removedFile=null;displayReceipt=null;renditionJobs=[];files=[];contexts.clear();expanded.clear();mediaFiles.clear();doneBytes=0;$('memoryForm').reset();$('memoryForm').hidden=false;$('thankYou').hidden=true;$('uploadProgress').hidden=true;freeze(false);setStatus('');setMemoryRecordingStatus('');resetChallenge();$('contribute').querySelector('summary').focus();
 };
 window.addEventListener('beforeunload',e=>{if(busy||session||batchOffset||recording||files.length||storySending||storySession||storyAudio||storyRecorder||requestingMic||$('story')?.value.trim()||$('storyName')?.value.trim()||$('name').value.trim()){e.preventDefault();e.returnValue='';}});
 function translateMemorial(root){
