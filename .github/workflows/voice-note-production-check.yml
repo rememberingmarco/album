@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
+      - name: Install media metadata reader
+        run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg -qq
       - name: Read counts and upload classifications without downloading any files
         env:
           CLOUDFLARE_ACCOUNT_ID: b81ed8b063b15c576be2f89f50c305d8
@@ -47,6 +49,7 @@ jobs:
           }
           const query="SELECT f.object_key,f.size FROM files f JOIN submissions s ON s.id=f.submission_id JOIN memorial_contributions c ON c.submission_id=s.id WHERE c.kind='memory' AND c.hidden=0 AND s.consent=1 AND s.status='submitted' AND f.state='complete' AND f.mime='video/mp4' AND s.created>=? ORDER BY s.created DESC,f.rowid DESC LIMIT 12";
           const result=await api('/d1/database/'+db.uuid+'/query',{sql:query,params:[Date.now()-21600000]});
+          console.log(execFileSync('ffprobe',['-version'],{encoding:'utf8'}).split('\n')[0]);
           const stats=[];
           for(const [index,item] of result[0].results.entries()){
             if(item.size>64*1024*1024){stats.push({index,skipped:'large'});continue;}
@@ -55,10 +58,12 @@ jobs:
             if(!r.ok){stats.push({index,error:r.status});continue;}
             const temporary='/tmp/marco-recent-media-'+index+'.mp4';
             try{
-              writeFileSync(temporary,new Uint8Array(await r.arrayBuffer()));
+              const bytes=new Uint8Array(await r.arrayBuffer());
+              writeFileSync(temporary,bytes);
+              if(bytes.length!==item.size){stats.push({index,expectedBytes:item.size,receivedBytes:bytes.length,responseType:r.headers.get('content-type')});continue;}
               const info=JSON.parse(execFileSync('ffprobe',['-v','error','-protocol_whitelist','file','-show_entries','stream=codec_type,codec_name:format=duration','-of','json',temporary],{stdio:['ignore','pipe','ignore']}));
               stats.push({index,seconds:Math.round(Number(info.format.duration)),tracks:info.streams.map(t=>t.codec_type+'/'+t.codec_name)});
-            }catch{stats.push({index,error:'unreadable media'});}
+            }catch(error){stats.push({index,error:error.code||error.status||'unreadable media'});}
             finally{unlinkSync(temporary);}
           }
           console.log('Recent submitted MP4 tracks, newest first',JSON.stringify(stats));
