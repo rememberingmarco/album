@@ -8,7 +8,7 @@ import {DIRECT_IMAGE_TYPES, MAX_PREVIEW_BYTES, MAX_PHOTO_DETAIL_BYTES, MAX_VIDEO
 import {originalPhotoEvidence,quickTimeCaptureEvidence} from './photo-metadata.js';
 import {EMBEDDING_VERSION,EMBEDDING_MODEL,parseEmbeddings,rankVectors,serializeVector} from './semantic-search.js';
 import {DEFAULT_PUBLIC_MEMORY,FAMILY_PUBLIC_PHOTO,LEGACY_PUBLIC_SUBMISSION} from './memorial-eligibility.js';
-import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial,renderFamilyUpload,playlistEmbed,youtubeId} from './memorial.js';
+import {emptyMemorial,normalizeMemorial,memorialIds,renderMemorial,renderUploadPage,playlistEmbed,youtubeId} from './memorial.js';
 import {eligibleImage,describeImage,suggestPhotoDate,captionTopics,INDEX_VERSION,productionBudget,productionIndexingEnabled} from './memory-index.js';
 import {matchesMemory,discoverCategories,searchWords} from '../public/family-search.js';
 import {zipStream,textEntry,safeSegment} from './zip.js';
@@ -263,7 +263,7 @@ function cleanContext(raw){
   return {approximate_date:field('approximate_date',120),location:field('location',200),people:field('people',500),occasion:field('occasion',200),description:field('description',1500)};
 }
 function cleanMediaName(value,mime){
-  requireThat((mime.startsWith('image/')||mime.startsWith('audio/'))&&typeof value==='string'&&value.length<=120&&!/[\x00-\x1f\x7f]/.test(value),'invalid_request');
+  requireThat(/^(image|audio|video)\//.test(mime)&&typeof value==='string'&&value.length<=120&&!/[\x00-\x1f\x7f]/.test(value),'invalid_request');
   return value.trim();
 }
 async function start(req,env,privateImport=false){
@@ -272,6 +272,8 @@ async function start(req,env,privateImport=false){
   const name=String(data.name||'').trim().slice(0,150),story=String(data.story||'').trim().slice(0,12000);
   requireThat(story||data.files.length,'empty');
   const contribution=privateImport?null:data.public_contribution;
+  const artwork=data.collection==='artwork';
+  requireThat(data.collection===undefined||(!privateImport&&artwork&&contribution==='memory'),'invalid_request');
   if(contribution!=null)requireThat(
     (contribution==='story'&&data.files.length<=1&&(story||data.files.length===1))||(contribution==='memory'&&!story&&data.files.length>0),
     'invalid_request');
@@ -284,6 +286,7 @@ async function start(req,env,privateImport=false){
       ...(privateImport&&f.show_on_homepage===true&&mime.startsWith('image/')?{showOnHomepage:true}:{})};
   });
   if(contribution==='story')requireThat(manifest.every(f=>f.mime.startsWith('audio/')),'unsupported');
+  if(artwork)requireThat(manifest.every(f=>/^(image|video)\//.test(f.mime)),'unsupported');
   const bytes=manifest.reduce((a,f)=>a+f.size,0);requireThat(bytes<=MAX_SESSION,'too_large',413);
   const batchKey=privateImport&&data.batch_key!==undefined?data.batch_key:null;
   if(batchKey!==null)requireThat(typeof batchKey==='string'&&/^[a-f0-9-]{36}:[0-9]+$/.test(batchKey),'invalid_request');
@@ -324,6 +327,7 @@ async function start(req,env,privateImport=false){
   const stmts=[db(env,"INSERT INTO submissions(id,token_hash,name,story,consent,lang,status,reserved,created,updated) SELECT ?,?,?,?,?,?,'pending',?,?,? WHERE "+RESERVED_BYTES+"+?<=?",id,await hash(token),name,story,!privateImport&&(data.consent===true||contribution)?1:0,data.lang==='es'?'es':'en',bytes,time,time,bytes,CAP)];
   for(const f of manifest){
     stmts.push(db(env,"INSERT INTO files(id,submission_id,name,mime,size,object_key,state) SELECT ?,?,?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM submissions WHERE id=?)",f.id,id,f.name,f.mime,f.size,'memories/'+id+'/'+f.id,id));
+    if(artwork)stmts.push(db(env,'INSERT INTO family_album_files(album_id,file_id) SELECT ?,id FROM files WHERE id=?',ARTWORK,f.id));
     const c=f.context;
     if(Object.values(c).some(Boolean))stmts.push(db(env,"INSERT INTO file_context(file_id,approximate_date,location,occasion,description) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM files WHERE id=?)",f.id,c.approximate_date,c.location,c.occasion,c.description,f.id));
     if(f.displayName)stmts.push(db(env,"INSERT INTO family_photo_names(file_id,display_name) SELECT id,? FROM files WHERE id=?",f.displayName,f.id));
@@ -387,7 +391,7 @@ async function finish(req,env,ctx){
   requireThat(s.status==='pending','expired',409);
   const [result]=await env.DB.batch([
     db(env,"UPDATE submissions SET status='submitted',updated=? WHERE id=? AND status='pending' AND NOT EXISTS(SELECT 1 FROM files WHERE submission_id=? AND state!='complete')",now(),s.id,s.id),
-    db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE s.id=? AND s.status='submitted' AND f.state='complete' AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%')",MEMORIES,s.id),
+    db(env,"INSERT OR IGNORE INTO family_album_files(album_id,file_id) SELECT ?,f.id FROM files f JOIN submissions s ON s.id=f.submission_id WHERE s.id=? AND s.status='submitted' AND f.state='complete' AND (f.mime LIKE 'image/%' OR f.mime LIKE 'video/%') AND NOT EXISTS(SELECT 1 FROM family_album_files a WHERE a.file_id=f.id AND a.album_id=?)",MEMORIES,s.id,ARTWORK),
     ...(env.IMAGES?[db(env,`INSERT OR IGNORE INTO public_photo_jobs(file_id,next_attempt)
       SELECT f.id,? FROM files f JOIN submissions s ON s.id=f.submission_id
       LEFT JOIN memorial_contributions c ON c.submission_id=s.id
@@ -559,7 +563,7 @@ const PHOTO_JOB_SCOPE=`EXISTS(SELECT 1 FROM family_album_files af
   LEFT JOIN memorial_contributions c ON c.submission_id=s.id
   LEFT JOIN memorial_photo_permission p ON p.file_id=f.id
   LEFT JOIN memorial_curation h ON h.album_id=af.album_id AND h.file_id=f.id
-  WHERE af.file_id=f.id AND af.album_id='marco-memories' AND COALESCE(h.hidden,0)=0 AND ${DEFAULT_PUBLIC_MEMORY})`;
+  WHERE af.file_id=f.id AND (af.album_id='marco-memories' OR (af.album_id='marco-art' AND c.kind='memory')) AND COALESCE(h.hidden,0)=0 AND ${DEFAULT_PUBLIC_MEMORY})`;
 
 async function renderQueuedPhoto(env,photo,table,edge,quality,limit){
   const asset=await first(env,'SELECT state FROM '+table+' WHERE file_id=?',photo.id);
@@ -1081,9 +1085,9 @@ const COLLECTION_FROM=`
  LEFT JOIN memorial_curation h ON h.album_id=af.album_id AND h.file_id=f.id
  LEFT JOIN montage_order o ON o.album_id=af.album_id AND o.item_id='f:'||f.id
 `;
-const COLLECTION_CANDIDATE="f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND (f.mime LIKE 'image/%' OR (af.album_id=? AND f.mime LIKE 'video/%'))";
+const COLLECTION_CANDIDATE="f.state='complete' AND s.status IN ('submitted','partial') AND COALESCE(m.trashed,0)=0 AND (f.mime LIKE 'image/%' OR (af.album_id IN (?,'marco-art') AND f.mime LIKE 'video/%'))";
 const COLLECTION_ALLOWED=`(
-  (af.album_id=? AND ${DEFAULT_PUBLIC_MEMORY})
+  ((af.album_id=? OR (af.album_id='marco-art' AND c.kind='memory')) AND ${DEFAULT_PUBLIC_MEMORY})
   OR (p.granted=1 AND x.file_id IS NOT NULL AND (af.album_id=? OR h.listed=1 OR f.id IN (SELECT value FROM json_each(?))))
 )`;
 const STORY_FROM=` FROM memorial_contributions c JOIN submissions s ON s.id=c.submission_id
@@ -1147,7 +1151,7 @@ async function memorialCollectionItems(env,draft,album=null,includeViews=false){
       COALESCE(m.location,context.location,'') AS location,
       COALESCE(m.occasion,context.occasion,'') AS occasion,
       d.file_id IS NOT NULL AS ready,${includeViews?'detail.object_key AS detail_key,detail.size AS detail_size,thumb.object_key AS thumb_key,thumb.size AS thumb_size,':''}
-      ${DEFAULT_PUBLIC_MEMORY} AS contribution,
+      c.kind AS contribution_kind,${DEFAULT_PUBLIC_MEMORY} AS contribution,
       p.granted=1 AND x.file_id IS NOT NULL AS permitted,`+COLLECTION_ALLOWED+" AS eligible"+
     COLLECTION_FROM+` LEFT JOIN versions v ON v.file_id=f.id
     LEFT JOIN photo_edits e ON e.file_id=f.id LEFT JOIN memory_fingerprints fp ON fp.file_id=f.id
@@ -1179,7 +1183,7 @@ async function memorialCollections(env,draft){
     COALESCE(m.description,context.description,'') AS description`+
     VOICE_MEMORY_FROM+" ORDER BY s.created DESC,f.rowid DESC");
   return {memories:items.filter(item=>item.album===MEMORIES),voiceNotes,stories,
-    artwork:items.filter(item=>item.album===ARTWORK).map(item=>({...item,contribution:false,description:'',display_name:''}))};
+    artwork:items.filter(item=>item.album===ARTWORK).map(item=>item.contribution_kind==='memory'?item:{...item,contribution:false,description:'',display_name:''})};
 }
 
 async function publicStoryAudio(req,env,id){
@@ -1994,11 +1998,11 @@ export default {
         const display=p.match(/^\/memorial-media\/([^/]+)\/([^/]+)$/);
         if(display){await ready(env);return await publicMemorialMedia(req,env,display[1],display[2]);}
         if(p==='/family-import.html')return response(null,302,{Location:'/family/add'+url.search});
-        if(p==='/family/add'){
+        if(p==='/family/add'||p==='/add-artwork'){
           const template=await env.ASSETS.fetch(new Request(new URL('/index.html',url.origin),{method:req.method}));
           const headers={'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':security['Content-Security-Policy']
             .replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'")};
-          return response(req.method==='HEAD'||!template.ok?null:renderFamilyUpload(await template.text()),template.status,headers);
+          return response(req.method==='HEAD'||!template.ok?null:renderUploadPage(await template.text(),{artwork:p==='/add-artwork'}),template.status,headers);
         }
         if(p==='/'){
           const template=await env.ASSETS.fetch(new Request(new URL('/index.html',url.origin),{method:req.method}));
