@@ -49,6 +49,17 @@ async function request(env,http,path,params,body,retry=true){
   return result;
 }
 
+const youtubeEntities={amp:'&',apos:"'",quot:'"',lt:'<',gt:'>',nbsp:'\u00a0'};
+function plainYouTubeText(value){
+  if(typeof value!=='string')return '';
+  return value.replace(/&(#x[\da-f]+|#\d+|amp|apos|quot|lt|gt|nbsp);/gi,(entity,key)=>{
+    if(!key.startsWith('#'))return youtubeEntities[key.toLowerCase()]??entity;
+    const hexadecimal=key[1].toLowerCase()==='x';
+    const point=parseInt(key.slice(hexadecimal?2:1),hexadecimal?16:10);
+    return point<=0x10ffff?String.fromCodePoint(point):entity;
+  });
+}
+
 export async function searchCommunitySongs(env,query,http=fetch){
   const key=env.YOUTUBE_CLIENT_ID+':'+query.toLowerCase();
   const hit=searches.get(key);
@@ -58,8 +69,8 @@ export async function searchCommunitySongs(env,query,http=fetch){
     maxResults:'10',q:query,fields:'items(id/videoId,snippet(title,channelTitle))'
   });
   const items=(result.items||[]).flatMap(item=>{
-    const id=item.id?.videoId,title=item.snippet?.title,channel=item.snippet?.channelTitle;
-    return /^[A-Za-z0-9_-]{11}$/.test(id||'')&&typeof title==='string'&&typeof channel==='string'
+    const id=item.id?.videoId,title=plainYouTubeText(item.snippet?.title),channel=plainYouTubeText(item.snippet?.channelTitle);
+    return /^[A-Za-z0-9_-]{11}$/.test(id||'')&&title&&channel
       ?[{id,title,channel}]:[];
   });
   if(searches.size>=128)searches.delete(searches.keys().next().value);
@@ -81,7 +92,7 @@ async function fetchPlaylistTracks(env,playlistId,http){
       ...(pageToken?{pageToken}:{})
     });
     for(const {snippet,status} of page.items||[]){
-      const id=snippet?.resourceId?.videoId,title=snippet?.title,channel=snippet?.videoOwnerChannelTitle;
+      const id=snippet?.resourceId?.videoId,title=plainYouTubeText(snippet?.title),channel=plainYouTubeText(snippet?.videoOwnerChannelTitle);
       if(status?.privacyStatus!=='private'&&/^[A-Za-z0-9_-]{11}$/.test(id||'')&&title&&channel&&!tracks.has(id)){
         tracks.set(id,{id,title,channel});
       }
