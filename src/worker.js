@@ -1176,7 +1176,9 @@ async function memorialCollectionItems(env,draft,album=null,includeViews=false){
 const visibleMemory=item=>item.eligible&&item.ready&&!item.hidden;
 async function memorialCollections(env,draft){
   const items=(await memorialCollectionItems(env,draft)).filter(visibleMemory);
-  const stories=await all(env,"SELECT s.story,s.name,audio.id AS audio"+STORY_FROM+" AND c.hidden=0 ORDER BY s.created DESC,s.id");
+  const stories=await all(env,`SELECT s.story,s.name,s.created,audio.id AS audio,
+    (SELECT display_name FROM family_photo_names WHERE file_id=audio.id) AS title,
+    (SELECT approximate_date FROM file_context WHERE file_id=audio.id) AS recorded`+STORY_FROM+" AND c.hidden=0 ORDER BY s.created DESC,s.id");
   const voiceNotes=await all(env,`SELECT f.id,s.name,s.created,
     (SELECT display_name FROM family_photo_names n WHERE n.file_id=f.id) AS title,
     COALESCE(m.approximate_date,context.approximate_date,'') AS recorded,
