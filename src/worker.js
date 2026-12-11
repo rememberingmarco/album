@@ -262,8 +262,8 @@ function cleanContext(raw){
   const field=(k,max)=>typeof c[k]==='string'?c[k].trim().slice(0,max):'';
   return {approximate_date:field('approximate_date',120),location:field('location',200),people:field('people',500),occasion:field('occasion',200),description:field('description',1500)};
 }
-function cleanPhotoName(value,mime){
-  requireThat(mime.startsWith('image/')&&typeof value==='string'&&value.length<=120&&!/[\x00-\x1f\x7f]/.test(value),'invalid_request');
+function cleanMediaName(value,mime){
+  requireThat((mime.startsWith('image/')||mime.startsWith('audio/'))&&typeof value==='string'&&value.length<=120&&!/[\x00-\x1f\x7f]/.test(value),'invalid_request');
   return value.trim();
 }
 async function start(req,env,privateImport=false){
@@ -278,7 +278,7 @@ async function start(req,env,privateImport=false){
   const manifest=data.files.map(f=>{
     requireThat(f&&Number.isSafeInteger(f.size)&&f.size>0&&f.size<=MAX_FILE,'too_large',413);
     const mime=typeFor(f);requireThat(mime,'unsupported');
-    const displayName=f.display_name===undefined?'':cleanPhotoName(f.display_name,mime);
+    const displayName=f.display_name===undefined?'':cleanMediaName(f.display_name,mime);
     return {id:crypto.randomUUID(),name:cleanName(f.name),mime,size:f.size,context:cleanContext(f.context),
       ...(displayName?{displayName}:{}),
       ...(privateImport&&f.show_on_homepage===true&&mime.startsWith('image/')?{showOnHomepage:true}:{})};
@@ -1173,7 +1173,10 @@ const visibleMemory=item=>item.eligible&&item.ready&&!item.hidden;
 async function memorialCollections(env,draft){
   const items=(await memorialCollectionItems(env,draft)).filter(visibleMemory);
   const stories=await all(env,"SELECT s.story,s.name,audio.id AS audio"+STORY_FROM+" AND c.hidden=0 ORDER BY s.created DESC,s.id");
-  const voiceNotes=await all(env,"SELECT f.id,s.name,s.created,COALESCE(m.description,context.description,'') AS description"+
+  const voiceNotes=await all(env,`SELECT f.id,s.name,s.created,
+    (SELECT display_name FROM family_photo_names n WHERE n.file_id=f.id) AS title,
+    COALESCE(m.approximate_date,context.approximate_date,'') AS recorded,
+    COALESCE(m.description,context.description,'') AS description`+
     VOICE_MEMORY_FROM+" ORDER BY s.created DESC,f.rowid DESC");
   return {memories:items.filter(item=>item.album===MEMORIES),voiceNotes,stories,
     artwork:items.filter(item=>item.album===ARTWORK).map(item=>({...item,contribution:false,description:'',display_name:''}))};
@@ -1557,7 +1560,7 @@ async function memoryDetails(req,env,url){
     const fields=['approximate_date','location','occasion','description'].filter(field=>Object.hasOwn(data.context,field));
     const changes=[];
     if(Object.hasOwn(data.context,'display_name')){
-      const name=cleanPhotoName(data.context.display_name,file.mime);
+      const name=cleanMediaName(data.context.display_name,file.mime);
       changes.push(name
         ? db(env,'INSERT INTO family_photo_names(file_id,display_name) VALUES(?,?) ON CONFLICT(file_id) DO UPDATE SET display_name=excluded.display_name',data.file_id,name)
         : db(env,'DELETE FROM family_photo_names WHERE file_id=?',data.file_id));
