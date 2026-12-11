@@ -75,6 +75,16 @@ test('voice stories publish only completed, visible recordings and support parti
   const separate=await complete(memory);
   assert.equal((await req('/api/finish','POST',{id:memory.id},separate.auth)).status,200);
   assert.equal((await req('/memorial-story-audio/'+separate.id)).status,404);
+  const voicePath='/memorial-voice-note/'+separate.id;
+  assert.equal((await req('/memorial-voice-note/'+id)).status,404);
+  assert.match(await (await req('/')).text(),new RegExp('<section[^>]+id="voice-notes"[\\s\\S]*'+voicePath));
+  const saved=await req(voicePath,'GET',undefined,undefined,{Range:'bytes=0-43'});
+  assert.equal(saved.status,206);
+  assert.equal(saved.headers.get('Content-Type'),'audio/wav');
+  assert.deepEqual(new Uint8Array(await saved.arrayBuffer()),voice.slice(0,44));
+  assert.equal((await req('/api/family/details?file='+separate.id,'POST',{file_id:separate.id,action:'trash',value:true},family)).status,200);
+  assert.equal((await req(voicePath)).status,404);
+  assert.ok(!(await (await req('/')).text()).includes(voicePath));
 });
 
 test('homepage previews the newest two of each story type and fills unused slots in date order',()=>{
