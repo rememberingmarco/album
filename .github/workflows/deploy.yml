@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/deploy.yml'
       - 'scripts/deploy.mjs'
+      - 'public/app.js'
       - 'public/family-memorial.html'
       - 'public/family-memorial.js'
       - 'src/memorial.js'
