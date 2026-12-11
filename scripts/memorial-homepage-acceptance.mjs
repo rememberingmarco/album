@@ -50,13 +50,15 @@ try{
   const sectionOrder=()=>page.locator('main > :is(header,section,details,footer)').evaluateAll(nodes=>nodes.map(node=>node.id||node.tagName));
   const checkLayout=async expected=>{
     assert.deepEqual(await sectionOrder(),expected);
+    const memorySections=await page.locator('#memory-section > :is(section,details)').evaluateAll(nodes=>nodes.map(node=>node.id));
+    assert.deepEqual(memorySections,memorySections.includes('memories')?['memories','voice-notes','contribute']:['voice-notes','contribute']);
     assert.equal(await page.locator('main > details[open]').count(),0);
     assert.equal(await page.locator('input[type=checkbox]').count(),0);
     assert.equal(await page.locator('a[href^="mailto:"]').count(),1);
     assert.equal(await page.locator('footer a').getAttribute('href'),'mailto:Marcoarango1986@gmail.com');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   };
-  await checkLayout(['hero','contribute','add-story','FOOTER']);
+  await checkLayout(['hero','memory-section','add-story','FOOTER']);
   console.log('PASS: empty homepage, language, legacy link, collapsed forms and footer');
 
   await page.locator('#add-story > summary').click();
@@ -64,7 +66,7 @@ try{
   await page.locator('#storyName').fill('A test visitor');
   await page.locator('#shareStory').click();
   await page.locator('#stories').getByText('A synthetic memory <with markup>',{exact:true}).waitFor();
-  assert.deepEqual(await sectionOrder(),['hero','contribute','stories','add-story','FOOTER']);
+  assert.deepEqual(await sectionOrder(),['hero','memory-section','stories','add-story','FOOTER']);
   for(let i=2;i<=5;i++){
     await page.locator('#story').fill(('This is a longer memory that continues across several lines for story '+i+'. ').repeat(10));
     await page.locator('#storyName').fill('Fixture Author '+i);
@@ -275,7 +277,7 @@ try{
   await editor.getByText('Homepage updated.',{exact:true}).waitFor();
   assert.equal((await parse(await curate())).youtube,'https://youtu.be/abcdefghijk');
   await page.goto(origin+'/?lang=en&fixture=montage');
-  await checkLayout(['hero','montage','memories','contribute','stories','add-story','FOOTER']);
+  await checkLayout(['hero','montage','memory-section','stories','add-story','FOOTER']);
   assert.match(await page.locator('#montage iframe').getAttribute('src'),/youtube-nocookie\.com\/embed\/abcdefghijk/);
 
   await editor.locator('#homepage-memories[open]').waitFor();
@@ -391,7 +393,7 @@ try{
   let settings=await parse(await curate());
   await parse(await curate({action:'music',expected_live:settings.live,music:[{label:'Marco’s playlist',url:'https://open.spotify.com/playlist/0123456789abcdefghijkl'}]}));
   await page.goto(origin+'/?lang=en&fixture=update-5');
-  await checkLayout(['hero','montage','memories','contribute','stories','add-story','artwork','playlist','FOOTER']);
+  await checkLayout(['hero','montage','memory-section','stories','add-story','artwork','playlist','FOOTER']);
   assert.match(await page.locator('#playlist iframe').getAttribute('src'),/^https:\/\/open\.spotify\.com\/embed\/playlist\//);
   settings=await parse(await curate());
   await parse(await curate({action:'music',expected_live:settings.live,music:[
