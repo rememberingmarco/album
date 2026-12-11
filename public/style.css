@@ -58,6 +58,8 @@
 .story-toggle{margin-top:8px}
 .story-recording{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
 .story-public-note{margin:8px 0 0;color:#66584b;font-size:14px}
+.audio-upload-description{margin-top:8px}
+.voice-note-description{margin:0}
 .story-audio{display:block;width:100%;max-width:420px;margin-top:8px}
 .story-archive>summary{margin-bottom:4px}
 .story-archive>summary [data-t=showFewerStories],.story-archive[open]>summary [data-t=viewAll]{display:none}
