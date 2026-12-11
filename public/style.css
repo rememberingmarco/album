@@ -47,6 +47,9 @@
 .memorial-section{margin:26px 0}
 .memorial-section h2{font:400 23px Georgia,serif;color:#5f5143;margin:0 0 12px}
 .memorial-section iframe{display:block}
+#memory-section .memorial-section{margin:16px 0 22px}
+#memory-section h3{font:400 19px Georgia,serif;color:#5f5143;margin:0 0 12px}
+.public-gallery.voice-note-list{display:block}
 .memorial-section a,footer a{color:#705842;text-underline-offset:3px}
 .memorial-section .story{margin:0}
 .memorial-story{margin:0 0 12px;padding:12px 0;border-bottom:1px solid #ded5c8}

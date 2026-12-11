@@ -100,11 +100,25 @@ function photoPreview(photos){
 function gallery(id,key,label,items){
   if(!items.length)return '';
   const photos=items.filter(item=>item.mime.startsWith('image/'));
-  return '<section class="memorial-section" id="'+id+'"><h2 data-t="'+key+'">'+label+'</h2>'+
+  const heading=key==='memories'?'<h3 data-t="memoryPhotos">Photos</h3>':'<h2 data-t="'+key+'">'+label+'</h2>';
+  return '<section class="memorial-section" id="'+id+'">'+heading+
     (photos.length?(key==='memories'?photoPreview(photos):
       '<div class="public-gallery gallery-preview artwork-preview">'+photos.slice(0,8).map(item=>galleryTile(item)).join('')+'</div>'):'')+
     '<button class="small-button gallery-more" type="button" data-open-gallery="'+key+'" data-t="viewAll">See all</button>'+
     '<template data-gallery-items>'+items.map(item=>galleryTile(item,true)).join('')+'</template></section>';
+}
+
+function voiceNotesSection(voiceNotes){
+  const cards=voiceNotes.map(({id,name,description})=>'<article class="memorial-story">'+
+    (description?'<p class="story">'+esc(description)+'</p>':'')+
+    '<cite'+(name?'>'+esc(name):' data-t="anonymousStory">Anonymous')+'</cite>'+
+    '<audio class="story-audio" controls preload="none" data-title="playVoiceNote" aria-label="Play voice note" src="/memorial-voice-note/'+
+    encodeURIComponent(id)+'"></audio></article>');
+  return '<section class="memorial-section" id="voice-notes"><h3 data-t="voiceNotes">Voice Notes</h3>'+
+    (cards.length?cards.slice(0,4).join('')+
+      '<button class="small-button gallery-more" type="button" data-open-gallery="voiceNotes" data-t="viewAll">See all</button>'+
+      '<template data-gallery-items>'+cards.join('')+'</template>':
+      '<p class="story" data-t="emptyVoiceNotes">No voice notes yet.</p>')+'</section>';
 }
 
 function playlistTrackList(){
@@ -168,7 +182,7 @@ function communityPlaylistCard(id){
     '<p><a href="https://www.youtube.com/playlist?list='+playlist+'" data-t="communityOpenYouTube">Open playlist on YouTube</a></p></article>';
 }
 
-export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwork=[],databaseUnavailable=false,communityPlaylist=''}={}){
+export function renderMemorial(template,d,allowed,{memories=[],voiceNotes=[],stories=[],artwork=[],databaseUnavailable=false,communityPlaylist=''}={}){
   const video=youtubeId(d.youtube);
   const image=d.shareImage&&allowed.has(d.shareImage)?'https://marcoforever.com/memorial-photo/'+encodeURIComponent(d.shareImage):'';
   const fragments={
@@ -177,6 +191,7 @@ export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwor
     montage:video?'<section class="memorial-section" id="montage"><iframe class="memorial-video" title="Marco’s tribute video" data-title="memorialVideoTitle" referrerpolicy="strict-origin" src="https://www.youtube-nocookie.com/embed/'+video+'?playsinline=1" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe><a data-t="watchMontage" href="https://www.youtube.com/watch?v='+video+'">Watch on YouTube</a></section>':'',
     memories:databaseUnavailable?'<p role="status" data-t="memorialUnavailable">Shared memories and uploads are temporarily unavailable.</p>':
       gallery('memories','memories','Memories',memories),
+    'voice-notes':databaseUnavailable?'':voiceNotesSection(voiceNotes),
     stories:storiesSection(stories),
     artwork:gallery('artwork','artwork','Marco’s art',artwork),
     playlist:d.music.length||communityPlaylist?'<section class="memorial-section" id="playlist"><h2 data-t="playlist">Playlists</h2>'+
@@ -207,7 +222,7 @@ export function renderMemorial(template,d,allowed,{memories=[],stories=[],artwor
     'og:description':d.shareDescription,'twitter:description':d.shareDescription,'og:image':image,'og:image:secure_url':image,'twitter:image':image};
   const prepared=template.replace('</footer>', '<p><a href="/playlist-privacy.html">Playlist privacy / Privacidad de la lista</a></p></footer>').replace(/<meta property="((?:og|twitter):[^"]+)" content="([^"]*)">|<meta name="(twitter:[^"]+)" content="([^"]*)">/g,
     (tag,property,propertyValue,name)=>meta[property||name]?tag.replace(/content="[^"]*"/,()=>'content="'+esc(meta[property||name])+'"'):tag);
-  return prepared.replace(/<title>[^<]*<\/title>|<!-- (title|portrait|subtitle) -->.*?<!-- \/\1 -->|<!-- (cover|biography|montage|memories|stories|artwork|playlist) -->/gs,
+  return prepared.replace(/<title>[^<]*<\/title>|<!-- (title|portrait|subtitle) -->.*?<!-- \/\1 -->|<!-- (cover|biography|montage|memories|voice-notes|stories|artwork|playlist) -->/gs,
     (original,block,fragment)=>block?(blocks[block]||original.replace(/<!-- \/?\w+ -->/g,'')):fragment?fragments[fragment]:d.mode!=='gathering'?'<title>'+esc(d.title)+'</title>':original);
 }
 

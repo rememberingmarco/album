@@ -65,6 +65,7 @@ Object.assign(copy.en,{
   storyPublicNote:'Share a written story, a recording, or both. What you share here appears on the public memorial.',
   emptyStory:'Write a story or record one to share.',
   storySending:'Sharing your story…',contactFamily:'Contact the family',supportFamily:'Support Marco’s family',supportFundraiser:'GoFundMe fundraiser',supportDonate:'Donate',memorialVideoTitle:'Marco’s tribute video',memories:'Memories',stories:'Stories',
+  memoryPhotos:'Photos',voiceNotes:'Voice Notes',playVoiceNote:'Play voice note',emptyVoiceNotes:'No voice notes yet.',
   readStory:'Read more',closeStory:'Show less',showFewerStories:'Show fewer stories',anonymousStory:'Anonymous',
   artwork:'Marco’s art',playlist:'Playlists',playlistTracks:'Playlist tracks',openYouTubeMusic:'Open in YouTube Music',openSpotify:'Open in Spotify',viewAll:'See all',allMedia:'All',photosOnly:'Photos',videosOnly:'Videos',
   mediaFilter:'Filter memories',emptyPhotos:'No photos to show.',emptyVideos:'No videos to show.',backToGallery:'Back to gallery',openPhoto:'Open photo',openVideo:'Open video',
@@ -84,6 +85,7 @@ Object.assign(copy.es,{
   storyPublicNote:'Comparte una historia escrita, una grabación o ambas. Lo que compartas aquí aparece en el memorial público.',
   emptyStory:'Escribe o graba una historia para compartirla.',
   storySending:'Compartiendo tu historia…',contactFamily:'Contacta a la familia',supportFamily:'Apoya a la familia de Marco',supportFundraiser:'Colecta en GoFundMe',supportDonate:'Donar',memorialVideoTitle:'Video en homenaje a Marco',memories:'Recuerdos',stories:'Historias',
+  memoryPhotos:'Fotos',voiceNotes:'Notas de voz',playVoiceNote:'Reproducir nota de voz',emptyVoiceNotes:'Aún no hay notas de voz.',
   readStory:'Leer más',closeStory:'Mostrar menos',showFewerStories:'Mostrar menos historias',anonymousStory:'Anónimo',
   artwork:'El arte de Marco',playlist:'Listas de reproducción',playlistTracks:'Canciones de la lista',openYouTubeMusic:'Abrir en YouTube Music',openSpotify:'Abrir en Spotify',viewAll:'Ver todo',allMedia:'Todo',photosOnly:'Fotos',videosOnly:'Videos',
   mediaFilter:'Filtrar recuerdos',emptyPhotos:'No hay fotos para mostrar.',emptyVideos:'No hay videos para mostrar.',backToGallery:'Volver a la galería',openPhoto:'Abrir foto',openVideo:'Abrir video',
@@ -539,12 +541,12 @@ async function refreshHomepage(){
     const response=await fetch('/',{cache:'no-store'});
     if(!response.ok)return;
     const updated=new DOMParser().parseFromString(await response.text(),'text/html');
-    for(const [id,anchor] of [['memories','contribute'],['stories','add-story']]){
+    for(const [id,anchor] of [['voice-notes','contribute'],['memories','voice-notes'],['stories','add-story']]){
       const replacement=updated.getElementById(id),existing=$(id);
       if(!replacement){existing?.remove();continue;}
       translateMemorial(replacement);
       if(existing)existing.replaceWith(replacement);
-      else $(anchor).before(replacement);
+      else ($(anchor)||$('contribute')).before(replacement);
     }
     observeStoryPreviews();
   }catch{/* The contribution was accepted. The next visit will load the updated homepage. */}
@@ -859,6 +861,7 @@ document.addEventListener('click',event=>{
     galleryOpener=opener;
     galleryTitle.dataset.t=opener.dataset.openGallery;
     galleryFilters.hidden=opener.dataset.openGallery!=='memories';
+    galleryItems.classList.toggle('voice-note-list',opener.dataset.openGallery==='voiceNotes');
     const items=opener.closest('.memorial-section').querySelector('[data-gallery-items]');
     galleryItems.replaceChildren(items.content.cloneNode(true));
     for(const image of galleryItems.querySelectorAll('[data-frame-x]')){
