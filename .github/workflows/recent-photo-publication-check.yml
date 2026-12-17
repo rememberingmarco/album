@@ -7,6 +7,8 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
+      - name: Install browser driver
+        run: npm install --no-audit --no-fund playwright
       - name: Count recent production photos by publication state
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -28,4 +30,39 @@ jobs:
           const sql = "WITH audit AS (SELECT\ndate((s.created-28800000)/1000,'unixepoch') AS day,\nCASE WHEN c.kind='memory' AND art.file_id IS NOT NULL THEN 'public art'\nWHEN c.kind='memory' THEN 'public upload form'\nWHEN s.status='submitted' AND COALESCE(p.granted,1)=1 AND\n  ((c.kind='memory' AND c.hidden=0) OR (c.submission_id IS NULL AND s.consent=1 AND s.token_hash<>'restored-closed'\n  AND NOT EXISTS(SELECT 1 FROM family_import_sources i WHERE i.submission_id=s.id)\n  AND NOT EXISTS(SELECT 1 FROM import_batches b WHERE b.submission_id=s.id)) OR (EXISTS(SELECT 1 FROM family_public_photos fp WHERE fp.file_id=f.id))) THEN 'other public-eligible'\nELSE 'other or private' END AS source,\ns.status AS submission,f.state AS file,\nCASE WHEN m.trashed=1 THEN 'trashed'\nWHEN af.file_id IS NULL THEN 'outside homepage memories'\nWHEN h.hidden=1 THEN 'hidden'\nWHEN NOT (s.status='submitted' AND COALESCE(p.granted,1)=1 AND\n  ((c.kind='memory' AND c.hidden=0) OR (c.submission_id IS NULL AND s.consent=1 AND s.token_hash<>'restored-closed'\n  AND NOT EXISTS(SELECT 1 FROM family_import_sources i WHERE i.submission_id=s.id)\n  AND NOT EXISTS(SELECT 1 FROM import_batches b WHERE b.submission_id=s.id)) OR (EXISTS(SELECT 1 FROM family_public_photos fp WHERE fp.file_id=f.id)))) AND NOT COALESCE(p.granted=1 AND x.file_id IS NOT NULL AND h.listed=1,0) THEN 'not public'\nWHEN d.file_id IS NULL THEN 'missing display'\nELSE 'has public display' END AS publication,\nCASE WHEN j.file_id IS NULL THEN 'none' WHEN j.next_attempt<=?2 THEN 'due' ELSE 'scheduled' END AS queue\nFROM files f JOIN submissions s ON s.id=f.submission_id\nLEFT JOIN memorial_contributions c ON c.submission_id=s.id\nLEFT JOIN family_album_files af ON af.file_id=f.id AND af.album_id='marco-memories'\nLEFT JOIN family_album_files art ON art.file_id=f.id AND art.album_id='marco-art'\nLEFT JOIN memorial_curation h ON h.file_id=f.id AND h.album_id='marco-memories'\nLEFT JOIN family_memory_details m ON m.file_id=f.id\nLEFT JOIN memorial_photo_permission p ON p.file_id=f.id\nLEFT JOIN memorial_display_assets d ON d.file_id=f.id AND d.state='ready'\nLEFT JOIN memorial_display_permission x ON x.file_id=f.id AND x.object_key=d.object_key\nLEFT JOIN public_photo_jobs j ON j.file_id=f.id\nWHERE f.mime LIKE 'image/%' AND s.created>=?1)\nSELECT day,source,submission,file,publication,queue,count(*) AS photos FROM audit GROUP BY 1,2,3,4,5,6 ORDER BY day DESC";
           const [result] = await request('/d1/database/' + db.uuid + '/query', { sql, params: [Date.parse('2026-12-02T08:00:00Z'), Date.now()] });
           console.log('PHOTO_AUDIT ' + JSON.stringify(result.results));
+          const completed = await request('/d1/database/' + db.uuid + '/query', {sql: "SELECT f.id FROM files f JOIN submissions s ON s.id=f.submission_id JOIN memorial_contributions c ON c.submission_id=s.id JOIN family_album_files a ON a.file_id=f.id AND a.album_id='marco-memories' WHERE f.mime LIKE 'image/%' AND f.state='complete' AND c.kind='memory' AND s.status='submitted' AND s.created>=? AND s.created<?",params:[Date.parse('2026-12-14T08:00:00Z'),Date.parse('2026-12-15T08:00:00Z')]});
+          const pending = await request('/d1/database/' + db.uuid + '/query', {sql: "SELECT f.object_key,f.size, (SELECT count(*) FROM parts WHERE file_id=f.id) AS parts FROM files f JOIN submissions s ON s.id=f.submission_id JOIN memorial_contributions c ON c.submission_id=s.id WHERE f.mime LIKE 'image/%' AND f.state='pending' AND c.kind='memory' AND s.status='pending' AND s.created>=?",params:[Date.parse('2026-12-14T08:00:00Z')]});
+          for (const file of pending[0].results) {
+            const object = await fetch(base+'/r2/buckets/remembering-marco-media/objects/'+file.object_key.split('/').map(encodeURIComponent).join('/'),{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN,Range:'bytes=0-0'}});
+            await object.body?.cancel();
+            console.log('PENDING_IMAGE',JSON.stringify({parts:file.parts,bytes:file.size,objectStatus:object.status}));
+          }
+          const {chromium} = await import('playwright');
+          const browser = await chromium.launch({channel:'chrome',headless:true});
+          try {
+            for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
+              const page = await browser.newPage({viewport});
+              await page.goto('https://marcoforever.com/?gallery-verification=20261216',{waitUntil:'domcontentloaded'});
+              const links = completed[0].results.map(file=>'/memorial-media/marco-memories/'+file.id);
+              const placement = await page.evaluate(paths=>paths.map(path=>({
+                onHomepage: Array.from(document.querySelectorAll('a.public-tile')).some(tile=>tile.getAttribute('href')===path && tile.getClientRects().length),
+                inSeeAll: Boolean(document.querySelector('template[data-gallery-items]').content.querySelector('a[href="'+path+'"]'))
+              })),links);
+              await page.locator('[data-open-gallery="memories"]').click();
+              const decoded = [];
+              for(const path of links){
+                const tile=page.locator('a.public-tile[href="'+path+'"]:visible').last();
+                if(!await tile.count()){decoded.push(false);continue;}
+                const img=tile.locator('img');
+                await img.scrollIntoViewIfNeeded();
+                decoded.push(await img.evaluate(async el=>{
+                  const timeout=new Promise(resolve=>setTimeout(()=>resolve(false),10000));
+                  const loaded=el.decode().then(()=>el.naturalWidth>0&&el.naturalHeight>0&&el.getBoundingClientRect().width>0,()=>false);
+                  return Promise.race([timeout,loaded]);
+                }));
+              }
+              console.log('LIVE_GALLERY',JSON.stringify({width:viewport.width,placement,decoded}));
+              await page.close();
+            }
+          } finally {await browser.close();}
           NODE
