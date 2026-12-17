@@ -1,0 +1,31 @@
+name: Read-only recent photo publication check
+on:
+  push:
+    branches: [diagnose-recent-photo-publication]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Count recent production photos by publication state
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          const base = 'https://api.cloudflare.com/client/v4/accounts/b81ed8b063b15c576be2f89f50c305d8';
+          async function request(path, body) {
+            const response = await fetch(base + path, {
+              method: body ? 'POST' : 'GET',
+              headers: { Authorization: 'Bearer ' + process.env.CLOUDFLARE_API_TOKEN, 'Content-Type': 'application/json' },
+              body: body ? JSON.stringify(body) : undefined,
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) throw Error(JSON.stringify(data.errors));
+            return data.result;
+          }
+          const [db] = await request('/d1/database?name=remembering-marco-archive');
+          if (!db?.uuid) throw Error('Archive database unavailable');
+          const sql = "WITH audit AS (SELECT\ndate((s.created-28800000)/1000,'unixepoch') AS day,\nCASE WHEN c.kind='memory' AND art.file_id IS NOT NULL THEN 'public art'\nWHEN c.kind='memory' THEN 'public upload form'\nWHEN s.status='submitted' AND COALESCE(p.granted,1)=1 AND\n  ((c.kind='memory' AND c.hidden=0) OR (c.submission_id IS NULL AND s.consent=1 AND s.token_hash<>'restored-closed'\n  AND NOT EXISTS(SELECT 1 FROM family_import_sources i WHERE i.submission_id=s.id)\n  AND NOT EXISTS(SELECT 1 FROM import_batches b WHERE b.submission_id=s.id)) OR (EXISTS(SELECT 1 FROM family_public_photos fp WHERE fp.file_id=f.id))) THEN 'other public-eligible'\nELSE 'other or private' END AS source,\ns.status AS submission,f.state AS file,\nCASE WHEN m.trashed=1 THEN 'trashed'\nWHEN af.file_id IS NULL THEN 'outside homepage memories'\nWHEN h.hidden=1 THEN 'hidden'\nWHEN NOT (s.status='submitted' AND COALESCE(p.granted,1)=1 AND\n  ((c.kind='memory' AND c.hidden=0) OR (c.submission_id IS NULL AND s.consent=1 AND s.token_hash<>'restored-closed'\n  AND NOT EXISTS(SELECT 1 FROM family_import_sources i WHERE i.submission_id=s.id)\n  AND NOT EXISTS(SELECT 1 FROM import_batches b WHERE b.submission_id=s.id)) OR (EXISTS(SELECT 1 FROM family_public_photos fp WHERE fp.file_id=f.id)))) AND NOT COALESCE(p.granted=1 AND x.file_id IS NOT NULL AND h.listed=1,0) THEN 'not public'\nWHEN d.file_id IS NULL THEN 'missing display'\nELSE 'has public display' END AS publication,\nCASE WHEN j.file_id IS NULL THEN 'none' WHEN j.next_attempt<=?2 THEN 'due' ELSE 'scheduled' END AS queue\nFROM files f JOIN submissions s ON s.id=f.submission_id\nLEFT JOIN memorial_contributions c ON c.submission_id=s.id\nLEFT JOIN family_album_files af ON af.file_id=f.id AND af.album_id='marco-memories'\nLEFT JOIN family_album_files art ON art.file_id=f.id AND art.album_id='marco-art'\nLEFT JOIN memorial_curation h ON h.file_id=f.id AND h.album_id='marco-memories'\nLEFT JOIN family_memory_details m ON m.file_id=f.id\nLEFT JOIN memorial_photo_permission p ON p.file_id=f.id\nLEFT JOIN memorial_display_assets d ON d.file_id=f.id AND d.state='ready'\nLEFT JOIN memorial_display_permission x ON x.file_id=f.id AND x.object_key=d.object_key\nLEFT JOIN public_photo_jobs j ON j.file_id=f.id\nWHERE f.mime LIKE 'image/%' AND s.created>=?1)\nSELECT day,source,submission,file,publication,queue,count(*) AS photos FROM audit GROUP BY 1,2,3,4,5,6 ORDER BY day DESC";
+          const [result] = await request('/d1/database/' + db.uuid + '/query', { sql, params: [Date.parse('2026-12-02T08:00:00Z'), Date.now()] });
+          console.log('PHOTO_AUDIT ' + JSON.stringify(result.results));
+          NODE
