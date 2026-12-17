@@ -51,11 +51,14 @@ jobs:
               await page.locator('[data-open-gallery="memories"]').click();
               const decoded = [];
               for(const path of links){
-                const tile=page.locator('a.public-tile[href="'+path+'"]:visible').last();
+                const tile=page.locator('dialog[open] a.public-tile[href="'+path+'"]');
                 if(!await tile.count()){decoded.push(false);continue;}
                 const img=tile.locator('img');
                 await img.scrollIntoViewIfNeeded();
-                decoded.push(await img.evaluate(async el=>{
+                await page.waitForFunction(el=>!!el.getAttribute('src'),await img.elementHandle(),{timeout:12000}).catch(()=>{});
+              const asset=await page.request.get('https://marcoforever.com'+path+'?view=thumb');
+              console.log('THUMB_RESPONSE',JSON.stringify({width:viewport.width,http:asset.status(),type:asset.headers()['content-type'],hasSrc:!!await img.getAttribute('src')}));
+              decoded.push(await img.evaluate(async el=>{
                   const timeout=new Promise(resolve=>setTimeout(()=>resolve(false),10000));
                   const loaded=el.decode().then(()=>el.naturalWidth>0&&el.naturalHeight>0&&el.getBoundingClientRect().width>0,()=>false);
                   return Promise.race([timeout,loaded]);
